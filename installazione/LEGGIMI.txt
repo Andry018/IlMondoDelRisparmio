@@ -43,11 +43,13 @@ Su un altro PC aprire "Cassa (in finestra)" dal menu Start, scheda Impostazioni:
    - Registratore: "Rete" e l'indirizzo IP del registratore
 Salvare e vendere. Una cassa alla volta per registratore.
 
-PROVA DEL REGISTRATORE (col tecnico, in modalita' addestramento)
-Doppio clic su  ProvaRegistratore.bat  (nello zip estratto o nella cartella del programma).
-Chiede l'indirizzo IP del registratore: prima fa solo letture, poi, se si conferma, emette
-alcuni documenti di prova. Se il registratore non e' in addestramento si ferma da solo.
-Il registro della prova e' in Documenti\prova-rt.
+PROVA DEL REGISTRATORE
+Doppio clic su  ProvaRegistratore.bat  (nello zip estratto o nella cartella del programma):
+si apre una finestra. Scrivere l'indirizzo IP del registratore e scegliere le prove:
+   - senza scontrini (anche col registratore in servizio): letture, stampa non fiscale, cassetto;
+   - documenti fiscali di prova: SOLO col tecnico, in modalita' addestramento. Se il
+     registratore non e' in addestramento il programma si ferma da solo.
+Il registro della prova e' in Documenti\prova-rt (pulsante "Apri cartella del registro").
 
 DOVE SONO I DATI
 %LOCALAPPDATA%\Mondo del Risparmio\mdr-cassa

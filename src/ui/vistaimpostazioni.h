@@ -52,6 +52,8 @@ private:
     QComboBox* m_rtConnessione = nullptr; // solo cassa
     QLineEdit* m_rtPorta = nullptr;
     QLineEdit* m_rtIndirizzo = nullptr;
+    QLineEdit* m_rtUtente = nullptr;
+    QLineEdit* m_rtPassword = nullptr;
     QLineEdit* m_rtPagamenti = nullptr;
     QLineEdit* m_rtAliquote = nullptr;
     QLineEdit* m_server = nullptr;

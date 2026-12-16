@@ -59,8 +59,15 @@ Impostazioni Impostazioni::carica(const QString& file)
     i.rtConnessione = daChiave(s.value("rt/connessione").toString());
     i.rtPorta = s.value("rt/porta").toString();
     i.rtIndirizzo = s.value("rt/indirizzo").toString();
+    i.rtUtente = s.value("rt/user").toString();
+    i.rtPassword = s.value("rt/password").toString();
     i.rtMatricola = s.value("rt/matricola").toString();
     i.rtPagamenti = s.value("rt/pagamenti").toString();
+    // Fino alla 0.4.1 i predefiniti erano i numeri del protocollo seriale di SystemApp: chi non li
+    // aveva cambiati passa ai codici del protocollo XML (0 contanti, 2 elettronico, 3 ticket, 4
+    // non riscosso). Valori scritti a mano diversi da questi restano come sono.
+    if (i.rtPagamenti.simplified() == QLatin1String("contanti=1; carta=3; bancomat=3; satispay=3; buonopasto=4; nonriscosso=5"))
+        i.rtPagamenti.clear();
     i.rtAliquote = s.value("rt/aliquote").toString();
     return i;
 }
@@ -78,6 +85,8 @@ void Impostazioni::salva(const QString& file) const
     s.setValue("rt/connessione", chiave(rtConnessione));
     s.setValue("rt/porta", rtPorta);
     s.setValue("rt/indirizzo", rtIndirizzo);
+    s.setValue("rt/user", rtUtente);
+    s.setValue("rt/password", rtPassword);
     s.setValue("rt/matricola", rtMatricola);
     s.setValue("rt/pagamenti", rtPagamenti);
     s.setValue("rt/aliquote", rtAliquote);

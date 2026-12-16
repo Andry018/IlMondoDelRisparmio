@@ -1673,6 +1673,38 @@ private slots:
         const auto usb = Impostazioni::carica(m_dir.filePath("mdr-cassa.ini"));
         QCOMPARE(usb.rtConnessione, ConnessioneRt::Usb);
         QCOMPARE(usb.rtPorta, QStringLiteral("COM3"));
+
+        // HTTPS e autenticazione Basic facoltativa: rt/user e rt/password
+        auto* utente = m_finestra->findChild<QLineEdit*>("rt_utente");
+        auto* password = m_finestra->findChild<QLineEdit*>("rt_password");
+        QVERIFY(utente && password);
+        connessione->setCurrentIndex(connessione->findData(static_cast<int>(ConnessioneRt::Rete)));
+        QVERIFY(utente->isEnabled() && password->isEnabled());
+        indirizzo->setText("https://192.168.1.50");
+        utente->setText("STMTE000123");
+        password->setText("STMTE000123");
+        clic("salva_impostazioni");
+        const auto https = Impostazioni::carica(m_dir.filePath("mdr-cassa.ini"));
+        QCOMPARE(https.rtIndirizzo, QStringLiteral("https://192.168.1.50"));
+        QCOMPARE(https.rtUtente, QStringLiteral("STMTE000123"));
+        QCOMPARE(https.rtPassword, QStringLiteral("STMTE000123"));
+        {
+            QSettings ini(m_dir.filePath("mdr-cassa.ini"), QSettings::IniFormat);
+            QCOMPARE(ini.value("rt/user").toString(), QStringLiteral("STMTE000123"));
+            QCOMPARE(ini.value("rt/password").toString(), QStringLiteral("STMTE000123"));
+            // Pagamenti: salvati coi codici XML
+            QCOMPARE(ini.value("rt/pagamenti").toString(),
+                     QStringLiteral("contanti=0; carta=2; bancomat=2; satispay=2; buonopasto=3; nonriscosso=4"));
+            // Chi aveva i vecchi predefiniti (numeri seriali di SystemApp) passa ai codici XML...
+            ini.setValue("rt/pagamenti", "contanti=1; carta=3; bancomat=3; satispay=3; buonopasto=4; nonriscosso=5");
+        }
+        QVERIFY(Impostazioni::carica(m_dir.filePath("mdr-cassa.ini")).rtPagamenti.isEmpty());
+        {
+            // ...chi li aveva scritti a mano diversi li tiene
+            QSettings ini(m_dir.filePath("mdr-cassa.ini"), QSettings::IniFormat);
+            ini.setValue("rt/pagamenti", "contanti=1; carta=3");
+        }
+        QCOMPARE(Impostazioni::carica(m_dir.filePath("mdr-cassa.ini")).rtPagamenti, QStringLiteral("contanti=1; carta=3"));
     }
     void prima_installazione_della_cassa()
     {

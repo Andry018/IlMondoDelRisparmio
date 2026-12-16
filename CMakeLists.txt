@@ -26,8 +26,12 @@ add_subdirectory(src/locale)
 # Prova a mano sul registratore Custom vero (in addestramento): non è in ctest, vedi il file.
 # Si compila sempre (anche senza test) perché va nel pacchetto di installazione: la prova si fa
 # dal PC del negozio collegato al registratore.
+# Senza argomenti apre una finestra (programma a finestre su Windows); con argomenti scrive sulla
+# console di chi lo ha lanciato.
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
 add_executable(mdr-prova-rt tests/prova_rt_vero.cpp)
-target_link_libraries(mdr-prova-rt PRIVATE mdr_core mdr_fiscal)
+target_link_libraries(mdr-prova-rt PRIVATE mdr_core mdr_fiscal Qt6::Widgets)
+set_target_properties(mdr-prova-rt PROPERTIES WIN32_EXECUTABLE TRUE)
 
 if(MDR_BUILD_DESKTOP)
     add_subdirectory(src/third_party/qrcodegen)

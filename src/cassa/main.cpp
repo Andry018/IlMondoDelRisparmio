@@ -114,7 +114,8 @@ int main(int argc, char* argv[])
     if (impostazioni.rtConnessione == mdr::ConnessioneRt::Rete && !impostazioni.rtIndirizzo.isEmpty()) {
         // Ogni scambio col registratore finisce in <dati>/registratore/rt-AAAAMMGG.log (30 giorni)
         auto custom = std::make_unique<mdr::StampanteCustomXml>(
-            std::make_unique<mdr::TrasportoConRegistro>(std::make_unique<mdr::TrasportoHttpCustom>(impostazioni.rtIndirizzo),
+            std::make_unique<mdr::TrasportoConRegistro>(std::make_unique<mdr::TrasportoHttpCustom>(
+                                                            impostazioni.rtIndirizzo, impostazioni.rtUtente, impostazioni.rtPassword),
                                                         dati.absoluteFilePath(QStringLiteral("registratore"))),
             mdr::ConfigurazioneCustom::daTesto(impostazioni.rtPagamenti, impostazioni.rtAliquote),
             impostazioni.rtMatricola);

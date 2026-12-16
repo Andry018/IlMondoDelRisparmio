@@ -74,10 +74,17 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
 1. Driver **Custom K3-F RT**: scritto dal manuale "WEB SERVICES – Commands manual for 3rd generation
    fiscal devices" (Custom 0577200M000082 rev. 2.00, in `Downloads` dell'utente; documento riservato
    Custom: **non va copiato nel repository**). Da verificare sull'RT vero col rivenditore, in addestramento:
-   - servizio XML attivo e indirizzo IP fisso dell'RT; *Prova collegamento* in Impostazioni;
-   - **codici pagamento** (paymentType 1-30 dipendono dalla programmazione). Dal 12/11/2026 i predefiniti
-     sono quelli che SystemApp manda ai registratori del negozio (`TAB_Tipi_Pagamenti.Tender_Cassa`):
-     contanti=1, carta/bancomat/satispay=3, buono=4. "Non riscosso" in SystemApp non c'è: 5 è **da confermare**;
+   - servizio XML attivo e indirizzo IP fisso dell'RT; *Prova collegamento* in Impostazioni (getInfo +
+     queryPrinterStatus, scritti in `<dati>\registratore\rt-AAAAMMGG.log`);
+   - **HTTPS e autenticazione** (16/12/2026): l'indirizzo può essere `https://<ip>` (porta 443; certificato
+     autofirmato accettato: solo `SelfSignedCertificate` e `HostNameMismatch`); `rt/user` e `rt/password`
+     in `mdr-cassa.ini` (o *Utente RT* / *Password RT* in Impostazioni) mandano `Authorization: Basic`.
+     La password sta in chiaro nell'ini, come gli altri dati della postazione;
+   - **codici pagamento**: dal 16/12/2026 i predefiniti sono i paymentType del protocollo XML Custom
+     indicati dal tecnico: contanti=0, carta/bancomat/satispay=2 (elettronico), buono=3 (ticket), non
+     riscosso=4 (1 = assegno, non usato). `index` facoltativo con `/n` (es. `carta=2/1`), se manca non si
+     manda. Le casse con i vecchi predefiniti salvati (numeri seriali di SystemApp: 1, 3, 4, 5) passano da
+     sole ai nuovi; valori scritti a mano restano. **Da verificare sull'RT vero** (anche se serve `index`);
    - **aliquote**: senza mappa si usa l'IVA del reparto (reparti dell'RT = reparti del gestionale) e le righe
      con più pezzi escono come prezzo di riga + riga "3 x 1,20"; con la mappa (`2200=1; 1000=2`) si manda
      `idVat` e la quantità vera (formato intero: da verificare);

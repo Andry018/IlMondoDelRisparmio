@@ -22,9 +22,11 @@ struct Impostazioni {
 
     ConnessioneRt rtConnessione = ConnessioneRt::Simulatore;
     QString rtPorta;         // USB: porta COM virtuale del driver Custom, es. COM3
-    QString rtIndirizzo;     // Rete: indirizzo IP del registratore, es. 192.168.1.50 (anche con :porta)
+    QString rtIndirizzo;     // Rete: indirizzo IP del registratore, es. 192.168.1.50 (anche con :porta o https://)
+    QString rtUtente;        // facoltativi: autenticazione HTTP Basic del servizio XML (di solito la
+    QString rtPassword;      // matricola per entrambi); vuoti = nessuna autenticazione
     QString rtMatricola;     // ultima matricola letta dal registratore (serve se all'avvio è spento)
-    QString rtPagamenti;     // codici pagamento programmati sull'RT, es. "contanti=1; carta=3"
+    QString rtPagamenti;     // paymentType XML dell'RT (0 contanti, 2 elettronico, 3 ticket, 4 non riscosso), "/n" = index
     QString rtAliquote;      // aliquote -> indice IVA dell'RT, es. "2200=1; 1000=2"; vuoto = IVA dal reparto
 
     // Aggiornamento automatico da GitHub Releases (token solo per repository privati).

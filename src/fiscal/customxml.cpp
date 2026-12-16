@@ -11,6 +11,9 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#if QT_CONFIG(ssl)
+#include <QSslError>
+#endif
 #include <QThread>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
@@ -160,10 +163,12 @@ void scriviRighe(ScrittoreXml& xml, const Carrello& carrello, const Configurazio
 
 void scriviPagamento(ScrittoreXml& xml, TipoPagamento tipo, Money importo, const ConfigurazioneCustom& conf)
 {
-    xml.comando(QStringLiteral("printRecTotal"),
-                {{QStringLiteral("description"), testoStampabile(nomePagamento(tipo).toUpper(), kDescrizione)},
-                 {QStringLiteral("payment"), QString::number(importo.cents())},
-                 {QStringLiteral("paymentType"), QString::number(conf.pagamenti.value(tipo, 1))}});
+    Attributi a{{QStringLiteral("description"), testoStampabile(nomePagamento(tipo).toUpper(), kDescrizione)},
+                {QStringLiteral("payment"), QString::number(importo.cents())},
+                {QStringLiteral("paymentType"), QString::number(conf.pagamenti.value(tipo, 0))}};
+    if (conf.indici.contains(tipo))
+        a << qMakePair(QStringLiteral("index"), QString::number(conf.indici.value(tipo)));
+    xml.comando(QStringLiteral("printRecTotal"), a);
 }
 
 Attributi riferimento(const RiferimentoDocumento& rif, const QString& matricolaPropria, bool soloVerifica)
@@ -242,9 +247,11 @@ RispostaTrasporto TrasportoConRegistro::invia(const QByteArray& xml, int attesaM
 
 // --- Trasporto HTTP ----------------------------------------------------------------------------
 
-TrasportoHttpCustom::TrasportoHttpCustom(const QString& indirizzo)
+TrasportoHttpCustom::TrasportoHttpCustom(const QString& indirizzo, const QString& utente, const QString& password)
     : m_rete(std::make_unique<QNetworkAccessManager>())
 {
+    if (!utente.isEmpty())
+        m_autorizzazione = "Basic " + (utente + QLatin1Char(':') + password).toUtf8().toBase64();
     QString base = indirizzo.trimmed();
     if (!base.startsWith(QStringLiteral("http://")) && !base.startsWith(QStringLiteral("https://")))
         base.prepend(QStringLiteral("http://"));
@@ -262,13 +269,35 @@ RispostaTrasporto TrasportoHttpCustom::invia(const QByteArray& xml, int attesaMs
     QNetworkRequest richiesta(m_url);
     richiesta.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("text/xml; charset=utf-8"));
     richiesta.setTransferTimeout(attesaMs);
+    if (!m_autorizzazione.isEmpty())
+        richiesta.setRawHeader("Authorization", m_autorizzazione);
     QNetworkReply* risposta = m_rete->post(richiesta, xml);
+    QStringList erroriCertificato;
+#if QT_CONFIG(ssl)
+    // Il registratore ha un certificato fatto da sé, per l'indirizzo IP: si accettano solo questi
+    // due errori. Scaduto, revocato, ecc. restano errori (e finiscono nel messaggio).
+    if (m_url.scheme() == QLatin1String("https")) {
+        QObject::connect(risposta, &QNetworkReply::sslErrors, risposta,
+                         [risposta, &erroriCertificato](const QList<QSslError>& errori) {
+                             QList<QSslError> ammessi;
+                             for (const auto& e : errori) {
+                                 if (e.error() == QSslError::SelfSignedCertificate
+                                     || e.error() == QSslError::HostNameMismatch)
+                                     ammessi << e;
+                                 else
+                                     erroriCertificato << e.errorString();
+                             }
+                             risposta->ignoreSslErrors(ammessi);
+                         });
+    }
+#endif
     QEventLoop ciclo;
     QObject::connect(risposta, &QNetworkReply::finished, &ciclo, &QEventLoop::quit);
     ciclo.exec(QEventLoop::ExcludeUserInputEvents);
 
     const int http = risposta->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const auto errore = risposta->error();
+    const QString testoErrore = risposta->errorString();
     esito.corpo = risposta->readAll();
     risposta->deleteLater();
 
@@ -276,8 +305,21 @@ RispostaTrasporto TrasportoHttpCustom::invia(const QByteArray& xml, int attesaMs
         esito.ricevuta = true;
         return esito;
     }
+    if (http == 401 || http == 403) {
+        esito.errore = QStringLiteral("il registratore ha rifiutato utente e password (HTTP %1): controllare "
+                                      "rt/user e rt/password")
+                           .arg(http);
+        return esito;
+    }
     if (http != 0) {
         esito.errore = QStringLiteral("il registratore ha risposto HTTP %1 (servizio XML attivo?)").arg(http);
+        return esito;
+    }
+    if (!erroriCertificato.isEmpty() || errore == QNetworkReply::SslHandshakeFailedError) {
+        // La richiesta non è partita: nessun dubbio che sia stata eseguita.
+        esito.errore = QStringLiteral("collegamento HTTPS a %1 rifiutato: %2")
+                           .arg(m_url.authority(),
+                                erroriCertificato.isEmpty() ? testoErrore : erroriCertificato.join(QStringLiteral("; ")));
         return esito;
     }
     switch (errore) {
@@ -292,7 +334,7 @@ RispostaTrasporto TrasportoHttpCustom::invia(const QByteArray& xml, int attesaMs
         break;
     default:
         esito.forseEseguita = true;
-        esito.errore = risposta->errorString();
+        esito.errore = testoErrore;
         break;
     }
     return esito;
@@ -468,13 +510,13 @@ QList<QPair<QString, QString>> coppie(const QString& testo)
 
 ConfigurazioneCustom ConfigurazioneCustom::predefinita()
 {
-    // Dipende dalla tabella pagamenti programmata sul registratore. Contanti, carte e buoni sono i
-    // numeri che SystemApp manda oggi ai registratori del negozio (TAB_Tipi_Pagamenti.Tender_Cassa:
-    // contanti 1, bancomat/carte 3, buoni 4), quindi quelli già programmati. "Non riscosso" in
-    // SystemApp non c'è: 5 è da confermare col rivenditore (Impostazioni > Pagamenti RT).
+    // Codici paymentType del protocollo XML Custom (confermati dal tecnico, 16/12/2026): 0 contanti,
+    // 1 assegno, 2 elettronico (carte, bancomat, POS, Satispay), 3 ticket / buono pasto, 4 non
+    // riscosso. Non sono i numeri del protocollo seriale che usa SystemApp (contanti 1, carte 3,
+    // buoni 4). Senza index: il registratore usa il primo pagamento di quel tipo.
     ConfigurazioneCustom c;
-    c.pagamenti = {{TipoPagamento::Contanti, 1},  {TipoPagamento::Carta, 3},      {TipoPagamento::Bancomat, 3},
-                   {TipoPagamento::Satispay, 3},  {TipoPagamento::BuonoPasto, 4}, {TipoPagamento::NonRiscosso, 5}};
+    c.pagamenti = {{TipoPagamento::Contanti, 0},  {TipoPagamento::Carta, 2},      {TipoPagamento::Bancomat, 2},
+                   {TipoPagamento::Satispay, 2},  {TipoPagamento::BuonoPasto, 3}, {TipoPagamento::NonRiscosso, 4}};
     return c;
 }
 
@@ -482,10 +524,22 @@ ConfigurazioneCustom ConfigurazioneCustom::daTesto(const QString& pagamenti, con
 {
     auto c = predefinita();
     for (const auto& [chiave, valore] : coppie(pagamenti)) {
+        // "2" oppure "2/1" (paymentType/index)
+        const QStringList parti = valore.split(QLatin1Char('/'));
+        bool okTipo = false;
+        const int n = parti[0].trimmed().toInt(&okTipo);
+        bool okIndice = parti.size() == 2;
+        const int indice = okIndice ? parti[1].trimmed().toInt(&okIndice) : 0;
+        if (!okTipo || n < 0 || n > 30 || parti.size() > 2 || (parti.size() == 2 && (!okIndice || indice < 1 || indice > 99)))
+            continue;
         for (const auto tipo : kTipiPagamento) {
-            const int n = valore.toInt();
-            if (chiave.compare(chiavePagamento(tipo), Qt::CaseInsensitive) == 0 && n >= 1 && n <= 30)
-                c.pagamenti[tipo] = n;
+            if (chiave.compare(chiavePagamento(tipo), Qt::CaseInsensitive) != 0)
+                continue;
+            c.pagamenti[tipo] = n;
+            if (parti.size() == 2)
+                c.indici[tipo] = indice;
+            else
+                c.indici.remove(tipo);
         }
     }
     for (const auto& [chiave, valore] : coppie(aliquote)) {
@@ -508,9 +562,14 @@ ConfigurazioneCustom ConfigurazioneCustom::daTesto(const QString& pagamenti, con
 QString ConfigurazioneCustom::testoPagamenti() const
 {
     QStringList parti;
-    for (const auto tipo : kTipiPagamento)
-        if (pagamenti.contains(tipo))
-            parti << QStringLiteral("%1=%2").arg(chiavePagamento(tipo)).arg(pagamenti.value(tipo));
+    for (const auto tipo : kTipiPagamento) {
+        if (!pagamenti.contains(tipo))
+            continue;
+        QString voce = QStringLiteral("%1=%2").arg(chiavePagamento(tipo)).arg(pagamenti.value(tipo));
+        if (indici.contains(tipo))
+            voce += QStringLiteral("/%1").arg(indici.value(tipo));
+        parti << voce;
+    }
     return parti.join(QStringLiteral("; "));
 }
 
@@ -584,6 +643,20 @@ QByteArray xmlRistampa()
     // printDuplicateReceipt è un comando di printerFiscalReceipt; da solo, fuori da uno scontrino.
     ScrittoreXml xml(QStringLiteral("printerFiscalReceipt"));
     xml.comando(QStringLiteral("printDuplicateReceipt"));
+    return xml.fine();
+}
+
+QByteArray xmlNonFiscale(const QStringList& righe)
+{
+    // Documento gestionale (non fiscale): non entra nei corrispettivi. Serve a provare la stampa
+    // senza emettere scontrini, anche su un registratore già in servizio.
+    ScrittoreXml xml(QStringLiteral("printerNonFiscal"));
+    xml.comando(QStringLiteral("beginNonFiscal"));
+    for (const auto& r : righe)
+        xml.comando(QStringLiteral("printNormal"),
+                    {{QStringLiteral("font"), QStringLiteral("1")},
+                     {QStringLiteral("data"), testoStampabile(r, kMessaggio)}});
+    xml.comando(QStringLiteral("endNonFiscal"));
     return xml.fine();
 }
 
@@ -886,6 +959,18 @@ EsitoFiscale StampanteCustomXml::aperturaCassetto()
     if (!s.ok)
         return {false, s.errore};
     return {true};
+}
+
+EsitoFiscale StampanteCustomXml::stampaNonFiscale(const QStringList& righe)
+{
+    const auto s = invia(xmlNonFiscale(righe), kAttesaDocumento);
+    if (s.ok)
+        return {true};
+    // Rifiutato a metà: il documento gestionale resta aperto e bloccherebbe i successivi.
+    if (!s.esitoIgnoto && s.risposta.valida && s.risposta.stato != 21 && s.risposta.stato != 48
+        && s.risposta.stato != 75 && s.risposta.stato != 76)
+        invia(xmlComando(QStringLiteral("resetPrinter")), kAttesaComando);
+    return {false, s.errore};
 }
 
 } // namespace mdr

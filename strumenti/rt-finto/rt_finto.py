@@ -3,6 +3,8 @@
 Serve a provare la cassa col driver vero senza la stampante:
     python strumenti/rt-finto/rt_finto.py            # http://127.0.0.1:8099
     python strumenti/rt-finto/rt_finto.py --rete     # anche dagli altri PC della rete
+    python strumenti/rt-finto/rt_finto.py --https    # HTTPS con certificato autofirmato (serve openssl)
+    python strumenti/rt-finto/rt_finto.py --utente STMTE000001 --password STMTE000001   # chiede Basic
 In mdr-cassa: Impostazioni > Registratore > Rete, indirizzo 127.0.0.1:8099 (o l'IP di questo PC
 con --rete), poi riavviare.
 
@@ -14,9 +16,14 @@ scambiati (4=esente, 5=5%, vedi docs/CONSEGNE_FRONTEND.md): per questo mdr-prova
 il registratore vero, qui stampa "PROVA ESENTE" al 5% e "PROVA 5%" allo 0%.
 """
 import argparse
+import base64
 import datetime
 import json
+import os
 import socket
+import ssl
+import subprocess
+import tempfile
 import threading
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -251,6 +258,19 @@ def chiusura_z():
     return risposta(info={"lastCommand": "printZReport"})
 
 
+def non_fiscale(elementi):
+    if not elementi or elementi[0].tag != "beginNonFiscal":
+        return errore(5, "documento non fiscale senza beginNonFiscal")
+    if elementi[-1].tag != "endNonFiscal":
+        return errore(5, "documento non fiscale senza endNonFiscal")
+    righe = [el.get("data", "") for el in elementi[1:-1] if el.tag == "printNormal"]
+    print("  [stampa non fiscale]")
+    for r in righe:
+        print("   ", r)
+    rt.annota({"tipo": "nonfiscale", "righe": righe})
+    return risposta(info={"lastCommand": "endNonFiscal"})
+
+
 def stato_pagina():
     g = rt.giorno
     return {"matricola": MATRICOLA, "z": rt.z, "documenti": rt.numero,
@@ -285,6 +305,16 @@ class Gestore(BaseHTTPRequestHandler):
         if self.path != "/xml/printer.htm":
             self.send_error(404)
             return
+        if CREDENZIALI:
+            atteso = "Basic " + base64.b64encode(CREDENZIALI.encode("utf-8")).decode("ascii")
+            if self.headers.get("Authorization", "") != atteso:
+                print("  !! richiesta senza credenziali giuste: HTTP 401")
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="printer"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
         corpo = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         with blocco:
             try:
@@ -294,6 +324,8 @@ class Gestore(BaseHTTPRequestHandler):
                     testo = scontrino(figli)
                 elif radice.tag == "printerFiscalReport" and figli and figli[0].tag == "printZReport":
                     testo = chiusura_z()
+                elif radice.tag == "printerNonFiscal":
+                    testo = non_fiscale(figli)
                 elif radice.tag == "printerCommand" and figli:
                     testo = comando(figli[0])
                 else:
@@ -465,6 +497,7 @@ function chiusura(v) {
 
 function evento(v) {
   const testi = { cassetto: "Cassetto aperto",
+                  nonfiscale: "Stampa non fiscale: " + (v.righe || []).join(" / "),
                   copia: "Copia (non fiscale) del documento " + n4(v.z) + "-" + n4(v.numero),
                   errore: "Rifiutato dal registratore (errore " + v.stato + "): " + v.motivo };
   const e = el("div", "evento " + v.tipo);
@@ -508,21 +541,50 @@ aggiorna();
 """
 
 
+CREDENZIALI = ""   # "utente:password" se si chiede l'autenticazione Basic
+
+
+def certificato_autofirmato():
+    """Certificato e chiave fatti al momento con openssl, come quello di un registratore vero."""
+    cartella = tempfile.mkdtemp(prefix="rt-finto-")
+    cert, chiave = os.path.join(cartella, "cert.pem"), os.path.join(cartella, "chiave.pem")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30",
+                    "-subj", f"/CN={MATRICOLA}", "-keyout", chiave, "-out", cert],
+                   check=True, capture_output=True)
+    return cert, chiave
+
+
 def main():
+    global CREDENZIALI
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--porta", type=int, default=8099)
+    p.add_argument("--porta", type=int, default=None, help="predefinita 8099 (8443 con --https)")
     p.add_argument("--rete", action="store_true",
                    help="ascolta su tutta la rete locale (cassa su un altro PC)")
+    p.add_argument("--https", action="store_true", help="HTTPS con certificato autofirmato")
+    p.add_argument("--utente", default="", help="chiede l'autenticazione HTTP Basic")
+    p.add_argument("--password", default="")
     a = p.parse_args()
+    if a.utente:
+        CREDENZIALI = f"{a.utente}:{a.password}"
+    porta = a.porta or (8443 if a.https else 8099)
+    schema = "https" if a.https else "http"
     indirizzo = "0.0.0.0" if a.rete else "127.0.0.1"
-    server = ThreadingHTTPServer((indirizzo, a.porta), Gestore)
+    server = ThreadingHTTPServer((indirizzo, porta), Gestore)
+    if a.https:
+        cert, chiave = certificato_autofirmato()
+        contesto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        contesto.load_cert_chain(cert, chiave)
+        server.socket = contesto.wrap_socket(server.socket, server_side=True)
     print(f"Registratore finto {MATRICOLA} (Ctrl+C per fermare)")
-    print(f"  Scontrini nel browser:  http://127.0.0.1:{a.porta}/")
+    print(f"  Scontrini nel browser:  {schema}://127.0.0.1:{porta}/")
+    if CREDENZIALI:
+        print(f"  Autenticazione Basic:   utente {a.utente}")
+    prefisso = "https://" if a.https else ""
     if a.rete:
         for ip in indirizzi_rete():
-            print(f"  Dalla cassa in rete:    indirizzo {ip}:{a.porta}   (scontrini: http://{ip}:{a.porta}/)")
+            print(f"  Dalla cassa in rete:    indirizzo {prefisso}{ip}:{porta}   (scontrini: {schema}://{ip}:{porta}/)")
     else:
-        print(f"  Nella cassa:            indirizzo 127.0.0.1:{a.porta}")
+        print(f"  Nella cassa:            indirizzo {prefisso}127.0.0.1:{porta}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

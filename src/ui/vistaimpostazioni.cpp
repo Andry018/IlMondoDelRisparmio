@@ -7,6 +7,8 @@
 #include "locale/sincronizzatore.h"
 
 #include <QComboBox>
+#include <QDir>
+#include <QFileInfo>
 #include <QCoreApplication>
 #include <QFormLayout>
 #include <QGuiApplication>
@@ -88,12 +90,21 @@ VistaImpostazioni::VistaImpostazioni(Postazione postazione, Impostazioni imposta
         m_rtPorta->setPlaceholderText(QStringLiteral("porta COM virtuale del driver Custom, es. COM3"));
         m_rtIndirizzo = new QLineEdit(m_imp.rtIndirizzo, gruppoRt);
         m_rtIndirizzo->setObjectName("rt_indirizzo");
-        m_rtIndirizzo->setPlaceholderText(QStringLiteral("es. 192.168.1.50"));
+        m_rtIndirizzo->setPlaceholderText(QStringLiteral("es. 192.168.1.50 (https://192.168.1.50 se il registratore vuole HTTPS)"));
+        m_rtUtente = new QLineEdit(m_imp.rtUtente, gruppoRt);
+        m_rtUtente->setObjectName("rt_utente");
+        m_rtUtente->setPlaceholderText(QStringLiteral("facoltativo, di solito la matricola"));
+        m_rtPassword = new QLineEdit(m_imp.rtPassword, gruppoRt);
+        m_rtPassword->setObjectName("rt_password");
+        m_rtPassword->setEchoMode(QLineEdit::PasswordEchoOnEdit);
+        m_rtPassword->setPlaceholderText(QStringLiteral("facoltativa"));
         const auto conf = ConfigurazioneCustom::daTesto(m_imp.rtPagamenti, m_imp.rtAliquote);
         m_rtPagamenti = new QLineEdit(conf.testoPagamenti(), gruppoRt);
         m_rtPagamenti->setObjectName("rt_pagamenti");
-        m_rtPagamenti->setToolTip(QStringLiteral("Numero di ogni pagamento nella tabella programmata sul registratore "
-                                                 "(chiedere al rivenditore)"));
+        m_rtPagamenti->setToolTip(QStringLiteral(
+            "paymentType del protocollo XML Custom: 0 contanti, 1 assegno, 2 elettronico (carte, POS), "
+            "3 ticket / buono pasto, 4 non riscosso.\n"
+            "Per mandare anche index aggiungere /numero, es. carta=2/1."));
         m_rtAliquote = new QLineEdit(m_imp.rtAliquote, gruppoRt);
         m_rtAliquote->setObjectName("rt_aliquote");
         m_rtAliquote->setPlaceholderText(QStringLiteral("vuoto = IVA del reparto; es. 2200=1; 1000=2; 400=3"));
@@ -101,12 +112,15 @@ VistaImpostazioni::VistaImpostazioni(Postazione postazione, Impostazioni imposta
                                                 "la quantità vera sulle righe"));
         auto* prova = new QPushButton(QStringLiteral("Prova collegamento"), gruppoRt);
         prova->setObjectName("rt_prova");
-        auto* nota = new QLabel(QStringLiteral("Custom K3-F RT in rete, servizio XML attivo. Vale dal riavvio."), gruppoRt);
+        auto* nota = new QLabel(QStringLiteral("Custom K3-F RT in rete, servizio XML attivo. Pagamenti: 0 contanti, "
+                                               "2 elettronico, 3 ticket, 4 non riscosso. Vale dal riavvio."), gruppoRt);
         nota->setToolTip(QStringLiteral("Con il collegamento USB, per ora, si emette sul simulatore."));
         nota->setWordWrap(true);
         formRt->addRow(QStringLiteral("Collegamento"), m_rtConnessione);
         formRt->addRow(QStringLiteral("Porta USB"), m_rtPorta);
         formRt->addRow(QStringLiteral("Indirizzo IP"), m_rtIndirizzo);
+        formRt->addRow(QStringLiteral("Utente RT"), m_rtUtente);
+        formRt->addRow(QStringLiteral("Password RT"), m_rtPassword);
         formRt->addRow(QStringLiteral("Pagamenti RT"), m_rtPagamenti);
         formRt->addRow(QStringLiteral("Aliquote RT"), m_rtAliquote);
         formRt->addRow(QString(), prova);
@@ -313,6 +327,10 @@ void VistaImpostazioni::salva()
     m_imp.rtConnessione = connessione;
     m_imp.rtPorta = porta;
     m_imp.rtIndirizzo = indirizzo;
+    if (m_rtUtente) {
+        m_imp.rtUtente = m_rtUtente->text().trimmed();
+        m_imp.rtPassword = m_rtPassword->text();
+    }
     if (m_rtPagamenti) {
         const auto conf = ConfigurazioneCustom::daTesto(m_rtPagamenti->text(), m_rtAliquote->text());
         m_imp.rtPagamenti = conf.testoPagamenti();
@@ -336,14 +354,20 @@ void VistaImpostazioni::aggiornaCampiRt()
     const auto c = static_cast<ConnessioneRt>(m_rtConnessione->currentData().toInt());
     m_rtPorta->setEnabled(c == ConnessioneRt::Usb);
     m_rtIndirizzo->setEnabled(c == ConnessioneRt::Rete);
+    m_rtUtente->setEnabled(c == ConnessioneRt::Rete);
+    m_rtPassword->setEnabled(c == ConnessioneRt::Rete);
     m_rtPagamenti->setEnabled(c == ConnessioneRt::Rete);
     m_rtAliquote->setEnabled(c == ConnessioneRt::Rete);
 }
 
 bool VistaImpostazioni::indirizzoRtValido(const QString& indirizzo)
 {
-    // "192.168.1.50" oppure "192.168.1.50:8080".
-    const auto parti = indirizzo.split(QLatin1Char(':'));
+    // "192.168.1.50", "192.168.1.50:8080", anche con "http://" o "https://" davanti.
+    QString senzaSchema = indirizzo;
+    for (const auto schema : {QLatin1String("https://"), QLatin1String("http://")})
+        if (senzaSchema.startsWith(schema, Qt::CaseInsensitive))
+            senzaSchema = senzaSchema.mid(schema.size());
+    const auto parti = senzaSchema.split(QLatin1Char(':'));
     if (parti.size() > 2 || QHostAddress(parti[0]).protocol() != QAbstractSocket::IPv4Protocol)
         return false;
     if (parti.size() == 2) {
@@ -361,17 +385,38 @@ void VistaImpostazioni::provaRegistratore()
                              QStringLiteral("Indirizzo IP del registratore non valido, es. 192.168.1.50."));
         return;
     }
+    // Solo letture (getInfo e queryPrinterStatus), con i valori dei campi anche se non salvati.
+    // Richieste e risposte vanno nello stesso registro della cassa: <dati>/registratore/rt-AAAAMMGG.log
+    std::unique_ptr<TrasportoRt> trasporto =
+        std::make_unique<TrasportoHttpCustom>(indirizzo, m_rtUtente->text().trimmed(), m_rtPassword->text());
+    QString fileRegistro;
+    if (m_archivio.percorso() != QLatin1String(":memory:")) {
+        auto registro = std::make_unique<TrasportoConRegistro>(
+            std::move(trasporto), QFileInfo(m_archivio.percorso()).absoluteDir().filePath(QStringLiteral("registratore")));
+        registro->nota(QStringLiteral("Prova collegamento da Impostazioni: %1").arg(indirizzo));
+        fileRegistro = registro->fileDiOggi();
+        trasporto = std::move(registro);
+    }
     QGuiApplication::setOverrideCursor(Qt::WaitCursor);
-    StampanteCustomXml rt(std::make_unique<TrasportoHttpCustom>(indirizzo), ConfigurazioneCustom::predefinita());
+    StampanteCustomXml rt(std::move(trasporto), ConfigurazioneCustom::daTesto(m_rtPagamenti->text(), m_rtAliquote->text()));
     QString errore;
     const bool ok = rt.leggiInformazioni(&errore, 5000);
+    const EsitoFiscale stato = ok ? rt.stato() : EsitoFiscale{};
     QGuiApplication::restoreOverrideCursor();
+    const QString dove = fileRegistro.isEmpty() ? QString()
+                                                : QStringLiteral("\n\nRegistro: %1").arg(QDir::toNativeSeparators(fileRegistro));
     if (ok) {
-        log(QStringLiteral("Registratore %1 raggiungibile").arg(rt.matricola()));
-        QMessageBox::information(this, QStringLiteral("Registratore"), rt.descrizioneInformazioni());
+        log(QStringLiteral("Registratore %1 raggiungibile%2")
+                .arg(rt.matricola(), stato.ok ? QString() : QStringLiteral(" — stato: ") + stato.errore));
+        const QString testo = rt.descrizioneInformazioni()
+                            + QStringLiteral("\nStato: %1").arg(stato.ok ? QStringLiteral("pronto") : stato.errore) + dove;
+        if (stato.ok)
+            QMessageBox::information(this, QStringLiteral("Registratore"), testo);
+        else
+            QMessageBox::warning(this, QStringLiteral("Registratore"), testo);
     } else {
         log(QStringLiteral("Registratore %1: %2").arg(indirizzo, errore));
-        QMessageBox::warning(this, QStringLiteral("Registratore"), errore);
+        QMessageBox::warning(this, QStringLiteral("Registratore"), errore + dove);
     }
 }
 

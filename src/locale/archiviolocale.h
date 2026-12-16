@@ -68,6 +68,7 @@ struct StatoRt {
 class ArchivioLocale {
 public:
     explicit ArchivioLocale(const QString& percorso);   // ":memory:" per i test
+    QString percorso() const { return m_percorso; }
     ~ArchivioLocale();
     ArchivioLocale(const ArchivioLocale&) = delete;
     ArchivioLocale& operator=(const ArchivioLocale&) = delete;

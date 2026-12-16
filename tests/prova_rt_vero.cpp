@@ -1,36 +1,81 @@
-// Prova del driver Custom sul registratore VERO (K3-F RT), da usare solo in MODALITÀ ADDESTRAMENTO.
-// Non è un test automatico (non sta in ctest): si lancia a mano dal PC collegato in rete al
-// registratore e scrive ogni scambio XML in un file, per correggere il driver con le risposte vere.
+// Prova del driver Custom sul registratore VERO (K3-F RT). Non è un test automatico (non sta in
+// ctest): si lancia dal PC collegato in rete al registratore e scrive ogni scambio XML in un file,
+// per correggere il driver con le risposte vere.
 //
+// Aperto senza argomenti (doppio clic, ProvaRegistratore.bat) mostra una finestra con le prove.
+// Da riga di comando:
 //   mdr-prova-rt 192.168.1.50                           solo letture (informazioni e stato)
+//   mdr-prova-rt 192.168.1.50 --non-fiscale             + stampa non fiscale di prova
+//   mdr-prova-rt 192.168.1.50 --cassetto                + apertura del cassetto
 //   mdr-prova-rt 192.168.1.50 --addestramento           + vendite, reso, annullo, ristampa, cassetto
 //   mdr-prova-rt 192.168.1.50 --addestramento --chiusura  + chiusura Z alla fine
-//   opzioni: --aliquote "2200=1;1000=2"  --pagamenti "contanti=1;carta=3"
+//   mdr-prova-rt https://192.168.1.50                   HTTPS (certificato autofirmato accettato)
+//   opzioni: --aliquote "2200=1;1000=2"  --pagamenti "contanti=0;carta=2/1"
+//            --utente <utente> --password <password>   (autenticazione HTTP Basic, se richiesta)
 //            --cartella <dove scrivere il registro> (predefinita: Documenti\prova-rt)
 //
-// Senza --addestramento non si emette nessun documento: un registratore in modalità normale
-// emetterebbe scontrini fiscali veri. La chiusura Z vuole anche --chiusura.
+// Letture, stampa non fiscale e cassetto non emettono documenti fiscali: si possono fare anche col
+// registratore in servizio. Le vendite di prova si fanno SOLO in modalità addestramento: senza
+// --addestramento non si emette nessun documento fiscale, e anche con --addestramento il programma
+// si ferma se il registratore non dice di esserlo (salvo --forza, se il tecnico lo conferma).
 #include "fiscal/customxml.h"
 
-#include <QCoreApplication>
+#include <QApplication>
+#include <QCheckBox>
 #include <QDateTime>
+#include <QDesktopServices>
+#include <QDialog>
 #include <QDir>
-#include <QFile>
+#include <QFontDatabase>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QPushButton>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTextStream>
-#include <QTime>
+#include <QThread>
+#include <QToolButton>
+#include <QUrl>
 #include <QUuid>
+#include <QVBoxLayout>
 
 #include <cstdio>
+#include <functional>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 using namespace mdr;
 
 namespace {
 
-QTextStream& out()
+struct OpzioniProva {
+    QString indirizzo;
+    bool nonFiscale = false;
+    bool cassetto = false;
+    bool addestramento = false;   // vendite, reso, annullo, ristampa (documenti fiscali)
+    bool chiusura = false;
+    bool forza = false;
+    QString aliquote;
+    QString pagamenti;
+    QString utente;
+    QString password;
+    QString cartella;
+    QString xmlLibero;            // richiesta scritta a mano (solo dalla finestra)
+};
+
+using Scrivi = std::function<void(const QString&)>;
+
+QString cartellaPredefinita()
 {
-    static QTextStream s(stdout);
-    return s;
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).filePath(QStringLiteral("prova-rt"));
 }
 
 RigaCarrello riga(const QString& descrizione, const QString& reparto, int aliquota, const QString& natura,
@@ -45,88 +90,126 @@ void paga(Carrello& c, TipoPagamento tipo)
     c.aggiungiPagamento({tipo, c.residuo()});
 }
 
-int passati = 0;
-int falliti = 0;
-
-void esito(const QString& passo, const EsitoFiscale& e)
+// Una richiesta scritta a mano che emetterebbe un documento fiscale o una chiusura.
+bool richiestaFiscale(const QString& xml)
 {
-    if (e.ok) {
-        ++passati;
-        out() << "OK      " << passo << "  (Z " << e.numeroAzzeramento << ", documento " << e.numeroDocumento << ")\n";
-    } else {
-        ++falliti;
-        out() << "ERRORE  " << passo << ": " << e.errore << "\n";
-    }
-    out().flush();
+    for (const char* tag : {"printerFiscalReceipt", "printerFiscalReport", "printZReport", "beginFiscalReceipt",
+                            "beginRtDocRefund", "beginRtDocAnnulment"})
+        if (xml.contains(QLatin1String(tag), Qt::CaseInsensitive))
+            return true;
+    return false;
 }
 
-} // namespace
-
-int main(int argc, char* argv[])
+// Esegue le prove scelte. Ritorna 0 se tutto è andato, 1 se qualcosa no.
+int eseguiProva(const OpzioniProva& o, const Scrivi& scrivi)
 {
-    QCoreApplication app(argc, argv);
-    const auto a = app.arguments();
-    if (a.size() < 2 || a[1].startsWith(QLatin1String("--"))) {
-        out() << "Uso: mdr-prova-rt <indirizzo[:porta]> [--addestramento] [--chiusura] [--aliquote ...] "
-                 "[--pagamenti ...] [--cartella dir] [--forza]\n";
-        return 2;
-    }
-    const QString indirizzo = a[1];
-    const bool addestramento = a.contains(QStringLiteral("--addestramento"));
-    const bool chiusura = a.contains(QStringLiteral("--chiusura"));
-    auto opzione = [&a](const QString& nome) {
-        const int i = a.indexOf(nome);
-        return i > 0 && i + 1 < a.size() ? a[i + 1] : QString();
+    int passati = 0;
+    int falliti = 0;
+    auto esito = [&](const QString& passo, const EsitoFiscale& e) {
+        if (e.ok) {
+            ++passati;
+            QString dettaglio;
+            if (e.numeroAzzeramento || e.numeroDocumento)
+                dettaglio = QStringLiteral("  (Z %1, documento %2)").arg(e.numeroAzzeramento).arg(e.numeroDocumento);
+            scrivi(QStringLiteral("OK      %1%2").arg(passo, dettaglio));
+        } else {
+            ++falliti;
+            scrivi(QStringLiteral("ERRORE  %1: %2").arg(passo, e.errore));
+        }
     };
-    QString cartella = opzione(QStringLiteral("--cartella"));
-    if (cartella.isEmpty())
-        cartella = QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).filePath(QStringLiteral("prova-rt"));
-    const auto conf = ConfigurazioneCustom::daTesto(opzione(QStringLiteral("--pagamenti")), opzione(QStringLiteral("--aliquote")));
+
+    const QString cartella = o.cartella.isEmpty() ? cartellaPredefinita() : o.cartella;
+    const auto conf = ConfigurazioneCustom::daTesto(o.pagamenti, o.aliquote);
 
     // Stesso registro della cassa: <cartella>/rt-AAAAMMGG.log, con ogni richiesta e risposta
-    auto trasporto = std::make_unique<TrasportoConRegistro>(std::make_unique<TrasportoHttpCustom>(indirizzo), cartella, 365);
+    auto trasporto = std::make_unique<TrasportoConRegistro>(std::make_unique<TrasportoHttpCustom>(o.indirizzo, o.utente, o.password), cartella, 365);
     auto* reg = trasporto.get();
     const QString registro = reg->fileDiOggi();
-    reg->nota(QStringLiteral("Prova su %1, pagamenti \"%2\", aliquote \"%3\", addestramento=%4 chiusura=%5")
-                  .arg(indirizzo, conf.testoPagamenti(), conf.testoAliquote())
-                  .arg(addestramento)
-                  .arg(chiusura));
+    reg->nota(QStringLiteral("Prova su %1, pagamenti \"%2\", aliquote \"%3\", autenticazione=%8, non fiscale=%4 "
+                             "cassetto=%5 addestramento=%6 chiusura=%7")
+                  .arg(o.indirizzo, conf.testoPagamenti(), conf.testoAliquote())
+                  .arg(o.nonFiscale)
+                  .arg(o.cassetto)
+                  .arg(o.addestramento)
+                  .arg(o.chiusura)
+                  .arg(o.utente.isEmpty() ? QStringLiteral("no") : QStringLiteral("utente ") + o.utente));
     StampanteCustomXml rt(std::move(trasporto), conf);
-    out() << "Registratore " << indirizzo << " — registro: " << QDir::toNativeSeparators(registro) << "\n\n";
+    scrivi(QStringLiteral("Registratore %1 — registro: %2\n").arg(o.indirizzo, QDir::toNativeSeparators(registro)));
 
     // 1. Sola lettura
     reg->nota(QStringLiteral("informazioni"));
     QString errore;
     if (!rt.leggiInformazioni(&errore)) {
-        out() << "ERRORE  informazioni: " << errore << "\nIl registratore non risponde: controllare indirizzo, rete e servizio XML.\n";
+        scrivi(QStringLiteral("ERRORE  informazioni: %1\nIl registratore non risponde: controllare indirizzo, "
+                              "rete e servizio XML.").arg(errore));
         return 1;
     }
-    out() << "OK      informazioni: matricola " << rt.matricola() << " — " << rt.descrizioneInformazioni() << "\n";
+    scrivi(QStringLiteral("OK      informazioni: matricola %1 — %2").arg(rt.matricola(), rt.descrizioneInformazioni()));
+    scrivi(QStringLiteral("        modalità: %1").arg(rt.inAddestramento() ? QStringLiteral("ADDESTRAMENTO")
+                                                                           : QStringLiteral("normale (fiscale)")));
     reg->nota(QStringLiteral("stato"));
     esito(QStringLiteral("stato"), rt.stato());
 
-    if (!addestramento) {
-        out() << "\nSolo letture. Con il registratore in MODALITÀ ADDESTRAMENTO rilanciare con --addestramento.\n";
+    // 2. Prove senza documenti fiscali
+    if (o.nonFiscale) {
+        reg->nota(QStringLiteral("stampa non fiscale"));
+        esito(QStringLiteral("stampa non fiscale"),
+              rt.stampaNonFiscale({QStringLiteral("MONDO DEL RISPARMIO"), QStringLiteral("PROVA DI STAMPA"),
+                                   QDateTime::currentDateTime().toString(QStringLiteral("dd/MM/yyyy HH:mm:ss")),
+                                   QStringLiteral("NESSUN VALORE FISCALE")}));
+    }
+    if (o.cassetto) {
+        reg->nota(QStringLiteral("cassetto"));
+        esito(QStringLiteral("apertura cassetto"), rt.aperturaCassetto());
+    }
+    if (!o.xmlLibero.trimmed().isEmpty()) {
+        if (richiestaFiscale(o.xmlLibero) && !(o.addestramento && (rt.inAddestramento() || o.forza))) {
+            ++falliti;
+            scrivi(QStringLiteral("FERMO   richiesta a mano: contiene un documento fiscale o una chiusura. "
+                                  "Si manda solo in addestramento (spuntare le vendite di prova)."));
+        } else {
+            reg->nota(QStringLiteral("richiesta scritta a mano"));
+            const auto r = reg->invia(o.xmlLibero.trimmed().toUtf8(), 30000);
+            if (!r.ricevuta) {
+                ++falliti;
+                scrivi(QStringLiteral("ERRORE  richiesta a mano: %1").arg(r.errore));
+            } else {
+                const auto c = leggiRispostaCustom(r.corpo);
+                const bool ok = c.valida && c.successo;
+                ok ? ++passati : ++falliti;
+                scrivi(QStringLiteral("%1 richiesta a mano%2\n%3")
+                           .arg(ok ? QStringLiteral("OK     ") : QStringLiteral("ERRORE "),
+                                c.valida && !c.successo ? QStringLiteral(": ") + messaggioErroreCustom(c.stato) : QString(),
+                                QString::fromUtf8(r.corpo).trimmed()));
+            }
+        }
+    }
+
+    if (!o.addestramento) {
+        scrivi(QStringLiteral("\nNessun documento fiscale emesso. Le vendite di prova si fanno solo con il "
+                              "registratore in MODALITÀ ADDESTRAMENTO."));
+        scrivi(QStringLiteral("Riepilogo: %1 passi riusciti, %2 con errore. Registro: %3")
+                   .arg(passati).arg(falliti).arg(QDir::toNativeSeparators(registro)));
         return falliti ? 1 : 0;
     }
     // Sicurezza in più: getInfo dice se il registratore è in simulazione (addestramento). Se non lo
     // è ci si ferma: i documenti sarebbero fiscali veri. --forza solo se il tecnico conferma che
     // l'addestramento è attivo e il registratore non lo dice in getInfo.
-    if (!rt.inAddestramento() && !a.contains(QStringLiteral("--forza"))) {
-        out() << "\nFERMO: il registratore non risulta in addestramento (getInfo, \"simulation\").\n"
-                 "Nessun documento emesso. Metterlo in addestramento col tecnico (o, se lui conferma, --forza).\n";
+    if (!rt.inAddestramento() && !o.forza) {
+        scrivi(QStringLiteral("\nFERMO: il registratore non risulta in addestramento (getInfo, \"simulation\").\n"
+                              "Nessun documento emesso. Metterlo in addestramento col tecnico (o, se lui conferma, "
+                              "\"forza\")."));
         return 1;
     }
 
-    // 2. Vendita in contanti, una riga al 22%
+    // 3. Vendita in contanti, una riga al 22%
     reg->nota(QStringLiteral("vendita contanti"));
     Carrello v1;
     v1.aggiungiRiga(riga(QStringLiteral("PROVA CONTANTI 22%"), QStringLiteral("1"), 2200, {}, Quantita::pezzi(1), 100));
     paga(v1, TipoPagamento::Contanti);
-    const auto e1 = rt.emettiDocumentoCommerciale(v1);
-    esito(QStringLiteral("vendita in contanti (1,00 al 22%)"), e1);
+    esito(QStringLiteral("vendita in contanti (1,00 al 22%)"), rt.emettiDocumentoCommerciale(v1));
 
-    // 3. Carta: più pezzi dello stesso articolo al 10%
+    // 4. Carta: più pezzi dello stesso articolo al 10%
     reg->nota(QStringLiteral("vendita carta, 3 pezzi"));
     Carrello v2;
     v2.aggiungiRiga(riga(QStringLiteral("PROVA 3 PEZZI 10%"), QStringLiteral("2"), 1000, {}, Quantita::pezzi(3), 120));
@@ -134,7 +217,7 @@ int main(int argc, char* argv[])
     const auto e2 = rt.emettiDocumentoCommerciale(v2);
     esito(QStringLiteral("vendita con carta (3 x 1,20 al 10%)"), e2);
 
-    // 4. Aliquote diverse, peso, sconto di riga e sul totale, pagamento misto
+    // 5. Aliquote diverse, peso, sconto di riga e sul totale, pagamento misto
     reg->nota(QStringLiteral("vendita aliquote miste, sconti, pagamento misto"));
     Carrello v3;
     v3.aggiungiRiga(riga(QStringLiteral("PROVA 22%"), QStringLiteral("1"), 2200, {}, Quantita::pezzi(1), 250, 20));
@@ -148,16 +231,15 @@ int main(int argc, char* argv[])
     const auto e3 = rt.emettiDocumentoCommerciale(v3);
     esito(QStringLiteral("vendita con 5 aliquote, sconti e pagamento misto (totale %1)").arg(v3.totale().toString()), e3);
 
-    // 5. Codice fiscale del cliente (spesa sanitaria)
+    // 6. Codice fiscale del cliente (spesa sanitaria)
     reg->nota(QStringLiteral("vendita con codice fiscale"));
     Carrello v4;
     v4.aggiungiRiga(riga(QStringLiteral("PROVA DISPOSITIVO MEDICO"), QStringLiteral("1"), 2200, {}, Quantita::pezzi(1), 500));
     v4.impostaCodiceFiscale(QStringLiteral("RSSMRA80A01H501U"));
     paga(v4, TipoPagamento::Bancomat);
-    const auto e4 = rt.emettiDocumentoCommerciale(v4);
-    esito(QStringLiteral("vendita con codice fiscale, bancomat"), e4);
+    esito(QStringLiteral("vendita con codice fiscale, bancomat"), rt.emettiDocumentoCommerciale(v4));
 
-    // 6. Reso di una riga della vendita 4 (aliquote miste) e annullo della vendita 2
+    // 7. Reso di una riga della vendita con aliquote miste e annullo della vendita con carta
     if (e3.ok) {
         reg->nota(QStringLiteral("reso"));
         Carrello reso;
@@ -172,33 +254,305 @@ int main(int argc, char* argv[])
         esito(QStringLiteral("annullo della vendita con carta"), rt.annullo(rif));
         reg->nota(QStringLiteral("annullo ripetuto (deve essere rifiutato)"));
         const auto doppio = rt.annullo(rif);
-        out() << (doppio.ok ? "ATTENZIONE annullo ripetuto accettato\n" : "OK      annullo ripetuto rifiutato: ")
-              << (doppio.ok ? QString() : doppio.errore + QStringLiteral("\n"));
+        scrivi(doppio.ok ? QStringLiteral("ATTENZIONE annullo ripetuto accettato")
+                         : QStringLiteral("OK      annullo ripetuto rifiutato: ") + doppio.errore);
     }
 
-    // 7. Ristampa e cassetto
+    // 8. Ristampa e cassetto
     reg->nota(QStringLiteral("ristampa"));
     esito(QStringLiteral("ristampa dell'ultimo documento"), rt.ristampaUltimoDocumento());
-    reg->nota(QStringLiteral("cassetto"));
-    esito(QStringLiteral("apertura cassetto"), rt.aperturaCassetto());
+    if (!o.cassetto) {
+        reg->nota(QStringLiteral("cassetto"));
+        esito(QStringLiteral("apertura cassetto"), rt.aperturaCassetto());
+    }
 
-    // 8. Chiusura Z (solo se richiesta)
-    if (chiusura) {
+    // 9. Chiusura Z (solo se richiesta)
+    if (o.chiusura) {
         reg->nota(QStringLiteral("chiusura Z"));
         const auto z = rt.chiusuraGiornaliera();
         esito(QStringLiteral("chiusura Z"), z);
         if (z.ok && z.totali.presenti) {
-            out() << "        totali: corrispettivi " << z.totali.totale.toString() << ", vendite " << z.totali.vendite.toString()
-                  << ", resi " << z.totali.resi.toString() << ", annulli " << z.totali.annulli.toString()
-                  << ", documenti " << z.totali.documenti << "\n";
+            scrivi(QStringLiteral("        totali: corrispettivi %1, vendite %2, resi %3, annulli %4, documenti %5")
+                       .arg(z.totali.totale.toString(), z.totali.vendite.toString(), z.totali.resi.toString(),
+                            z.totali.annulli.toString())
+                       .arg(z.totali.documenti));
             for (auto it = z.totali.perAliquota.cbegin(); it != z.totali.perAliquota.cend(); ++it)
-                out() << "        aliquota " << it.key() / 100.0 << "%: " << it.value().toString() << "\n";
+                scrivi(QStringLiteral("        aliquota %1%: %2").arg(it.key() / 100.0).arg(it.value().toString()));
         }
     } else {
-        out() << "        chiusura Z non fatta (aggiungere --chiusura)\n";
+        scrivi(QStringLiteral("        chiusura Z non fatta"));
     }
 
-    out() << "\nRiepilogo: " << passati << " passi riusciti, " << falliti << " con errore. Registro: "
-          << QDir::toNativeSeparators(registro) << "\n";
+    scrivi(QStringLiteral("\nRiepilogo: %1 passi riusciti, %2 con errore. Registro: %3")
+               .arg(passati).arg(falliti).arg(QDir::toNativeSeparators(registro)));
     return falliti ? 1 : 0;
+}
+
+// --- Riga di comando ---------------------------------------------------------------------------
+
+int rigaDiComando(const QStringList& a)
+{
+    QTextStream out(stdout);
+    if (a.size() < 2 || a[1].startsWith(QLatin1String("--"))) {
+        out << "Uso: mdr-prova-rt <[https://]indirizzo[:porta]> [--non-fiscale] [--cassetto] [--addestramento] [--chiusura] "
+               "[--aliquote ...] [--pagamenti ...] [--utente u --password p] [--cartella dir] [--forza]\n"
+               "Senza argomenti si apre la finestra.\n";
+        return 2;
+    }
+    auto opzione = [&a](const QString& nome) {
+        const int i = a.indexOf(nome);
+        return i > 0 && i + 1 < a.size() ? a[i + 1] : QString();
+    };
+    OpzioniProva o;
+    o.indirizzo = a[1];
+    o.nonFiscale = a.contains(QStringLiteral("--non-fiscale"));
+    o.cassetto = a.contains(QStringLiteral("--cassetto"));
+    o.addestramento = a.contains(QStringLiteral("--addestramento"));
+    o.chiusura = a.contains(QStringLiteral("--chiusura"));
+    o.forza = a.contains(QStringLiteral("--forza"));
+    o.aliquote = opzione(QStringLiteral("--aliquote"));
+    o.pagamenti = opzione(QStringLiteral("--pagamenti"));
+    o.cartella = opzione(QStringLiteral("--cartella"));
+    o.utente = opzione(QStringLiteral("--utente"));
+    o.password = opzione(QStringLiteral("--password"));
+    return eseguiProva(o, [&out](const QString& riga) {
+        out << riga << "\n";
+        out.flush();
+    });
+}
+
+// --- Finestra ----------------------------------------------------------------------------------
+
+class FinestraProva : public QDialog {
+public:
+    FinestraProva()
+    {
+        setWindowTitle(QStringLiteral("Mondo del Risparmio — Prova del registratore"));
+        resize(940, 650);   // ci sta anche sul POS a 1024x768, con barra del titolo e di Windows
+        QSettings s(QStringLiteral("Mondo del Risparmio"), QStringLiteral("mdr-prova-rt"));
+
+        auto* titolo = new QLabel(QStringLiteral(
+            "<b>Prova del registratore Custom</b><br>Ogni scambio col registratore viene scritto nel registro "
+            "(da mandare a chi segue il programma)."));
+        titolo->setWordWrap(true);
+
+        m_indirizzo = new QLineEdit(s.value(QStringLiteral("indirizzo")).toString());
+        m_indirizzo->setPlaceholderText(QStringLiteral("es. 192.168.1.50 oppure https://192.168.1.50"));
+        auto* formIndirizzo = new QFormLayout;
+        formIndirizzo->addRow(QStringLiteral("Indirizzo IP del registratore:"), m_indirizzo);
+
+        // Prove sicure
+        auto* sicure = new QGroupBox(QStringLiteral("Prove senza scontrini (si possono fare col registratore in servizio)"));
+        auto* letture = new QCheckBox(QStringLiteral("Letture: informazioni, stato, modalità (sempre)"));
+        letture->setChecked(true);
+        letture->setEnabled(false);
+        m_nonFiscale = new QCheckBox(QStringLiteral("Stampa non fiscale di prova (4 righe, nessun valore fiscale)"));
+        m_nonFiscale->setChecked(true);
+        m_cassetto = new QCheckBox(QStringLiteral("Apertura del cassetto"));
+        auto* ls = new QVBoxLayout(sicure);
+        ls->addWidget(letture);
+        ls->addWidget(m_nonFiscale);
+        ls->addWidget(m_cassetto);
+
+        // Documenti fiscali
+        auto* fiscali = new QGroupBox(QStringLiteral("Documenti fiscali di prova (SOLO in modalità addestramento)"));
+        m_addestramento = new QCheckBox(QStringLiteral("4 vendite, un reso, un annullo, ristampa"));
+        m_chiusura = new QCheckBox(QStringLiteral("Chiusura Z alla fine"));
+        m_forza = new QCheckBox(QStringLiteral("Forza: il tecnico conferma l'addestramento anche se il registratore non lo dice"));
+        m_chiusura->setEnabled(false);
+        m_forza->setEnabled(false);
+        auto* avviso = new QLabel(QStringLiteral(
+            "Se il registratore non risulta in addestramento il programma si ferma da solo e non emette niente."));
+        avviso->setWordWrap(true);
+        avviso->setStyleSheet(QStringLiteral("color:#a33;"));
+        auto* lf = new QVBoxLayout(fiscali);
+        lf->addWidget(m_addestramento);
+        lf->addWidget(m_chiusura);
+        lf->addWidget(m_forza);
+        lf->addWidget(avviso);
+        connect(m_addestramento, &QCheckBox::toggled, this, [this](bool on) {
+            m_chiusura->setEnabled(on);
+            m_forza->setEnabled(on);
+            if (!on) {
+                m_chiusura->setChecked(false);
+                m_forza->setChecked(false);
+            }
+        });
+
+        // Avanzate (nascoste)
+        auto* mostraAvanzate = new QToolButton;
+        mostraAvanzate->setText(QStringLiteral("Avanzate ▸"));
+        mostraAvanzate->setCheckable(true);
+        mostraAvanzate->setAutoRaise(true);
+        auto* avanzate = new QGroupBox(QStringLiteral("Avanzate"));
+        avanzate->setVisible(false);
+        m_aliquote = new QLineEdit(s.value(QStringLiteral("aliquote")).toString());
+        m_aliquote->setPlaceholderText(QStringLiteral("es. 2200=1;1000=2;400=3;N4=4;500=5 (vuoto = IVA dal reparto)"));
+        m_pagamenti = new QLineEdit(s.value(QStringLiteral("pagamenti")).toString());
+        m_pagamenti->setPlaceholderText(QStringLiteral("vuoto = 0 contanti, 2 elettronico, 3 ticket, 4 non riscosso; "
+                                                       "/n = index, es. carta=2/1"));
+        m_utente = new QLineEdit(s.value(QStringLiteral("utente")).toString());
+        m_utente->setPlaceholderText(QStringLiteral("facoltativo, di solito la matricola"));
+        m_password = new QLineEdit;
+        m_password->setEchoMode(QLineEdit::Password);
+        m_password->setPlaceholderText(QStringLiteral("facoltativa (non viene salvata)"));
+        m_cartella = new QLineEdit(s.value(QStringLiteral("cartella"), cartellaPredefinita()).toString());
+        m_xml = new QPlainTextEdit;
+        m_xml->setPlaceholderText(QStringLiteral(
+            "Richiesta XML scritta a mano (facoltativa), es.\n"
+            "<printerCommand><queryPrinterStatus></queryPrinterStatus></printerCommand>\n"
+            "Documenti fiscali e chiusure qui si mandano solo in addestramento."));
+        m_xml->setMaximumHeight(90);
+        auto* la = new QFormLayout(avanzate);
+        la->addRow(QStringLiteral("Aliquote (IVA=idVat):"), m_aliquote);
+        la->addRow(QStringLiteral("Pagamenti:"), m_pagamenti);
+        la->addRow(QStringLiteral("Utente HTTP:"), m_utente);
+        la->addRow(QStringLiteral("Password HTTP:"), m_password);
+        la->addRow(QStringLiteral("Cartella del registro:"), m_cartella);
+        la->addRow(QStringLiteral("Richiesta XML:"), m_xml);
+        connect(mostraAvanzate, &QToolButton::toggled, this, [avanzate, mostraAvanzate](bool on) {
+            avanzate->setVisible(on);
+            mostraAvanzate->setText(on ? QStringLiteral("Avanzate ▾") : QStringLiteral("Avanzate ▸"));
+        });
+
+        // Registro a video
+        m_log = new QPlainTextEdit;
+        m_log->setReadOnly(true);
+        m_log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_log->setPlaceholderText(QStringLiteral("Qui compare l'esito di ogni passo."));
+
+        m_avvia = new QPushButton(QStringLiteral("Avvia prova"));
+        m_avvia->setDefault(true);
+        auto* apri = new QPushButton(QStringLiteral("Apri cartella del registro"));
+        auto* chiudi = new QPushButton(QStringLiteral("Chiudi"));
+        connect(m_avvia, &QPushButton::clicked, this, [this] { avvia(); });
+        connect(apri, &QPushButton::clicked, this, [this] {
+            QDir().mkpath(m_cartella->text());
+            QDesktopServices::openUrl(QUrl::fromLocalFile(m_cartella->text()));
+        });
+        connect(chiudi, &QPushButton::clicked, this, &QDialog::reject);
+        auto* pulsanti = new QHBoxLayout;
+        pulsanti->addWidget(m_avvia);
+        pulsanti->addWidget(apri);
+        pulsanti->addStretch();
+        pulsanti->addWidget(chiudi);
+
+        auto* l = new QVBoxLayout(this);
+        l->addWidget(titolo);
+        l->addLayout(formIndirizzo);
+        auto* gruppi = new QHBoxLayout;
+        gruppi->addWidget(sicure, 1);
+        gruppi->addWidget(fiscali, 1);
+        l->addLayout(gruppi);
+        l->addWidget(mostraAvanzate, 0, Qt::AlignLeft);
+        l->addWidget(avanzate);
+        l->addWidget(m_log, 1);
+        l->addLayout(pulsanti);
+    }
+
+    void reject() override
+    {
+        if (m_lavoro)   // una prova in corso non si interrompe a metà
+            return;
+        QDialog::reject();
+    }
+
+private:
+    void avvia()
+    {
+        OpzioniProva o;
+        o.indirizzo = m_indirizzo->text().trimmed();
+        if (o.indirizzo.isEmpty()) {
+            QMessageBox::warning(this, windowTitle(), QStringLiteral("Scrivere l'indirizzo IP del registratore."));
+            m_indirizzo->setFocus();
+            return;
+        }
+        o.nonFiscale = m_nonFiscale->isChecked();
+        o.cassetto = m_cassetto->isChecked();
+        o.addestramento = m_addestramento->isChecked();
+        o.chiusura = m_chiusura->isChecked();
+        o.forza = m_forza->isChecked();
+        o.aliquote = m_aliquote->text().trimmed();
+        o.pagamenti = m_pagamenti->text().trimmed();
+        o.utente = m_utente->text().trimmed();
+        o.password = m_password->text();
+        o.cartella = m_cartella->text().trimmed();
+        o.xmlLibero = m_xml->toPlainText();
+
+        if (o.addestramento) {
+            const QString testo = QStringLiteral(
+                "Verranno emessi documenti di prova%1.\n\nVa fatto SOLO con il registratore in MODALITÀ ADDESTRAMENTO%2.\n\n"
+                "Continuare?")
+                                      .arg(o.chiusura ? QStringLiteral(" e la chiusura Z") : QString(),
+                                           o.forza ? QStringLiteral(": con \"Forza\" il controllo automatico è "
+                                                                    "disattivato, i documenti sarebbero fiscali veri "
+                                                                    "se non lo fosse")
+                                                   : QString());
+            if (QMessageBox::warning(this, windowTitle(), testo, QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+                != QMessageBox::Yes)
+                return;
+        }
+
+        QSettings s(QStringLiteral("Mondo del Risparmio"), QStringLiteral("mdr-prova-rt"));
+        s.setValue(QStringLiteral("indirizzo"), o.indirizzo);
+        s.setValue(QStringLiteral("aliquote"), o.aliquote);
+        s.setValue(QStringLiteral("pagamenti"), o.pagamenti);
+        s.setValue(QStringLiteral("utente"), o.utente);
+        s.setValue(QStringLiteral("cartella"), o.cartella);
+
+        m_log->clear();
+        m_avvia->setEnabled(false);
+        m_avvia->setText(QStringLiteral("Prova in corso..."));
+        QPointer<QPlainTextEdit> log = m_log;
+        auto scrivi = [log](const QString& riga) {
+            QMetaObject::invokeMethod(
+                log, [log, riga] { if (log) log->appendPlainText(riga); }, Qt::QueuedConnection);
+        };
+        m_lavoro = QThread::create([o, scrivi] { eseguiProva(o, scrivi); });
+        connect(m_lavoro, &QThread::finished, this, [this] {
+            m_lavoro->deleteLater();
+            m_lavoro = nullptr;
+            m_avvia->setEnabled(true);
+            m_avvia->setText(QStringLiteral("Avvia prova"));
+        });
+        m_lavoro->start();
+    }
+
+    QLineEdit* m_indirizzo = nullptr;
+    QCheckBox* m_nonFiscale = nullptr;
+    QCheckBox* m_cassetto = nullptr;
+    QCheckBox* m_addestramento = nullptr;
+    QCheckBox* m_chiusura = nullptr;
+    QCheckBox* m_forza = nullptr;
+    QLineEdit* m_aliquote = nullptr;
+    QLineEdit* m_pagamenti = nullptr;
+    QLineEdit* m_utente = nullptr;
+    QLineEdit* m_password = nullptr;
+    QLineEdit* m_cartella = nullptr;
+    QPlainTextEdit* m_xml = nullptr;
+    QPlainTextEdit* m_log = nullptr;
+    QPushButton* m_avvia = nullptr;
+    QThread* m_lavoro = nullptr;
+};
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    if (argc > 1) {
+#ifdef Q_OS_WIN
+        // Programma a finestre: da riga di comando si riaggancia alla console di chi lo ha lanciato.
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            std::freopen("CONOUT$", "w", stdout);
+            std::freopen("CONOUT$", "w", stderr);
+            SetConsoleOutputCP(CP_UTF8);
+        }
+#endif
+        QCoreApplication app(argc, argv);
+        return rigaDiComando(app.arguments());
+    }
+    QApplication app(argc, argv);
+    FinestraProva f;
+    f.show();
+    return app.exec();
 }

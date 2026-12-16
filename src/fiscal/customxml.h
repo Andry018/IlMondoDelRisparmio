@@ -3,6 +3,7 @@
 #include "stampantefiscale.h"
 
 #include <QByteArray>
+#include <QStringList>
 #include <QList>
 #include <QMap>
 #include <QPair>
@@ -30,11 +31,15 @@ public:
     virtual RispostaTrasporto invia(const QByteArray& xml, int attesaMs) = 0;
 };
 
-// Servizio web dei Custom RT di 3a generazione (K3-F RT e simili): HTTP POST su
-// http://<indirizzo>/xml/printer.htm. L'indirizzo può avere la porta: "192.168.1.50:8080".
+// Servizio web dei Custom RT di 3a generazione (K3-F RT e simili): POST su
+// http://<indirizzo>/xml/printer.htm. L'indirizzo può avere la porta ("192.168.1.50:8080") e lo
+// schema: "https://192.168.1.50" per i firmware che accettano solo HTTPS (porta 443). In HTTPS il
+// certificato autofirmato del registratore è accettato (errori SelfSignedCertificate e
+// HostNameMismatch); gli altri errori del certificato no.
+// Utente e password facoltativi: se l'utente c'è, ogni richiesta porta "Authorization: Basic".
 class TrasportoHttpCustom : public TrasportoRt {
 public:
-    explicit TrasportoHttpCustom(const QString& indirizzo);
+    explicit TrasportoHttpCustom(const QString& indirizzo, const QString& utente = {}, const QString& password = {});
     ~TrasportoHttpCustom() override;
 
     RispostaTrasporto invia(const QByteArray& xml, int attesaMs) override;
@@ -42,6 +47,7 @@ public:
 
 private:
     QUrl m_url;
+    QByteArray m_autorizzazione;   // "Basic ..." o vuoto
     std::unique_ptr<QNetworkAccessManager> m_rete;
 };
 
@@ -85,12 +91,16 @@ QString messaggioErroreCustom(int stato);
 TotaliChiusura totaliDaGiornalieri(const RispostaCustom& r);
 
 // Corrispondenze con la programmazione del registratore, fatta dal rivenditore.
+// paymentType del protocollo XML Custom: 0 contanti, 1 assegno, 2 elettronico (carte, POS),
+// 3 ticket / buono pasto, 4 non riscosso. "index" sceglie quale pagamento di quel tipo (es. la
+// seconda carta programmata): facoltativo, se manca non si manda.
 struct ConfigurazioneCustom {
-    QMap<TipoPagamento, int> pagamenti;   // tipo -> paymentType (1-30)
+    QMap<TipoPagamento, int> pagamenti;   // tipo -> paymentType (0-30)
+    QMap<TipoPagamento, int> indici;      // tipo -> index (1-99), facoltativo
     QMap<QString, int> aliquote;          // "2200", "1000", "N2"... -> idVat; vuota = IVA dal reparto
 
     static ConfigurazioneCustom predefinita();
-    // Testi delle impostazioni: "contanti=1;carta=3" e "2200=1;1000=2;N4=5".
+    // Testi delle impostazioni: "contanti=0;carta=2/1" (tipo/index) e "2200=1;1000=2;N4=5".
     static ConfigurazioneCustom daTesto(const QString& pagamenti, const QString& aliquote);
     QString testoPagamenti() const;
     QString testoAliquote() const;
@@ -106,6 +116,7 @@ QByteArray xmlAnnullo(const RiferimentoDocumento& rif, const QString& matricolaP
 QByteArray xmlComando(const QString& tag, const QList<QPair<QString, QString>>& attributi = {});
 QByteArray xmlChiusuraZ();
 QByteArray xmlRistampa();
+QByteArray xmlNonFiscale(const QStringList& righe);
 
 // Driver del registratore Custom con il protocollo XML. I numeri di documento e di
 // azzeramento sono quelli restituiti dal registratore.
@@ -130,6 +141,9 @@ public:
     EsitoFiscale chiusuraGiornaliera() override;
     EsitoFiscale aperturaCassetto() override;
     EsitoFiscale ristampaUltimoDocumento() override;
+    // Stampa di prova non fiscale (printerNonFiscal): non è uno scontrino e non entra nei
+    // corrispettivi, si può fare anche col registratore in servizio. Solo per mdr-prova-rt.
+    EsitoFiscale stampaNonFiscale(const QStringList& righe);
 
     // Risposta di uno scontrino persa e registratore che non risponde subito alla domanda "qual è
     // l'ultimo documento?": si richiede ancora, con questa pausa tra un tentativo e l'altro
