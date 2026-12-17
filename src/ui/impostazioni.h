@@ -26,7 +26,7 @@ struct Impostazioni {
     QString rtUtente;        // facoltativi: autenticazione HTTP Basic del servizio XML (di solito la
     QString rtPassword;      // matricola per entrambi); vuoti = nessuna autenticazione
     QString rtMatricola;     // ultima matricola letta dal registratore (serve se all'avvio è spento)
-    QString rtPagamenti;     // paymentType XML dell'RT (0 contanti, 2 elettronico, 3 ticket, 4 non riscosso), "/n" = index
+    QString rtPagamenti;     // paymentType per ogni pagamento, es. "contanti=1; carta=3" ("/n" = index)
     QString rtAliquote;      // aliquote -> indice IVA dell'RT, es. "2200=1; 1000=2"; vuoto = IVA dal reparto
 
     // Aggiornamento automatico da GitHub Releases (token solo per repository privati).

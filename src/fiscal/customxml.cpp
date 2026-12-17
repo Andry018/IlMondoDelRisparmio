@@ -510,13 +510,15 @@ QList<QPair<QString, QString>> coppie(const QString& testo)
 
 ConfigurazioneCustom ConfigurazioneCustom::predefinita()
 {
-    // Codici paymentType del protocollo XML Custom (confermati dal tecnico, 16/12/2026): 0 contanti,
-    // 1 assegno, 2 elettronico (carte, bancomat, POS, Satispay), 3 ticket / buono pasto, 4 non
-    // riscosso. Non sono i numeri del protocollo seriale che usa SystemApp (contanti 1, carte 3,
-    // buoni 4). Senza index: il registratore usa il primo pagamento di quel tipo.
+    // Dipende dalla tabella pagamenti programmata sul registratore. Contanti, carte e buoni sono i
+    // numeri che SystemApp manda oggi ai registratori del negozio (TAB_Tipi_Pagamenti.Tender_Cassa:
+    // contanti 1, bancomat/carte 3, buoni 4), quindi quelli già programmati. I codici "0 contanti,
+    // 2 elettronico" indicati dal tecnico il 16/12/2026 la K3-F (firmware 15.04.05) li rifiuta:
+    // printRecTotal con paymentType="0" -> status 3. "Non riscosso" in SystemApp non c'è: 5 è da
+    // confermare col rivenditore (Impostazioni > Pagamenti RT).
     ConfigurazioneCustom c;
-    c.pagamenti = {{TipoPagamento::Contanti, 0},  {TipoPagamento::Carta, 2},      {TipoPagamento::Bancomat, 2},
-                   {TipoPagamento::Satispay, 2},  {TipoPagamento::BuonoPasto, 3}, {TipoPagamento::NonRiscosso, 4}};
+    c.pagamenti = {{TipoPagamento::Contanti, 1},  {TipoPagamento::Carta, 3},      {TipoPagamento::Bancomat, 3},
+                   {TipoPagamento::Satispay, 3},  {TipoPagamento::BuonoPasto, 4}, {TipoPagamento::NonRiscosso, 5}};
     return c;
 }
 

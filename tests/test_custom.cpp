@@ -98,12 +98,12 @@ private slots:
         QCOMPARE(c.pagamenti.value(TipoPagamento::Contanti), 1);
         QCOMPARE(c.pagamenti.value(TipoPagamento::Carta), 5);
         QCOMPARE(c.pagamenti.value(TipoPagamento::Bancomat), 6);
-        QCOMPARE(c.pagamenti.value(TipoPagamento::Satispay), 2);   // predefinito
+        QCOMPARE(c.pagamenti.value(TipoPagamento::Satispay), 3);   // predefinito
         QVERIFY(c.indici.isEmpty());
-        // Predefiniti: paymentType del protocollo XML Custom (0 contanti, 2 elettronico, 3 ticket,
-        // 4 non riscosso), senza index
+        // Predefiniti: i numeri che SystemApp manda ai registratori del negozio (carte 3, buoni 4),
+        // senza index. 0 (proposto dal tecnico) la K3-F lo rifiuta.
         const auto p = ConfigurazioneCustom::predefinita();
-        QCOMPARE(p.testoPagamenti(), QStringLiteral("contanti=0; carta=2; bancomat=2; satispay=2; buonopasto=3; nonriscosso=4"));
+        QCOMPARE(p.testoPagamenti(), QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=3; buonopasto=4; nonriscosso=5"));
         QVERIFY(p.indici.isEmpty());
 
         // 0 è un codice valido; "/n" aggiunge index; valori sbagliati si ignorano (resta il predefinito)
@@ -115,9 +115,9 @@ private slots:
         QCOMPARE(i.indici.value(TipoPagamento::Bancomat), 2);
         QVERIFY(!i.indici.contains(TipoPagamento::Satispay));
         QVERIFY(!i.indici.contains(TipoPagamento::Contanti));
-        QCOMPARE(i.pagamenti.value(TipoPagamento::BuonoPasto), 3);
+        QCOMPARE(i.pagamenti.value(TipoPagamento::BuonoPasto), 4);
         QVERIFY(!i.indici.contains(TipoPagamento::NonRiscosso));
-        QCOMPARE(i.testoPagamenti(), QStringLiteral("contanti=0; carta=2/1; bancomat=2/2; satispay=2; buonopasto=3; nonriscosso=4"));
+        QCOMPARE(i.testoPagamenti(), QStringLiteral("contanti=0; carta=2/1; bancomat=2/2; satispay=3; buonopasto=4; nonriscosso=5"));
         const auto rilettura = ConfigurazioneCustom::daTesto(i.testoPagamenti(), {});
         QCOMPARE(rilettura.pagamenti, i.pagamenti);
         QCOMPARE(rilettura.indici, i.indici);
@@ -150,7 +150,7 @@ private slots:
         QVERIFY(xml.contains(QStringLiteral("<printRecItemAdjustment adjustmentType=\"3\" description=\"SCONTO\" "
                                             "amount=\"10\" department=\"3\"></printRecItemAdjustment>")));
         QVERIFY(xml.contains(QStringLiteral(
-            "<printRecTotal description=\"CONTANTI\" payment=\"1000\" paymentType=\"0\"></printRecTotal>")));
+            "<printRecTotal description=\"CONTANTI\" payment=\"1000\" paymentType=\"1\"></printRecTotal>")));
         QVERIFY(xml.indexOf(QStringLiteral("printRecTotal")) < xml.indexOf(QStringLiteral("endFiscalReceipt")));
         QVERIFY(xml.trimmed().endsWith(QStringLiteral("</printerFiscalReceipt>")));
     }
@@ -189,7 +189,7 @@ private slots:
         QVERIFY(!reso.contains(QStringLiteral("checkOnly")));
         QVERIFY(!reso.contains(QStringLiteral("fiscalSerial")));
         QVERIFY(reso.contains(QStringLiteral("unitPrice=\"350\"")));
-        QVERIFY(reso.contains(QStringLiteral("payment=\"350\" paymentType=\"0\"")));
+        QVERIFY(reso.contains(QStringLiteral("payment=\"350\" paymentType=\"1\"")));
         QVERIFY(reso.contains(QStringLiteral("<endFiscalReceipt></endFiscalReceipt>")));
 
         // Documento di un altro registratore: matricola indicata.
@@ -223,7 +223,7 @@ private slots:
         c.aggiungiPagamento({TipoPagamento::Carta, Money::fromCents(350)});
         const QString senza = QString::fromUtf8(xmlScontrino(c, ConfigurazioneCustom::predefinita()));
         QVERIFY2(senza.contains(QStringLiteral(
-                     "<printRecTotal description=\"CARTA\" payment=\"350\" paymentType=\"2\"></printRecTotal>")),
+                     "<printRecTotal description=\"CARTA\" payment=\"350\" paymentType=\"3\"></printRecTotal>")),
                  qPrintable(senza));
         const QString con = QString::fromUtf8(xmlScontrino(c, ConfigurazioneCustom::daTesto(QStringLiteral("carta=2/1"), {})));
         QVERIFY2(con.contains(QStringLiteral(

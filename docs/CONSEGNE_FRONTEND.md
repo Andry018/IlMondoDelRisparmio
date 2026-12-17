@@ -80,11 +80,12 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
      autofirmato accettato: solo `SelfSignedCertificate` e `HostNameMismatch`); `rt/user` e `rt/password`
      in `mdr-cassa.ini` (o *Utente RT* / *Password RT* in Impostazioni) mandano `Authorization: Basic`.
      La password sta in chiaro nell'ini, come gli altri dati della postazione;
-   - **codici pagamento**: dal 16/12/2026 i predefiniti sono i paymentType del protocollo XML Custom
-     indicati dal tecnico: contanti=0, carta/bancomat/satispay=2 (elettronico), buono=3 (ticket), non
-     riscosso=4 (1 = assegno, non usato). `index` facoltativo con `/n` (es. `carta=2/1`), se manca non si
-     manda. Le casse con i vecchi predefiniti salvati (numeri seriali di SystemApp: 1, 3, 4, 5) passano da
-     sole ai nuovi; valori scritti a mano restano. **Da verificare sull'RT vero** (anche se serve `index`);
+   - **codici pagamento**: predefiniti quelli di SystemApp (`TAB_Tipi_Pagamenti.Tender_Cassa`):
+     contanti=1, carta/bancomat/satispay=3, buono=4, non riscosso=5 (**da confermare**). I codici "0
+     contanti, 2 elettronico" indicati dal tecnico il 16/12/2026 la K3-F del negozio (firmware 15.04.05)
+     li rifiuta: `printRecTotal paymentType="0"` -> status 3, scontrino annullato a 0,00 (registro del
+     16/12, documenti 1-4). `index` facoltativo con `/n` (es. `carta=3/1`), se manca non si manda.
+     **Da verificare sull'RT vero** contanti=1 e carta=3;
    - **aliquote**: senza mappa si usa l'IVA del reparto (reparti dell'RT = reparti del gestionale) e le righe
      con più pezzi escono come prezzo di riga + riga "3 x 1,20"; con la mappa (`2200=1; 1000=2`) si manda
      `idVat` e la quantità vera (formato intero: da verificare);

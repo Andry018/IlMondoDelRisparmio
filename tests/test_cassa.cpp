@@ -1692,19 +1692,18 @@ private slots:
             QSettings ini(m_dir.filePath("mdr-cassa.ini"), QSettings::IniFormat);
             QCOMPARE(ini.value("rt/user").toString(), QStringLiteral("STMTE000123"));
             QCOMPARE(ini.value("rt/password").toString(), QStringLiteral("STMTE000123"));
-            // Pagamenti: salvati coi codici XML
+            // Pagamenti: salvati coi codici di SystemApp, e alla riapertura restano quelli
+            // (fino al 17/12/2026 una "migrazione" li rimetteva a 0/2 a ogni avvio)
             QCOMPARE(ini.value("rt/pagamenti").toString(),
-                     QStringLiteral("contanti=0; carta=2; bancomat=2; satispay=2; buonopasto=3; nonriscosso=4"));
-            // Chi aveva i vecchi predefiniti (numeri seriali di SystemApp) passa ai codici XML...
-            ini.setValue("rt/pagamenti", "contanti=1; carta=3; bancomat=3; satispay=3; buonopasto=4; nonriscosso=5");
+                     QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=3; buonopasto=4; nonriscosso=5"));
         }
-        QVERIFY(Impostazioni::carica(m_dir.filePath("mdr-cassa.ini")).rtPagamenti.isEmpty());
+        QCOMPARE(Impostazioni::carica(m_dir.filePath("mdr-cassa.ini")).rtPagamenti,
+                 QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=3; buonopasto=4; nonriscosso=5"));
         {
-            // ...chi li aveva scritti a mano diversi li tiene
             QSettings ini(m_dir.filePath("mdr-cassa.ini"), QSettings::IniFormat);
-            ini.setValue("rt/pagamenti", "contanti=1; carta=3");
+            ini.setValue("rt/pagamenti", "contanti=0; carta=2");
         }
-        QCOMPARE(Impostazioni::carica(m_dir.filePath("mdr-cassa.ini")).rtPagamenti, QStringLiteral("contanti=1; carta=3"));
+        QCOMPARE(Impostazioni::carica(m_dir.filePath("mdr-cassa.ini")).rtPagamenti, QStringLiteral("contanti=0; carta=2"));
     }
     void prima_installazione_della_cassa()
     {

@@ -10,7 +10,7 @@
 //   mdr-prova-rt 192.168.1.50 --addestramento           + vendite, reso, annullo, ristampa, cassetto
 //   mdr-prova-rt 192.168.1.50 --addestramento --chiusura  + chiusura Z alla fine
 //   mdr-prova-rt https://192.168.1.50                   HTTPS (certificato autofirmato accettato)
-//   opzioni: --aliquote "2200=1;1000=2"  --pagamenti "contanti=0;carta=2/1"
+//   opzioni: --aliquote "2200=1;1000=2"  --pagamenti "contanti=1;carta=3/1"
 //            --utente <utente> --password <password>   (autenticazione HTTP Basic, se richiesta)
 //            --cartella <dove scrivere il registro> (predefinita: Documenti\prova-rt)
 //
@@ -26,6 +26,7 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -72,6 +73,14 @@ struct OpzioniProva {
 };
 
 using Scrivi = std::function<void(const QString&)>;
+
+// Impostazioni della cassa su questo PC (%LOCALAPPDATA%\Mondo del Risparmio\mdr-cassa\mdr-cassa.ini):
+// se ci sono, la finestra parte con lo stesso indirizzo, utente, password e codici della cassa.
+QString fileImpostazioniCassa()
+{
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
+        .filePath(QStringLiteral("Mondo del Risparmio/mdr-cassa/mdr-cassa.ini"));
+}
 
 QString cartellaPredefinita()
 {
@@ -336,10 +345,30 @@ public:
             "(da mandare a chi segue il programma)."));
         titolo->setWordWrap(true);
 
-        m_indirizzo = new QLineEdit(s.value(QStringLiteral("indirizzo")).toString());
+        // Valori della cassa di questo PC, se c'è: si usano dove la prova non ne ha di suoi.
+        const bool cassa = QFileInfo::exists(fileImpostazioniCassa());
+        QSettings c(fileImpostazioniCassa(), QSettings::IniFormat);
+        auto valore = [&](const QString& chiaveProva, const QString& chiaveCassa) {
+            const QString v = s.value(chiaveProva).toString();
+            return v.isEmpty() && cassa ? c.value(chiaveCassa).toString() : v;
+        };
+
+        m_indirizzo = new QLineEdit(valore(QStringLiteral("indirizzo"), QStringLiteral("rt/indirizzo")));
         m_indirizzo->setPlaceholderText(QStringLiteral("es. 192.168.1.50 oppure https://192.168.1.50"));
+        m_utente = new QLineEdit(valore(QStringLiteral("utente"), QStringLiteral("rt/user")));
+        m_utente->setPlaceholderText(QStringLiteral("se il registratore lo chiede: di solito la matricola"));
+        m_password = new QLineEdit(cassa ? c.value(QStringLiteral("rt/password")).toString() : QString());
+        m_password->setEchoMode(QLineEdit::Password);
+        m_password->setPlaceholderText(QStringLiteral("se il registratore la chiede: di solito la matricola"));
         auto* formIndirizzo = new QFormLayout;
         formIndirizzo->addRow(QStringLiteral("Indirizzo IP del registratore:"), m_indirizzo);
+        formIndirizzo->addRow(QStringLiteral("Utente:"), m_utente);
+        formIndirizzo->addRow(QStringLiteral("Password:"), m_password);
+        if (cassa) {
+            auto* daCassa = new QLabel(QStringLiteral("Valori vuoti presi dalle impostazioni della cassa di questo PC."));
+            daCassa->setStyleSheet(QStringLiteral("color:gray;"));
+            formIndirizzo->addRow(QString(), daCassa);
+        }
 
         // Prove sicure
         auto* sicure = new QGroupBox(QStringLiteral("Prove senza scontrini (si possono fare col registratore in servizio)"));
@@ -386,16 +415,11 @@ public:
         mostraAvanzate->setAutoRaise(true);
         auto* avanzate = new QGroupBox(QStringLiteral("Avanzate"));
         avanzate->setVisible(false);
-        m_aliquote = new QLineEdit(s.value(QStringLiteral("aliquote")).toString());
+        m_aliquote = new QLineEdit(valore(QStringLiteral("aliquote"), QStringLiteral("rt/aliquote")));
         m_aliquote->setPlaceholderText(QStringLiteral("es. 2200=1;1000=2;400=3;N4=4;500=5 (vuoto = IVA dal reparto)"));
-        m_pagamenti = new QLineEdit(s.value(QStringLiteral("pagamenti")).toString());
-        m_pagamenti->setPlaceholderText(QStringLiteral("vuoto = 0 contanti, 2 elettronico, 3 ticket, 4 non riscosso; "
-                                                       "/n = index, es. carta=2/1"));
-        m_utente = new QLineEdit(s.value(QStringLiteral("utente")).toString());
-        m_utente->setPlaceholderText(QStringLiteral("facoltativo, di solito la matricola"));
-        m_password = new QLineEdit;
-        m_password->setEchoMode(QLineEdit::Password);
-        m_password->setPlaceholderText(QStringLiteral("facoltativa (non viene salvata)"));
+        m_pagamenti = new QLineEdit(valore(QStringLiteral("pagamenti"), QStringLiteral("rt/pagamenti")));
+        m_pagamenti->setPlaceholderText(QStringLiteral("vuoto = contanti 1, carte 3, buoni 4, non riscosso 5; "
+                                                       "/n = index, es. carta=3/1"));
         m_cartella = new QLineEdit(s.value(QStringLiteral("cartella"), cartellaPredefinita()).toString());
         m_xml = new QPlainTextEdit;
         m_xml->setPlaceholderText(QStringLiteral(
@@ -406,8 +430,6 @@ public:
         auto* la = new QFormLayout(avanzate);
         la->addRow(QStringLiteral("Aliquote (IVA=idVat):"), m_aliquote);
         la->addRow(QStringLiteral("Pagamenti:"), m_pagamenti);
-        la->addRow(QStringLiteral("Utente HTTP:"), m_utente);
-        la->addRow(QStringLiteral("Password HTTP:"), m_password);
         la->addRow(QStringLiteral("Cartella del registro:"), m_cartella);
         la->addRow(QStringLiteral("Richiesta XML:"), m_xml);
         connect(mostraAvanzate, &QToolButton::toggled, this, [avanzate, mostraAvanzate](bool on) {

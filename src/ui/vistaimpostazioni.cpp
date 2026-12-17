@@ -102,9 +102,9 @@ VistaImpostazioni::VistaImpostazioni(Postazione postazione, Impostazioni imposta
         m_rtPagamenti = new QLineEdit(conf.testoPagamenti(), gruppoRt);
         m_rtPagamenti->setObjectName("rt_pagamenti");
         m_rtPagamenti->setToolTip(QStringLiteral(
-            "paymentType del protocollo XML Custom: 0 contanti, 1 assegno, 2 elettronico (carte, POS), "
-            "3 ticket / buono pasto, 4 non riscosso.\n"
-            "Per mandare anche index aggiungere /numero, es. carta=2/1."));
+            "Numero di ogni pagamento nella tabella programmata sul registratore (quelli di SystemApp: "
+            "contanti 1, carte 3, buoni 4).\n"
+            "Per mandare anche index aggiungere /numero, es. carta=3/1."));
         m_rtAliquote = new QLineEdit(m_imp.rtAliquote, gruppoRt);
         m_rtAliquote->setObjectName("rt_aliquote");
         m_rtAliquote->setPlaceholderText(QStringLiteral("vuoto = IVA del reparto; es. 2200=1; 1000=2; 400=3"));
@@ -112,8 +112,7 @@ VistaImpostazioni::VistaImpostazioni(Postazione postazione, Impostazioni imposta
                                                 "la quantità vera sulle righe"));
         auto* prova = new QPushButton(QStringLiteral("Prova collegamento"), gruppoRt);
         prova->setObjectName("rt_prova");
-        auto* nota = new QLabel(QStringLiteral("Custom K3-F RT in rete, servizio XML attivo. Pagamenti: 0 contanti, "
-                                               "2 elettronico, 3 ticket, 4 non riscosso. Vale dal riavvio."), gruppoRt);
+        auto* nota = new QLabel(QStringLiteral("Custom K3-F RT in rete, servizio XML attivo. Vale dal riavvio."), gruppoRt);
         nota->setToolTip(QStringLiteral("Con il collegamento USB, per ora, si emette sul simulatore."));
         nota->setWordWrap(true);
         formRt->addRow(QStringLiteral("Collegamento"), m_rtConnessione);

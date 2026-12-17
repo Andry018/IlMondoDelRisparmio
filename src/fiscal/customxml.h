@@ -91,16 +91,16 @@ QString messaggioErroreCustom(int stato);
 TotaliChiusura totaliDaGiornalieri(const RispostaCustom& r);
 
 // Corrispondenze con la programmazione del registratore, fatta dal rivenditore.
-// paymentType del protocollo XML Custom: 0 contanti, 1 assegno, 2 elettronico (carte, POS),
-// 3 ticket / buono pasto, 4 non riscosso. "index" sceglie quale pagamento di quel tipo (es. la
-// seconda carta programmata): facoltativo, se manca non si manda.
+// paymentType: il numero del pagamento nella tabella programmata sul registratore. Sulla K3-F del
+// negozio sono quelli di SystemApp (contanti 1, carte 3, buoni 4); 0 viene rifiutato (status 3).
+// "index" facoltativo (es. "carta=3/1"): se manca non si manda.
 struct ConfigurazioneCustom {
     QMap<TipoPagamento, int> pagamenti;   // tipo -> paymentType (0-30)
     QMap<TipoPagamento, int> indici;      // tipo -> index (1-99), facoltativo
     QMap<QString, int> aliquote;          // "2200", "1000", "N2"... -> idVat; vuota = IVA dal reparto
 
     static ConfigurazioneCustom predefinita();
-    // Testi delle impostazioni: "contanti=0;carta=2/1" (tipo/index) e "2200=1;1000=2;N4=5".
+    // Testi delle impostazioni: "contanti=1;carta=3/1" (tipo/index) e "2200=1;1000=2;N4=5".
     static ConfigurazioneCustom daTesto(const QString& pagamenti, const QString& aliquote);
     QString testoPagamenti() const;
     QString testoAliquote() const;
