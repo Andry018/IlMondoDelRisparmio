@@ -510,15 +510,14 @@ QList<QPair<QString, QString>> coppie(const QString& testo)
 
 ConfigurazioneCustom ConfigurazioneCustom::predefinita()
 {
-    // Dipende dalla tabella pagamenti programmata sul registratore. Contanti, carte e buoni sono i
-    // numeri che SystemApp manda oggi ai registratori del negozio (TAB_Tipi_Pagamenti.Tender_Cassa:
-    // contanti 1, bancomat/carte 3, buoni 4), quindi quelli già programmati. I codici "0 contanti,
-    // 2 elettronico" indicati dal tecnico il 16/12/2026 la K3-F (firmware 15.04.05) li rifiuta:
-    // printRecTotal con paymentType="0" -> status 3. "Non riscosso" in SystemApp non c'è: 5 è da
-    // confermare col rivenditore (Impostazioni > Pagamenti RT).
+    // Righe della tabella "(520) Modalità pagamento" della K3-F del negozio (configurazione esportata
+    // il 17/12/2026, firmware 15.04.05): 1 CONTANTI, 2 ASSEGNI, 3 CARTA DI CREDITO (elettronico),
+    // 4 PAGAMENTO GENERICO, 5 BUONO PASTO, 6 SOSPESO (non riscosso), 7 CREDITO, 8 PAGAMENTO
+    // DIGITALE (elettronico), 9 CUSTOM PAY, ... La riga 0 non esiste: paymentType="0" -> status 3.
+    // Si cambiano da Impostazioni > Registratore.
     ConfigurazioneCustom c;
     c.pagamenti = {{TipoPagamento::Contanti, 1},  {TipoPagamento::Carta, 3},      {TipoPagamento::Bancomat, 3},
-                   {TipoPagamento::Satispay, 3},  {TipoPagamento::BuonoPasto, 4}, {TipoPagamento::NonRiscosso, 5}};
+                   {TipoPagamento::Satispay, 8},  {TipoPagamento::BuonoPasto, 5}, {TipoPagamento::NonRiscosso, 6}};
     return c;
 }
 

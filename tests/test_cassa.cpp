@@ -1695,15 +1695,38 @@ private slots:
             // Pagamenti: salvati coi codici di SystemApp, e alla riapertura restano quelli
             // (fino al 17/12/2026 una "migrazione" li rimetteva a 0/2 a ogni avvio)
             QCOMPARE(ini.value("rt/pagamenti").toString(),
-                     QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=3; buonopasto=4; nonriscosso=5"));
+                     QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=8; buonopasto=5; nonriscosso=6"));
         }
         QCOMPARE(Impostazioni::carica(m_dir.filePath("mdr-cassa.ini")).rtPagamenti,
-                 QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=3; buonopasto=4; nonriscosso=5"));
+                 QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=8; buonopasto=5; nonriscosso=6"));
         {
             QSettings ini(m_dir.filePath("mdr-cassa.ini"), QSettings::IniFormat);
             ini.setValue("rt/pagamenti", "contanti=0; carta=2");
         }
         QCOMPARE(Impostazioni::carica(m_dir.filePath("mdr-cassa.ini")).rtPagamenti, QStringLiteral("contanti=0; carta=2"));
+
+        // Scheda Registratore: pagamenti e aliquote in tabella, salvati con "Salva" della scheda
+        auto* pagamenti = m_finestra->findChild<QTableWidget*>("rt_pagamenti");
+        auto* aliquote = m_finestra->findChild<QTableWidget*>("rt_aliquote");
+        QVERIFY(pagamenti && aliquote);
+        QCOMPARE(pagamenti->rowCount(), 6);
+        QCOMPARE(pagamenti->item(1, 0)->text(), QStringLiteral("Carta"));
+        static_cast<QSpinBox*>(pagamenti->cellWidget(1, 1))->setValue(8);   // carta -> riga 8
+        static_cast<QSpinBox*>(pagamenti->cellWidget(1, 2))->setValue(1);   // con index 1
+        int riga22 = -1;
+        for (int i = 0; i < aliquote->rowCount(); ++i)
+            if (aliquote->item(i, 0)->data(Qt::UserRole).toString() == QLatin1String("2200"))
+                riga22 = i;
+        QVERIFY(riga22 >= 0);
+        QCOMPARE(static_cast<QSpinBox*>(aliquote->cellWidget(riga22, 1))->value(), 0);   // "dal reparto"
+        static_cast<QSpinBox*>(aliquote->cellWidget(riga22, 1))->setValue(1);
+        clic("salva_registratore");
+        {
+            QSettings ini(m_dir.filePath("mdr-cassa.ini"), QSettings::IniFormat);
+            QVERIFY2(ini.value("rt/pagamenti").toString().contains(QStringLiteral("carta=8/1")),
+                     qPrintable(ini.value("rt/pagamenti").toString()));
+            QCOMPARE(ini.value("rt/aliquote").toString(), QStringLiteral("2200=1"));
+        }
     }
     void prima_installazione_della_cassa()
     {

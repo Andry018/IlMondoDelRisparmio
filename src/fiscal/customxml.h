@@ -91,8 +91,8 @@ QString messaggioErroreCustom(int stato);
 TotaliChiusura totaliDaGiornalieri(const RispostaCustom& r);
 
 // Corrispondenze con la programmazione del registratore, fatta dal rivenditore.
-// paymentType: il numero del pagamento nella tabella programmata sul registratore. Sulla K3-F del
-// negozio sono quelli di SystemApp (contanti 1, carte 3, buoni 4); 0 viene rifiutato (status 3).
+// paymentType: il numero della riga nella tabella "(520) Modalità pagamento" del registratore
+// (K3-F del negozio: 1 contanti, 3 carta, 5 buono pasto, 6 sospeso, 8 digitale); 0 è rifiutato.
 // "index" facoltativo (es. "carta=3/1"): se manca non si manda.
 struct ConfigurazioneCustom {
     QMap<TipoPagamento, int> pagamenti;   // tipo -> paymentType (0-30)

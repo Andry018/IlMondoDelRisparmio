@@ -17,6 +17,7 @@
 #include <QHeaderView>
 #include <QHostAddress>
 #include <QLabel>
+#include <QLocale>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -24,6 +25,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QScroller>
+#include <QSpinBox>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QTime>
 #include <QUrl>
@@ -42,7 +45,16 @@ VistaImpostazioni::VistaImpostazioni(Postazione postazione, Impostazioni imposta
     , m_aggiornatore(aggiornatore)
     , m_infoPostazione(std::move(infoPostazione))
 {
-    auto* colonne = new QHBoxLayout(this);
+    // Due schede: Generale (postazione, server, aggiornamenti, sincronizzazione) e Registratore
+    // (collegamento, codici di pagamento e aliquote in tabella, reparti), per non stringere tutto.
+    auto* principale = new QVBoxLayout(this);
+    principale->setContentsMargins(0, 0, 0, 0);
+    auto* schede = new QTabWidget(this);
+    schede->setObjectName("impostazioni_schede");
+    principale->addWidget(schede);
+    auto* generale = new QWidget(schede);
+    auto* colonne = new QHBoxLayout(generale);
+    schede->addTab(generale, QStringLiteral("Generale"));
     // La colonna sinistra scorre: con tutti i gruppi è più alta dello schermo del POS (768 px) e,
     // senza scorrimento, imporrebbe la sua altezza a tutta la finestra, anche alla scheda Cassa.
     auto* scorrimento = new QScrollArea(this);
@@ -75,60 +87,6 @@ VistaImpostazioni::VistaImpostazioni(Postazione postazione, Impostazioni imposta
     formServer->addRow(QStringLiteral("Chiave API"), m_apiKey);
     sinistra->addWidget(gruppoServer);
 
-    // Registratore telematico: solo la cassa emette scontrini. Una cassa di riserva usa la rete,
-    // così può prendere il registratore di una cassa guasta senza spostare cavi.
-    if (m_postazione == Postazione::Cassa) {
-        auto* gruppoRt = new QGroupBox(QStringLiteral("Registratore telematico"), this);
-        auto* formRt = new QFormLayout(gruppoRt);
-        m_rtConnessione = new QComboBox(gruppoRt);
-        m_rtConnessione->setObjectName("rt_connessione");
-        for (auto c : {ConnessioneRt::Simulatore, ConnessioneRt::Usb, ConnessioneRt::Rete})
-            m_rtConnessione->addItem(nomeConnessione(c), static_cast<int>(c));
-        m_rtConnessione->setCurrentIndex(m_rtConnessione->findData(static_cast<int>(m_imp.rtConnessione)));
-        m_rtPorta = new QLineEdit(m_imp.rtPorta, gruppoRt);
-        m_rtPorta->setObjectName("rt_porta");
-        m_rtPorta->setPlaceholderText(QStringLiteral("porta COM virtuale del driver Custom, es. COM3"));
-        m_rtIndirizzo = new QLineEdit(m_imp.rtIndirizzo, gruppoRt);
-        m_rtIndirizzo->setObjectName("rt_indirizzo");
-        m_rtIndirizzo->setPlaceholderText(QStringLiteral("es. 192.168.1.50 (https://192.168.1.50 se il registratore vuole HTTPS)"));
-        m_rtUtente = new QLineEdit(m_imp.rtUtente, gruppoRt);
-        m_rtUtente->setObjectName("rt_utente");
-        m_rtUtente->setPlaceholderText(QStringLiteral("facoltativo, di solito la matricola"));
-        m_rtPassword = new QLineEdit(m_imp.rtPassword, gruppoRt);
-        m_rtPassword->setObjectName("rt_password");
-        m_rtPassword->setEchoMode(QLineEdit::PasswordEchoOnEdit);
-        m_rtPassword->setPlaceholderText(QStringLiteral("facoltativa"));
-        const auto conf = ConfigurazioneCustom::daTesto(m_imp.rtPagamenti, m_imp.rtAliquote);
-        m_rtPagamenti = new QLineEdit(conf.testoPagamenti(), gruppoRt);
-        m_rtPagamenti->setObjectName("rt_pagamenti");
-        m_rtPagamenti->setToolTip(QStringLiteral(
-            "Numero di ogni pagamento nella tabella programmata sul registratore (quelli di SystemApp: "
-            "contanti 1, carte 3, buoni 4).\n"
-            "Per mandare anche index aggiungere /numero, es. carta=3/1."));
-        m_rtAliquote = new QLineEdit(m_imp.rtAliquote, gruppoRt);
-        m_rtAliquote->setObjectName("rt_aliquote");
-        m_rtAliquote->setPlaceholderText(QStringLiteral("vuoto = IVA del reparto; es. 2200=1; 1000=2; 400=3"));
-        m_rtAliquote->setToolTip(QStringLiteral("Indice IVA del registratore per ogni aliquota: permette di stampare "
-                                                "la quantità vera sulle righe"));
-        auto* prova = new QPushButton(QStringLiteral("Prova collegamento"), gruppoRt);
-        prova->setObjectName("rt_prova");
-        auto* nota = new QLabel(QStringLiteral("Custom K3-F RT in rete, servizio XML attivo. Vale dal riavvio."), gruppoRt);
-        nota->setToolTip(QStringLiteral("Con il collegamento USB, per ora, si emette sul simulatore."));
-        nota->setWordWrap(true);
-        formRt->addRow(QStringLiteral("Collegamento"), m_rtConnessione);
-        formRt->addRow(QStringLiteral("Porta USB"), m_rtPorta);
-        formRt->addRow(QStringLiteral("Indirizzo IP"), m_rtIndirizzo);
-        formRt->addRow(QStringLiteral("Utente RT"), m_rtUtente);
-        formRt->addRow(QStringLiteral("Password RT"), m_rtPassword);
-        formRt->addRow(QStringLiteral("Pagamenti RT"), m_rtPagamenti);
-        formRt->addRow(QStringLiteral("Aliquote RT"), m_rtAliquote);
-        formRt->addRow(QString(), prova);
-        formRt->addRow(nota);
-        connect(prova, &QPushButton::clicked, this, &VistaImpostazioni::provaRegistratore);
-        sinistra->addWidget(gruppoRt);
-        connect(m_rtConnessione, &QComboBox::currentIndexChanged, this, &VistaImpostazioni::aggiornaCampiRt);
-        aggiornaCampiRt();
-    }
     auto* rigaSalva = new QHBoxLayout;
     rigaSalva->addStretch();
     rigaSalva->addWidget(salva);
@@ -235,15 +193,7 @@ VistaImpostazioni::VistaImpostazioni(Postazione postazione, Impostazioni imposta
     layoutSync->addWidget(m_log, 1);
     destra->addWidget(gruppoSync, 2);
 
-    auto* gruppoReparti = new QGroupBox(QStringLiteral("Reparti del registratore"), this);
-    auto* layoutReparti = new QVBoxLayout(gruppoReparti);
-    m_reparti = new QTableWidget(0, 3, gruppoReparti);
-    m_reparti->setHorizontalHeaderLabels({QStringLiteral("N."), QStringLiteral("Descrizione"), QStringLiteral("IVA")});
-    m_reparti->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    m_reparti->verticalHeader()->setVisible(false);
-    m_reparti->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    layoutReparti->addWidget(m_reparti);
-    destra->addWidget(gruppoReparti, 1);
+    schede->addTab(creaSchedaRegistratore(schede), QStringLiteral("Registratore"));
 
     connect(salva, &QPushButton::clicked, this, &VistaImpostazioni::salva);
     connect(m_accedi, &QPushButton::clicked, this, &VistaImpostazioni::accedi);
@@ -276,6 +226,199 @@ VistaImpostazioni::VistaImpostazioni(Postazione postazione, Impostazioni imposta
     for (auto* campo : findChildren<QLineEdit*>())
         campo->setCursorPosition(0);
     aggiorna();
+}
+
+namespace {
+
+// Pagamenti della cassa, nell'ordine della tabella.
+const QList<TipoPagamento> kPagamentiRt{TipoPagamento::Contanti, TipoPagamento::Carta,      TipoPagamento::Bancomat,
+                                        TipoPagamento::Satispay, TipoPagamento::BuonoPasto, TipoPagamento::NonRiscosso};
+
+QString etichettaAliquota(const QString& chiave)
+{
+    bool numero = false;
+    const int bp = chiave.toInt(&numero);
+    return numero ? QStringLiteral("IVA %1%").arg(QLocale(QLocale::Italian).toString(bp / 100.0, 'g', 4))
+                  : QStringLiteral("Natura %1").arg(chiave);
+}
+
+QSpinBox* casellaNumero(int minimo, int massimo, int valore, const QString& testoMinimo, QWidget* parent)
+{
+    auto* c = new QSpinBox(parent);
+    c->setRange(minimo, massimo);
+    c->setValue(valore);
+    if (!testoMinimo.isEmpty())
+        c->setSpecialValueText(testoMinimo);   // al valore minimo si legge il testo, non il numero
+    c->setButtonSymbols(QAbstractSpinBox::PlusMinus);
+    return c;
+}
+
+} // namespace
+
+QWidget* VistaImpostazioni::creaSchedaRegistratore(QWidget* parent)
+{
+    auto* scheda = new QWidget(parent);
+    auto* colonne = new QHBoxLayout(scheda);
+    auto* sinistra = new QVBoxLayout;
+    auto* destra = new QVBoxLayout;
+    colonne->addLayout(sinistra, 1);
+    colonne->addLayout(destra, 1);
+
+    // Collegamento, pagamenti e aliquote: solo la cassa emette scontrini. Una cassa di riserva
+    // usa la rete, così può prendere il registratore di una cassa guasta senza spostare cavi.
+    if (m_postazione == Postazione::Cassa) {
+        auto* gruppoRt = new QGroupBox(QStringLiteral("Collegamento al registratore"), scheda);
+        auto* formRt = new QFormLayout(gruppoRt);
+        m_rtConnessione = new QComboBox(gruppoRt);
+        m_rtConnessione->setObjectName("rt_connessione");
+        for (auto c : {ConnessioneRt::Simulatore, ConnessioneRt::Usb, ConnessioneRt::Rete})
+            m_rtConnessione->addItem(nomeConnessione(c), static_cast<int>(c));
+        m_rtConnessione->setCurrentIndex(m_rtConnessione->findData(static_cast<int>(m_imp.rtConnessione)));
+        m_rtPorta = new QLineEdit(m_imp.rtPorta, gruppoRt);
+        m_rtPorta->setObjectName("rt_porta");
+        m_rtPorta->setPlaceholderText(QStringLiteral("es. COM3"));
+        m_rtIndirizzo = new QLineEdit(m_imp.rtIndirizzo, gruppoRt);
+        m_rtIndirizzo->setObjectName("rt_indirizzo");
+        m_rtIndirizzo->setPlaceholderText(QStringLiteral("es. 192.168.1.108"));
+        m_rtIndirizzo->setToolTip(QStringLiteral("https://… se il registratore vuole HTTPS"));
+        m_rtUtente = new QLineEdit(m_imp.rtUtente, gruppoRt);
+        m_rtUtente->setObjectName("rt_utente");
+        m_rtUtente->setPlaceholderText(QStringLiteral("di solito la matricola"));
+        m_rtPassword = new QLineEdit(m_imp.rtPassword, gruppoRt);
+        m_rtPassword->setObjectName("rt_password");
+        m_rtPassword->setEchoMode(QLineEdit::PasswordEchoOnEdit);
+        m_rtPassword->setPlaceholderText(QStringLiteral("di solito la matricola"));
+        auto* prova = new QPushButton(QStringLiteral("Prova collegamento"), gruppoRt);
+        prova->setObjectName("rt_prova");
+        formRt->addRow(QStringLiteral("Collegamento"), m_rtConnessione);
+        formRt->addRow(QStringLiteral("Porta USB"), m_rtPorta);
+        formRt->addRow(QStringLiteral("Indirizzo IP"), m_rtIndirizzo);
+        formRt->addRow(QStringLiteral("Utente"), m_rtUtente);
+        formRt->addRow(QStringLiteral("Password"), m_rtPassword);
+        formRt->addRow(QString(), prova);
+        connect(prova, &QPushButton::clicked, this, &VistaImpostazioni::provaRegistratore);
+        sinistra->addWidget(gruppoRt);
+
+        // Pagamenti: numero della riga nella tabella "(520) Modalità pagamento" del registratore.
+        const auto conf = ConfigurazioneCustom::daTesto(m_imp.rtPagamenti, m_imp.rtAliquote);
+        auto* gruppoPag = new QGroupBox(QStringLiteral("Pagamenti sul registratore"), scheda);
+        auto* layoutPag = new QVBoxLayout(gruppoPag);
+        m_rtPagamenti = new QTableWidget(kPagamentiRt.size(), 3, gruppoPag);
+        m_rtPagamenti->setObjectName("rt_pagamenti");
+        m_rtPagamenti->setHorizontalHeaderLabels(
+            {QStringLiteral("Pagamento"), QStringLiteral("Numero RT"), QStringLiteral("Index")});
+        m_rtPagamenti->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        m_rtPagamenti->verticalHeader()->setVisible(false);
+        m_rtPagamenti->setSelectionMode(QAbstractItemView::NoSelection);
+        for (int i = 0; i < kPagamentiRt.size(); ++i) {
+            const auto tipo = kPagamentiRt[i];
+            m_rtPagamenti->setItem(i, 0, cella(nomePagamento(tipo)));
+            m_rtPagamenti->setCellWidget(i, 1, casellaNumero(0, 30, conf.pagamenti.value(tipo, 1), {}, m_rtPagamenti));
+            m_rtPagamenti->setCellWidget(i, 2, casellaNumero(0, 99, conf.indici.value(tipo, 0), QStringLiteral("—"),
+                                                             m_rtPagamenti));
+        }
+        m_rtPagamenti->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        m_rtPagamenti->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+        auto* notaPag = new QLabel(QStringLiteral("Numero della riga nella tabella \"(520) Modalità pagamento\" del "
+                                                  "registratore: 1 contanti, 3 carta, 5 buono pasto, 6 sospeso, 8 "
+                                                  "pagamento digitale. Index solo se il registratore lo chiede."),
+                                   gruppoPag);
+        notaPag->setWordWrap(true);
+        layoutPag->addWidget(m_rtPagamenti);
+        layoutPag->addWidget(notaPag);
+        sinistra->addWidget(gruppoPag, 1);
+
+        // Aliquote: codice IVA del registratore da mandare su ogni riga (idVat). "dal reparto" = non
+        // si manda, decide il reparto programmato sul registratore.
+        QStringList chiavi{QStringLiteral("2200"), QStringLiteral("1000"), QStringLiteral("500"), QStringLiteral("400")};
+        for (const auto& r : m_archivio.reparti()) {
+            const QString k = r.iva.natura.isEmpty() ? QString::number(r.iva.basisPoints) : r.iva.natura.toUpper();
+            if (!chiavi.contains(k))
+                chiavi << k;
+        }
+        for (auto it = conf.aliquote.cbegin(); it != conf.aliquote.cend(); ++it)
+            if (!chiavi.contains(it.key()))
+                chiavi << it.key();
+        auto* gruppoAliq = new QGroupBox(QStringLiteral("Aliquote IVA sul registratore"), scheda);
+        auto* layoutAliq = new QVBoxLayout(gruppoAliq);
+        m_rtAliquote = new QTableWidget(chiavi.size(), 2, gruppoAliq);
+        m_rtAliquote->setObjectName("rt_aliquote");
+        m_rtAliquote->setHorizontalHeaderLabels({QStringLiteral("Aliquota"), QStringLiteral("Codice IVA RT")});
+        m_rtAliquote->verticalHeader()->setVisible(false);
+        m_rtAliquote->setSelectionMode(QAbstractItemView::NoSelection);
+        for (int i = 0; i < chiavi.size(); ++i) {
+            auto* voce = cella(etichettaAliquota(chiavi[i]));
+            voce->setData(Qt::UserRole, chiavi[i]);
+            m_rtAliquote->setItem(i, 0, voce);
+            m_rtAliquote->setCellWidget(i, 1, casellaNumero(0, 12, conf.aliquote.value(chiavi[i], 0),
+                                                            QStringLiteral("dal reparto"), m_rtAliquote));
+        }
+        m_rtAliquote->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        m_rtAliquote->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        auto* notaAliq = new QLabel(QStringLiteral("Codice della tabella \"(016) Aliquote IVA\" del registratore "
+                                                   "(1 = 22%, 2 = 10%, 3 = 4%…). \"dal reparto\": decide il reparto "
+                                                   "programmato sul registratore."),
+                                    gruppoAliq);
+        notaAliq->setWordWrap(true);
+        layoutAliq->addWidget(m_rtAliquote);
+        layoutAliq->addWidget(notaAliq);
+        destra->addWidget(gruppoAliq, 1);
+
+        connect(m_rtConnessione, &QComboBox::currentIndexChanged, this, &VistaImpostazioni::aggiornaCampiRt);
+        aggiornaCampiRt();
+    }
+
+    // Reparti come li conosce il gestionale (numero sul registratore e IVA).
+    auto* gruppoReparti = new QGroupBox(QStringLiteral("Reparti"), scheda);
+    auto* layoutReparti = new QVBoxLayout(gruppoReparti);
+    m_reparti = new QTableWidget(0, 3, gruppoReparti);
+    m_reparti->setObjectName("reparti_registratore");
+    m_reparti->setHorizontalHeaderLabels({QStringLiteral("N."), QStringLiteral("Descrizione"), QStringLiteral("IVA")});
+    m_reparti->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_reparti->verticalHeader()->setVisible(false);
+    m_reparti->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    layoutReparti->addWidget(m_reparti);
+    destra->addWidget(gruppoReparti, 1);
+
+    if (m_postazione == Postazione::Cassa) {
+        auto* nota = new QLabel(QStringLiteral("Custom K3-F RT in rete, servizio XML attivo. Le modifiche valgono "
+                                               "dal riavvio della cassa."),
+                                scheda);
+        nota->setWordWrap(true);
+        auto* salva = new QPushButton(QStringLiteral("Salva"), scheda);
+        salva->setObjectName("salva_registratore");
+        connect(salva, &QPushButton::clicked, this, &VistaImpostazioni::salva);
+        auto* riga = new QHBoxLayout;
+        riga->addWidget(nota, 1);
+        riga->addWidget(salva);
+        sinistra->addLayout(riga);
+    }
+    return scheda;
+}
+
+QString VistaImpostazioni::testoPagamentiRt() const
+{
+    QStringList parti;
+    for (int i = 0; i < kPagamentiRt.size(); ++i) {
+        const int n = static_cast<QSpinBox*>(m_rtPagamenti->cellWidget(i, 1))->value();
+        const int indice = static_cast<QSpinBox*>(m_rtPagamenti->cellWidget(i, 2))->value();
+        QString voce = QStringLiteral("%1=%2").arg(chiavePagamento(kPagamentiRt[i])).arg(n);
+        if (indice > 0)
+            voce += QStringLiteral("/%1").arg(indice);
+        parti << voce;
+    }
+    return parti.join(QStringLiteral("; "));
+}
+
+QString VistaImpostazioni::testoAliquoteRt() const
+{
+    QStringList parti;
+    for (int i = 0; i < m_rtAliquote->rowCount(); ++i) {
+        const int codice = static_cast<QSpinBox*>(m_rtAliquote->cellWidget(i, 1))->value();
+        if (codice > 0)
+            parti << QStringLiteral("%1=%2").arg(m_rtAliquote->item(i, 0)->data(Qt::UserRole).toString()).arg(codice);
+    }
+    return parti.join(QStringLiteral("; "));
 }
 
 void VistaImpostazioni::log(const QString& riga)
@@ -331,11 +474,9 @@ void VistaImpostazioni::salva()
         m_imp.rtPassword = m_rtPassword->text();
     }
     if (m_rtPagamenti) {
-        const auto conf = ConfigurazioneCustom::daTesto(m_rtPagamenti->text(), m_rtAliquote->text());
+        const auto conf = ConfigurazioneCustom::daTesto(testoPagamentiRt(), testoAliquoteRt());
         m_imp.rtPagamenti = conf.testoPagamenti();
         m_imp.rtAliquote = conf.testoAliquote();
-        m_rtPagamenti->setText(m_imp.rtPagamenti);
-        m_rtAliquote->setText(m_imp.rtAliquote);
     }
     if (serverCambiato)
         m_imp.refreshToken.clear();   // la sessione vale solo per il server su cui è stata aperta
@@ -397,7 +538,7 @@ void VistaImpostazioni::provaRegistratore()
         trasporto = std::move(registro);
     }
     QGuiApplication::setOverrideCursor(Qt::WaitCursor);
-    StampanteCustomXml rt(std::move(trasporto), ConfigurazioneCustom::daTesto(m_rtPagamenti->text(), m_rtAliquote->text()));
+    StampanteCustomXml rt(std::move(trasporto), ConfigurazioneCustom::daTesto(testoPagamentiRt(), testoAliquoteRt()));
     QString errore;
     const bool ok = rt.leggiInformazioni(&errore, 5000);
     const EsitoFiscale stato = ok ? rt.stato() : EsitoFiscale{};

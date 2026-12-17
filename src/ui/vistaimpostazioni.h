@@ -40,6 +40,9 @@ private:
     void esci();
     void aggiornaCampiRt();
     void provaRegistratore();
+    QWidget* creaSchedaRegistratore(QWidget* parent);
+    QString testoPagamentiRt() const;   // dalle tabelle della scheda Registratore, es. "contanti=1; carta=3"
+    QString testoAliquoteRt() const;
     static bool indirizzoRtValido(const QString& indirizzo);
 
     Postazione m_postazione;
@@ -54,8 +57,8 @@ private:
     QLineEdit* m_rtIndirizzo = nullptr;
     QLineEdit* m_rtUtente = nullptr;
     QLineEdit* m_rtPassword = nullptr;
-    QLineEdit* m_rtPagamenti = nullptr;
-    QLineEdit* m_rtAliquote = nullptr;
+    QTableWidget* m_rtPagamenti = nullptr;   // pagamento | n. sul registratore | index
+    QTableWidget* m_rtAliquote = nullptr;    // aliquota | codice IVA sul registratore
     QLineEdit* m_server = nullptr;
     QLineEdit* m_apiKey = nullptr;
     QLineEdit* m_email = nullptr;

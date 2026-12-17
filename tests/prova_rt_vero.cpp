@@ -418,7 +418,7 @@ public:
         m_aliquote = new QLineEdit(valore(QStringLiteral("aliquote"), QStringLiteral("rt/aliquote")));
         m_aliquote->setPlaceholderText(QStringLiteral("es. 2200=1;1000=2;400=3;N4=4;500=5 (vuoto = IVA dal reparto)"));
         m_pagamenti = new QLineEdit(valore(QStringLiteral("pagamenti"), QStringLiteral("rt/pagamenti")));
-        m_pagamenti->setPlaceholderText(QStringLiteral("vuoto = contanti 1, carte 3, buoni 4, non riscosso 5; "
+        m_pagamenti->setPlaceholderText(QStringLiteral("vuoto = contanti 1, carte 3, Satispay 8, buoni 5, non riscosso 6; "
                                                        "/n = index, es. carta=3/1"));
         m_cartella = new QLineEdit(s.value(QStringLiteral("cartella"), cartellaPredefinita()).toString());
         m_xml = new QPlainTextEdit;

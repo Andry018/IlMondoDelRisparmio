@@ -98,12 +98,11 @@ private slots:
         QCOMPARE(c.pagamenti.value(TipoPagamento::Contanti), 1);
         QCOMPARE(c.pagamenti.value(TipoPagamento::Carta), 5);
         QCOMPARE(c.pagamenti.value(TipoPagamento::Bancomat), 6);
-        QCOMPARE(c.pagamenti.value(TipoPagamento::Satispay), 3);   // predefinito
+        QCOMPARE(c.pagamenti.value(TipoPagamento::Satispay), 8);   // predefinito
         QVERIFY(c.indici.isEmpty());
-        // Predefiniti: i numeri che SystemApp manda ai registratori del negozio (carte 3, buoni 4),
-        // senza index. 0 (proposto dal tecnico) la K3-F lo rifiuta.
+        // Predefiniti: righe della tabella (520) della K3-F del negozio, senza index. 0 la K3-F lo rifiuta.
         const auto p = ConfigurazioneCustom::predefinita();
-        QCOMPARE(p.testoPagamenti(), QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=3; buonopasto=4; nonriscosso=5"));
+        QCOMPARE(p.testoPagamenti(), QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=8; buonopasto=5; nonriscosso=6"));
         QVERIFY(p.indici.isEmpty());
 
         // 0 è un codice valido; "/n" aggiunge index; valori sbagliati si ignorano (resta il predefinito)
@@ -115,9 +114,9 @@ private slots:
         QCOMPARE(i.indici.value(TipoPagamento::Bancomat), 2);
         QVERIFY(!i.indici.contains(TipoPagamento::Satispay));
         QVERIFY(!i.indici.contains(TipoPagamento::Contanti));
-        QCOMPARE(i.pagamenti.value(TipoPagamento::BuonoPasto), 4);
+        QCOMPARE(i.pagamenti.value(TipoPagamento::BuonoPasto), 5);
         QVERIFY(!i.indici.contains(TipoPagamento::NonRiscosso));
-        QCOMPARE(i.testoPagamenti(), QStringLiteral("contanti=0; carta=2/1; bancomat=2/2; satispay=3; buonopasto=4; nonriscosso=5"));
+        QCOMPARE(i.testoPagamenti(), QStringLiteral("contanti=0; carta=2/1; bancomat=2/2; satispay=8; buonopasto=5; nonriscosso=6"));
         const auto rilettura = ConfigurazioneCustom::daTesto(i.testoPagamenti(), {});
         QCOMPARE(rilettura.pagamenti, i.pagamenti);
         QCOMPARE(rilettura.indici, i.indici);
