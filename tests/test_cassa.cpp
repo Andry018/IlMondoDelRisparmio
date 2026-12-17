@@ -1711,7 +1711,9 @@ private slots:
         QVERIFY(pagamenti && aliquote);
         QCOMPARE(pagamenti->rowCount(), 6);
         QCOMPARE(pagamenti->item(1, 0)->text(), QStringLiteral("Carta"));
-        static_cast<QSpinBox*>(pagamenti->cellWidget(1, 1))->setValue(8);   // carta -> riga 8
+        auto* cartaRt = static_cast<QComboBox*>(pagamenti->cellWidget(1, 1));
+        QCOMPARE(cartaRt->currentText(), QStringLiteral("3 – Carta di credito"));
+        cartaRt->setCurrentIndex(cartaRt->findData(8));   // carta -> riga 8, pagamento digitale
         static_cast<QSpinBox*>(pagamenti->cellWidget(1, 2))->setValue(1);   // con index 1
         int riga22 = -1;
         for (int i = 0; i < aliquote->rowCount(); ++i)

@@ -29,7 +29,15 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-IVA = {1: 2200, 2: 1000, 3: 400, 4: 500, 5: 0}
+# Come la K3-F del negozio (configurazione esportata il 17/12/2026): tabella "(016) Aliquote IVA"
+# 1 = 22%, 2 = 10%, 3 = 4%, 4 = 0% (esente), 5 = 5%; il reparto N usa il codice IVA N.
+# --aliquote "22,10,4,0,0" per simulare un registratore programmato diversamente.
+IVA = {1: 2200, 2: 1000, 3: 400, 4: 0, 5: 500}
+# Tabella "(520) Modalità pagamento": paymentType = numero della riga, 0 non esiste (status 3).
+PAGAMENTI = {1: "CONTANTI", 2: "ASSEGNI", 3: "CARTA DI CREDITO", 4: "PAGAMENTO GENERICO",
+             5: "PAGAMENTO BUONO PASTO", 6: "SOSPESO", 7: "CREDITO", 8: "PAGAMENTO DIGITALE",
+             9: "CUSTOM PAY", 10: "PAGAMENTO", 11: "NON RISC.SERVIZI", 12: "NON RISC.FATTURE",
+             13: "NON RISC.DCR-SSN", 14: "SCONTO A PAGARE"}
 MATRICOLA = "STMTE000001"
 MASSIMO_STORICO = 500
 
@@ -161,6 +169,10 @@ def scontrino(elementi):
         return errore(5, "manca endFiscalReceipt")
 
     totale, iva, pagato, testo, righe, pagamenti = righe_documento(elementi[1:-1])
+    for p in pagamenti:
+        if not (p["tipo"] or "").isdigit() or int(p["tipo"]) not in PAGAMENTI:
+            # Come la K3-F: printRecTotal rifiutato, il documento resta aperto fino a resetPrinter
+            return errore(3, f"paymentType {p['tipo']} non presente nella tabella pagamenti")
     rt.numero += 1
     numero = rt.numero
     if apertura.tag == "beginRtDocAnnulment":
@@ -220,9 +232,12 @@ def comando(el):
                 f"<ejFilling>0.1%</ejFilling><simulation>SI</simulation><demoMode>NO</demoMode></infoResp>")
     if el.tag == "getVatTotalsOnDemand":
         numero, totale = rt.ultima_vendita or (0, 0)
+        aliquote = "".join(f"<vat{i}><rate>{IVA.get(i, 0) // 100}.{IVA.get(i, 0) % 100:02d}</rate>"
+                           f"<gross>0.00</gross><taxable>0.00</taxable><tax>0.00</tax></vat{i}>"
+                           for i in range(1, 13))
         return risposta(extra=f"<getVatTotalsOnDemand><lastDocument><number>{numero}</number>"
                               f"<total>{totale // 100}.{totale % 100:02d}</total></lastDocument>"
-                              f"</getVatTotalsOnDemand>")
+                              f"<vatTotals>{aliquote}</vatTotals></getVatTotalsOnDemand>")
     if el.tag == "getDailyTotals":
         g = rt.giorno
         return risposta(extra=(
@@ -563,9 +578,14 @@ def main():
     p.add_argument("--https", action="store_true", help="HTTPS con certificato autofirmato")
     p.add_argument("--utente", default="", help="chiede l'autenticazione HTTP Basic")
     p.add_argument("--password", default="")
+    p.add_argument("--aliquote", default="",
+                   help='aliquote dei codici IVA 1-5, es. "22,10,4,0,0" (predefinito 22,10,4,0,5)')
     a = p.parse_args()
     if a.utente:
         CREDENZIALI = f"{a.utente}:{a.password}"
+    if a.aliquote:
+        for i, v in enumerate(a.aliquote.split(","), start=1):
+            IVA[i] = round(float(v.replace("%", "").strip()) * 100)
     porta = a.porta or (8443 if a.https else 8099)
     schema = "https" if a.https else "http"
     indirizzo = "0.0.0.0" if a.rete else "127.0.0.1"

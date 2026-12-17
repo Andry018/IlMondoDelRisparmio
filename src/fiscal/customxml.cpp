@@ -475,6 +475,70 @@ TotaliChiusura totaliDaGiornalieri(const RispostaCustom& r)
     return t;
 }
 
+QMap<int, int> aliquoteDaRisposta(const RispostaCustom& r)
+{
+    static const QRegularExpression voce(QStringLiteral("(?:^|/)vatTotals/vat(\\d+)/rate$"));
+    QMap<int, int> aliquote;
+    for (const auto& [percorso, testo] : r.valori) {
+        const auto m = voce.match(percorso);
+        if (m.hasMatch())
+            aliquote[m.captured(1).toInt()] = aliquotaCustom(testo);
+    }
+    return aliquote;
+}
+
+namespace {
+QString percentuale(int bp)
+{
+    return QString::number(bp / 100.0, 'g', 4).replace(QLatin1Char('.'), QLatin1Char(',')) + QLatin1Char('%');
+}
+} // namespace
+
+QString descriviAliquote(const QMap<int, int>& programmate)
+{
+    QStringList parti;
+    for (auto it = programmate.cbegin(); it != programmate.cend(); ++it)
+        if (it.key() <= 5 || it.value() != 0)
+            parti << QStringLiteral("%1 = %2").arg(it.key()).arg(percentuale(it.value()));
+    return parti.join(QStringLiteral(", "));
+}
+
+QStringList controllaAliquote(const QMap<int, int>& programmate, const QList<QPair<int, AliquotaIva>>& reparti,
+                              const ConfigurazioneCustom& conf)
+{
+    QStringList avvisi;
+    if (programmate.isEmpty())
+        return avvisi;
+    for (const auto& [numero, iva] : reparti) {
+        const bool natura = !iva.natura.isEmpty();
+        const int atteso = natura ? 0 : iva.basisPoints;
+        const QString nomeIva = natura ? iva.natura.toUpper() : percentuale(iva.basisPoints);
+        const auto impostato = conf.aliquote.constFind(chiaveAliquota(iva));
+        if (impostato != conf.aliquote.cend()) {
+            const int codice = *impostato;
+            if (!programmate.contains(codice))
+                avvisi << QStringLiteral("Reparto %1 (%2): il codice IVA %3 impostato in cassa non esiste sul "
+                                         "registratore.")
+                              .arg(numero).arg(nomeIva).arg(codice);
+            else if (programmate.value(codice) != atteso)
+                avvisi << QStringLiteral("Reparto %1 (%2): il codice IVA %3 impostato in cassa sul registratore "
+                                         "vale %4.")
+                              .arg(numero).arg(nomeIva).arg(codice).arg(percentuale(programmate.value(codice)));
+            continue;
+        }
+        if (!natura && !programmate.values().contains(atteso)) {
+            avvisi << QStringLiteral("Reparto %1: l'aliquota %2 non è programmata sul registratore.")
+                          .arg(numero).arg(nomeIva);
+            continue;
+        }
+        if (programmate.contains(numero) && programmate.value(numero) != atteso)
+            avvisi << QStringLiteral("Reparto %1 (%2): l'IVA %1 del registratore vale %3. Controllare il codice IVA "
+                                     "del reparto sul registratore, o impostare l'aliquota nella scheda Registratore.")
+                          .arg(numero).arg(nomeIva).arg(percentuale(programmate.value(numero)));
+    }
+    return avvisi;
+}
+
 // --- Configurazione ----------------------------------------------------------------------------
 
 QString chiavePagamento(TipoPagamento t)
@@ -741,6 +805,20 @@ std::optional<StampanteCustomXml::UltimoDocumento> StampanteCustomXml::ultimoDoc
     u.numero = s.risposta.valore(QStringLiteral("lastDocument/number")).toInt();
     u.totale = importoCustom(s.risposta.valore(QStringLiteral("lastDocument/total")));
     return u;
+}
+
+QMap<int, int> StampanteCustomXml::aliquoteProgrammate(QString* errore)
+{
+    const auto s = invia(xmlComando(QStringLiteral("getVatTotalsOnDemand"),
+                                    {{QStringLiteral("vatgroup"), QStringLiteral("0")},
+                                     {QStringLiteral("doctype"), QStringLiteral("0")}}),
+                         kAttesaComando);
+    if (!s.ok) {
+        if (errore)
+            *errore = s.errore;
+        return {};
+    }
+    return aliquoteDaRisposta(s.risposta);
 }
 
 EsitoFiscale StampanteCustomXml::esitoDaRisposta(const RispostaCustom& r)

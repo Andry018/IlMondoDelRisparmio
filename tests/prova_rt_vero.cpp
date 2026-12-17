@@ -158,6 +158,21 @@ int eseguiProva(const OpzioniProva& o, const Scrivi& scrivi)
                                                                            : QStringLiteral("normale (fiscale)")));
     reg->nota(QStringLiteral("stato"));
     esito(QStringLiteral("stato"), rt.stato());
+    reg->nota(QStringLiteral("aliquote"));
+    {
+        QString errore;
+        const auto aliquote = rt.aliquoteProgrammate(&errore);
+        if (aliquote.isEmpty()) {
+            scrivi(QStringLiteral("ERRORE  aliquote: %1").arg(errore.isEmpty() ? QStringLiteral("non lette") : errore));
+        } else {
+            scrivi(QStringLiteral("OK      aliquote sul registratore: %1").arg(descriviAliquote(aliquote)));
+            // Reparti standard del negozio: 1 = 22%, 2 = 10%, 3 = 4%, 4 = esente, 5 = 5%
+            const QList<QPair<int, AliquotaIva>> reparti{{1, {2200, {}}}, {2, {1000, {}}}, {3, {400, {}}},
+                                                         {4, {0, QStringLiteral("N4")}}, {5, {500, {}}}};
+            for (const auto& a : controllaAliquote(aliquote, reparti, conf))
+                scrivi(QStringLiteral("ATTENZIONE IVA: %1").arg(a));
+        }
+    }
 
     // 2. Prove senza documenti fiscali
     if (o.nonFiscale) {

@@ -87,7 +87,12 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
      li rifiuta: `printRecTotal paymentType="0"` -> status 3, scontrino annullato a 0,00 (registro del
      16/12, documenti 1-4). `index` facoltativo con `/n` (es. `carta=3/1`), se manca non si manda.
      **Da verificare sull'RT vero** contanti=1 e carta=3;
-   - **IVA dei reparti sull'RT** (17/12/2026): nella tabella "(120) Reparti" i reparti 1-5 hanno tutti
+   - **Prova collegamento** legge anche le aliquote programmate (`getVatTotalsOnDemand`, vat1..12/rate) e
+     avvisa se l'IVA di un reparto del gestionale non torna (es. 5% non programmato). Il registratore
+     finto (`rt_finto.py`) ha le stesse tabelle della K3-F: pagamenti 1-14 (paymentType 0 -> status 3),
+     aliquote 22/10/4/0/5 (`--aliquote "22,10,4,0,0"` per la configurazione di prima);
+   - **IVA dei reparti sull'RT** (17/12/2026, corretta lo stesso giorno: aliquota 5 = 5%, reparto N ->
+     codice IVA N; da inviare dopo la Z e verificare con Prova collegamento): nella tabella "(120) Reparti" i reparti 1-5 hanno tutti
      codice IVA 1 (22%), e l'aliquota 5 non è programmata (0,00). Finché il tecnico non li corregge,
      si manda l'IVA riga per riga: *Impostazioni → Registratore → Aliquote* 22% = 1, 10% = 2, 4% = 3;
      esente e 5% da chiedere al tecnico;

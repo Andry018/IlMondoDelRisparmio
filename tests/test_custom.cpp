@@ -230,6 +230,43 @@ private slots:
                  qPrintable(con));
     }
 
+    void controllo_aliquote()
+    {
+        // Risposta vera della K3-F prima della correzione (16/12/2026): il 5% non c'è
+        const auto prima = leggiRispostaCustom(
+            "<response success=\"true\" status=\"0\"><addInfo><getVatTotalsOnDemand vatgroup=\"0\" doctype=\"0\">"
+            "<vatTotals><vat1><rate>22.00</rate><gross>0.00</gross></vat1><vat2><rate>10.00</rate></vat2>"
+            "<vat3><rate>4.00</rate></vat3><vat4><rate>0.00</rate></vat4><vat5><rate>0.00</rate></vat5>"
+            "<vat6><rate>0.00</rate></vat6></vatTotals></getVatTotalsOnDemand></addInfo></response>");
+        const auto programmate = aliquoteDaRisposta(prima);
+        QCOMPARE(programmate.size(), 6);
+        QCOMPARE(programmate.value(1), 2200);
+        QCOMPARE(programmate.value(5), 0);
+        QCOMPARE(descriviAliquote(programmate), QStringLiteral("1 = 22%, 2 = 10%, 3 = 4%, 4 = 0%, 5 = 0%"));
+
+        const QList<QPair<int, AliquotaIva>> reparti{{1, {2200, {}}}, {2, {1000, {}}}, {3, {400, {}}},
+                                                     {4, {0, QStringLiteral("N4")}}, {5, {500, {}}}};
+        const auto avvisi = controllaAliquote(programmate, reparti, ConfigurazioneCustom::predefinita());
+        QCOMPARE(avvisi.size(), 1);
+        QVERIFY2(avvisi[0].contains(QStringLiteral("Reparto 5")) && avvisi[0].contains(QStringLiteral("5%")),
+                 qPrintable(avvisi[0]));
+
+        // Dopo la correzione (aliquota 5 = 5%): nessun avviso
+        auto dopo = programmate;
+        dopo[5] = 500;
+        QVERIFY(controllaAliquote(dopo, reparti, ConfigurazioneCustom::predefinita()).isEmpty());
+
+        // Codice impostato in cassa che sul registratore vale un'altra aliquota
+        const auto conf = ConfigurazioneCustom::daTesto({}, QStringLiteral("1000=1"));
+        const auto sbagliato = controllaAliquote(dopo, reparti, conf);
+        QCOMPARE(sbagliato.size(), 1);
+        QVERIFY2(sbagliato[0].contains(QStringLiteral("Reparto 2")) && sbagliato[0].contains(QStringLiteral("22%")),
+                 qPrintable(sbagliato[0]));
+
+        // Registratore che non ha risposto: niente avvisi inventati
+        QVERIFY(controllaAliquote({}, reparti, conf).isEmpty());
+    }
+
     void non_fiscale()
     {
         const QString xml = QString::fromUtf8(xmlNonFiscale({QStringLiteral("PROVA"), QStringLiteral("Caffè & latte")}));

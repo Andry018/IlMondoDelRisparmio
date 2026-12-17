@@ -234,6 +234,29 @@ namespace {
 const QList<TipoPagamento> kPagamentiRt{TipoPagamento::Contanti, TipoPagamento::Carta,      TipoPagamento::Bancomat,
                                         TipoPagamento::Satispay, TipoPagamento::BuonoPasto, TipoPagamento::NonRiscosso};
 
+// Tabella "(520) Modalità pagamento" della K3-F del negozio (configurazione del 17/12/2026):
+// paymentType = numero della riga.
+const QStringList kTabellaPagamentiRt{
+    QStringLiteral("Contanti"),           QStringLiteral("Assegni"),           QStringLiteral("Carta di credito"),
+    QStringLiteral("Pagamento generico"), QStringLiteral("Buono pasto"),       QStringLiteral("Sospeso (non riscosso)"),
+    QStringLiteral("Credito"),            QStringLiteral("Pagamento digitale"), QStringLiteral("Custom Pay"),
+    QStringLiteral("Pagamento"),          QStringLiteral("Non risc. servizi"), QStringLiteral("Non risc. fatture"),
+    QStringLiteral("Non risc. DCR-SSN"),  QStringLiteral("Sconto a pagare")};
+
+QComboBox* sceltaPagamentoRt(int valore, QWidget* parent)
+{
+    auto* c = new QComboBox(parent);
+    for (int i = 0; i < kTabellaPagamentiRt.size(); ++i)
+        c->addItem(QStringLiteral("%1 – %2").arg(i + 1).arg(kTabellaPagamentiRt[i]), i + 1);
+    int i = c->findData(valore);
+    if (i < 0) {   // salvato a mano un numero che sul registratore non c'è: si mostra, non si perde
+        c->addItem(QStringLiteral("%1 – non presente sul registratore").arg(valore), valore);
+        i = c->count() - 1;
+    }
+    c->setCurrentIndex(i);
+    return c;
+}
+
 QString etichettaAliquota(const QString& chiave)
 {
     bool numero = false;
@@ -306,22 +329,21 @@ QWidget* VistaImpostazioni::creaSchedaRegistratore(QWidget* parent)
         m_rtPagamenti = new QTableWidget(kPagamentiRt.size(), 3, gruppoPag);
         m_rtPagamenti->setObjectName("rt_pagamenti");
         m_rtPagamenti->setHorizontalHeaderLabels(
-            {QStringLiteral("Pagamento"), QStringLiteral("Numero RT"), QStringLiteral("Index")});
+            {QStringLiteral("Pagamento"), QStringLiteral("Sul registratore"), QStringLiteral("Index")});
         m_rtPagamenti->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
         m_rtPagamenti->verticalHeader()->setVisible(false);
         m_rtPagamenti->setSelectionMode(QAbstractItemView::NoSelection);
         for (int i = 0; i < kPagamentiRt.size(); ++i) {
             const auto tipo = kPagamentiRt[i];
             m_rtPagamenti->setItem(i, 0, cella(nomePagamento(tipo)));
-            m_rtPagamenti->setCellWidget(i, 1, casellaNumero(0, 30, conf.pagamenti.value(tipo, 1), {}, m_rtPagamenti));
+            m_rtPagamenti->setCellWidget(i, 1, sceltaPagamentoRt(conf.pagamenti.value(tipo, 1), m_rtPagamenti));
             m_rtPagamenti->setCellWidget(i, 2, casellaNumero(0, 99, conf.indici.value(tipo, 0), QStringLiteral("—"),
                                                              m_rtPagamenti));
         }
         m_rtPagamenti->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         m_rtPagamenti->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-        auto* notaPag = new QLabel(QStringLiteral("Numero della riga nella tabella \"(520) Modalità pagamento\" del "
-                                                  "registratore: 1 contanti, 3 carta, 5 buono pasto, 6 sospeso, 8 "
-                                                  "pagamento digitale. Index solo se il registratore lo chiede."),
+        auto* notaPag = new QLabel(QStringLiteral("Righe della tabella \"(520) Modalità pagamento\" del registratore. "
+                                                  "Index solo se il registratore lo chiede."),
                                    gruppoPag);
         notaPag->setWordWrap(true);
         layoutPag->addWidget(m_rtPagamenti);
@@ -400,7 +422,7 @@ QString VistaImpostazioni::testoPagamentiRt() const
 {
     QStringList parti;
     for (int i = 0; i < kPagamentiRt.size(); ++i) {
-        const int n = static_cast<QSpinBox*>(m_rtPagamenti->cellWidget(i, 1))->value();
+        const int n = static_cast<QComboBox*>(m_rtPagamenti->cellWidget(i, 1))->currentData().toInt();
         const int indice = static_cast<QSpinBox*>(m_rtPagamenti->cellWidget(i, 2))->value();
         QString voce = QStringLiteral("%1=%2").arg(chiavePagamento(kPagamentiRt[i])).arg(n);
         if (indice > 0)
@@ -542,15 +564,32 @@ void VistaImpostazioni::provaRegistratore()
     QString errore;
     const bool ok = rt.leggiInformazioni(&errore, 5000);
     const EsitoFiscale stato = ok ? rt.stato() : EsitoFiscale{};
+    // Aliquote programmate sul registratore, confrontate con l'IVA dei reparti del gestionale.
+    QMap<int, int> aliquote;
+    QStringList avvisi;
+    if (ok) {
+        aliquote = rt.aliquoteProgrammate();
+        QList<QPair<int, AliquotaIva>> reparti;
+        for (const auto& r : m_archivio.reparti())
+            reparti << qMakePair(r.numero, r.iva);
+        avvisi = controllaAliquote(aliquote, reparti, ConfigurazioneCustom::daTesto(testoPagamentiRt(), testoAliquoteRt()));
+    }
     QGuiApplication::restoreOverrideCursor();
     const QString dove = fileRegistro.isEmpty() ? QString()
                                                 : QStringLiteral("\n\nRegistro: %1").arg(QDir::toNativeSeparators(fileRegistro));
     if (ok) {
         log(QStringLiteral("Registratore %1 raggiungibile%2")
                 .arg(rt.matricola(), stato.ok ? QString() : QStringLiteral(" — stato: ") + stato.errore));
-        const QString testo = rt.descrizioneInformazioni()
-                            + QStringLiteral("\nStato: %1").arg(stato.ok ? QStringLiteral("pronto") : stato.errore) + dove;
-        if (stato.ok)
+        for (const auto& a : avvisi)
+            log(QStringLiteral("IVA: %1").arg(a));
+        QString testo = rt.descrizioneInformazioni()
+                      + QStringLiteral("\nStato: %1").arg(stato.ok ? QStringLiteral("pronto") : stato.errore);
+        if (!aliquote.isEmpty())
+            testo += QStringLiteral("\nAliquote sul registratore: %1").arg(descriviAliquote(aliquote));
+        if (!avvisi.isEmpty())
+            testo += QStringLiteral("\n\nATTENZIONE, IVA:\n• ") + avvisi.join(QStringLiteral("\n• "));
+        testo += dove;
+        if (stato.ok && avvisi.isEmpty())
             QMessageBox::information(this, QStringLiteral("Registratore"), testo);
         else
             QMessageBox::warning(this, QStringLiteral("Registratore"), testo);

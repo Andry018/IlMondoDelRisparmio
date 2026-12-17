@@ -87,6 +87,19 @@ struct RispostaCustom {
 RispostaCustom leggiRispostaCustom(const QByteArray& xml);
 QString messaggioErroreCustom(int stato);
 
+struct ConfigurazioneCustom;
+
+// Aliquote programmate sul registratore, dalla risposta a getVatTotalsOnDemand
+// (".../vatTotals/vatN/rate"): codice IVA (1-12) -> aliquota in centesimi di punto (2200 = 22%).
+QMap<int, int> aliquoteDaRisposta(const RispostaCustom& r);
+// "1 = 22%, 2 = 10%, 3 = 4%, 4 = 0%, 5 = 5%" (i primi 5 codici e gli altri non a zero).
+QString descriviAliquote(const QMap<int, int>& programmate);
+// Confronta l'IVA dei reparti del gestionale (numero reparto, aliquota) con le aliquote programmate
+// sul registratore e con le impostazioni della cassa. Senza un codice impostato in cassa si
+// suppone che il reparto N del registratore usi il codice IVA N. Ritorna gli avvisi (vuota = ok).
+QStringList controllaAliquote(const QMap<int, int>& programmate, const QList<QPair<int, AliquotaIva>>& reparti,
+                              const ConfigurazioneCustom& conf);
+
 // Totali della giornata dalla risposta a getDailyTotals (letti subito prima della Z).
 TotaliChiusura totaliDaGiornalieri(const RispostaCustom& r);
 
@@ -144,6 +157,9 @@ public:
     // Stampa di prova non fiscale (printerNonFiscal): non è uno scontrino e non entra nei
     // corrispettivi, si può fare anche col registratore in servizio. Solo per mdr-prova-rt.
     EsitoFiscale stampaNonFiscale(const QStringList& righe);
+    // Aliquote programmate (codice IVA -> centesimi di punto), lette con getVatTotalsOnDemand.
+    // Vuota se il registratore non risponde (e *errore dice perché).
+    QMap<int, int> aliquoteProgrammate(QString* errore = nullptr);
 
     // Risposta di uno scontrino persa e registratore che non risponde subito alla domanda "qual è
     // l'ultimo documento?": si richiede ancora, con questa pausa tra un tentativo e l'altro
