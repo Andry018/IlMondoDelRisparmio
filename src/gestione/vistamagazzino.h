@@ -27,16 +27,17 @@ public:
     void apriApprovazione(const QJsonObject& carico);
     void apriInventario();
     void apriGiacenze();   // quelle sotto zero, da ricontare
-    // Dopo un carico: se il costo è salito e il prezzo è sotto il ricarico, si chiede se rivederli
-    void controllaPrezzi(const QStringList& articoli);
+    // Dopo ogni carico (o riaprendone uno): costi prima e dopo, prezzi e guadagno di tutti gli articoli
+    void apriVariazioni(const QString& documentoId);
+    void impostaCambiaPrezzi(bool si) { m_cambiaPrezzi = si; }   // il magazziniere vede soltanto
 
 signals:
     void cambiato();   // carico registrato, approvato o rifiutato: l'avviso va ricontato
-    void rivediPrezzi(const QJsonObject& filtro);   // ricalcolo prezzi (pagina Articoli)
 
 private:
     void apriFattura(const QJsonObject& fattura);
 
+    bool m_cambiaPrezzi = false;
     QWidget* m_avvisoGiacenze = nullptr;   // nascosto se non ce ne sono sotto zero
     QLabel* m_testoGiacenze = nullptr;
     TabellaServer* m_daApprovare = nullptr;

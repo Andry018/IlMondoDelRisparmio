@@ -54,6 +54,8 @@ Palmare in valutazione: Kingtop KP58H (Android 14, IP67): da confermare modalit√
 scanner, Wi-Fi 5 GHz, Google Play/Chrome; ordinare un campione.
 
 ## Decisioni
+- Riepilogo delle variazioni dopo ogni carico (30/12/2026, 0.9.5, `20261230300000_variazioni_carico.sql`):
+  `variazioni_carico`; prezzi da rivedere anche per gli articoli senza ricarico.
 - Backup automatico (30/12/2026, 0.9.4): partiva solo all'accensione completa, mai con l'avvio rapido di
   Windows; ora ha anche un orario ogni 4 ore.
 - Annulli dopo la chiusura Z (30/12/2026, `20261230200000_annulli_dopo_chiusura.sql`): `annulla_vendita` accetta

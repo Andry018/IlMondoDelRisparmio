@@ -755,12 +755,23 @@ lascia una riga `origine = 'confermato'` (il prezzo è stato guardato e va bene 
 Errori `P0001`: `Elenco dei prezzi mancante`, `Prezzo non valido per l'articolo …`,
 `Articolo … inesistente`. Ruoli di entrambe: amministratore, responsabile.
 
-**Prezzi da rivedere** `GET /rest/v1/v_prezzi_da_rivedere`: articoli con `ricarico_bp` il cui costo
+**Dopo un carico** `POST /rest/v1/rpc/variazioni_carico` `{"p_documento": "<uuid>"}` (migrazione
+`20261230300000_variazioni_carico.sql`; amministratore, responsabile, magazziniere): una riga per
+articolo del carico con `articolo_id`, `codice`, `descrizione`, `quantita`, `aliquota_bp`,
+`ricarico_bp`, `costo_prima` (null o 0 se non c'era), `costo_ora`, `prezzo_prima`, `prezzo_attuale`,
+`prezzo_proposto` (può essere null), `in_perdita` (prezzo sotto costo + IVA), `sospetto` (costo oltre
+il triplo o sotto un terzo). Errore `P0001`: `Carico … inesistente`.
+
+**Senza ricarico** (stessa migrazione): il prezzo proposto tiene il guadagno percentuale dell'ultimo
+prezzo fissato, mai sotto il pareggio (`prezzo_stesso_guadagno`); entra nei prezzi da rivedere se si
+vende in perdita o se l'aumento proposto è almeno del 2%. In `proposta_prezzi` queste righe hanno
+`ricarico_usato_bp` null.
+
+**Prezzi da rivedere** `GET /rest/v1/v_prezzi_da_rivedere`: articoli il cui costo
 è salito (un carico o una modifica) dopo l'ultima volta che il prezzo è stato cambiato o confermato,
 e che ora stanno sotto il prezzo del ricarico. Colonne: `articolo_id`, `codice`, `descrizione`,
 `fornitore`, `numero_reparto`, `costo_ultimo`, `ricarico_bp`, `prezzo_attuale`, `prezzo_proposto`,
-`costo_salito_at`. La gestione la legge dopo ogni carico (`articolo_id=in.(…)`) e per l'avviso
-sulla pagina Articoli.
+`costo_salito_at`. La gestione la legge per l'avviso sulla pagina Articoli.
 
 <a id="cruscotto"></a>
 ### Cruscotto: `cruscotto`, `salute_server`

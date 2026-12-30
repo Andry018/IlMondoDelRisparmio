@@ -26,6 +26,7 @@ add_library(mdr_gestione STATIC
     vistapalmare.h       vistapalmare.cpp
     schedaarticolo.h     schedaarticolo.cpp
     dialogoprezzi.h      dialogoprezzi.cpp
+    dialogovariazioni.h  dialogovariazioni.cpp
     vistacruscotto.h     vistacruscotto.cpp
     etichette.h          etichette.cpp
     vistaetichette.h     vistaetichette.cpp

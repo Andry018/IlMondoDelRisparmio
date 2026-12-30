@@ -221,8 +221,11 @@ void DialogoRicalcoloPrezzi::mostra(const QJsonArray& righe)
         m_tabella->setItem(i, Descrizione, cella(a.value("descrizione").toString()));
         m_tabella->setItem(i, Fornitore, cella(a.value("fornitore").toString()));
         m_tabella->setItem(i, Costo, cella(Money::fromCents(a.value("costo_ultimo").toInteger()).toString(), true));
-        auto* ricarico = cella(testoPercentuale(a.value("ricarico_usato_bp").toInt()), true);
-        if (a.value("ricarico_bp").isNull()) {
+        const bool comePrima = a.value("ricarico_usato_bp").isNull();
+        auto* ricarico = cella(comePrima ? QStringLiteral("come prima") : testoPercentuale(a.value("ricarico_usato_bp").toInt()), true);
+        if (comePrima) {
+            ricarico->setToolTip(QStringLiteral("L'articolo non ha un ricarico: il prezzo proposto tiene lo stesso guadagno di prima"));
+        } else if (a.value("ricarico_bp").isNull()) {
             auto f = ricarico->font();
             f.setItalic(true);
             ricarico->setFont(f);
@@ -317,7 +320,7 @@ void DialogoRicalcoloPrezzi::applica(bool lasciaAttuali)
         }
         QJsonObject p{{"articolo_id", a.value("articolo_id")}, {"prezzo_vendita", qint64(nuovo->cents())}};
         // Il ricarico indicato per chi non lo aveva resta nell'articolo
-        if (!lasciaAttuali && a.value("ricarico_bp").isNull())
+        if (!lasciaAttuali && a.value("ricarico_bp").isNull() && !a.value("ricarico_usato_bp").isNull())
             p.insert("ricarico_bp", a.value("ricarico_usato_bp"));
         prezzi.append(p);
         aumenti += *nuovo > attuale;

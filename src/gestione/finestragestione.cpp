@@ -260,10 +260,6 @@ FinestraGestione::FinestraGestione(ArchivioLocale& archivio, Impostazioni impost
         schede()->setCurrentWidget(m_magazzino);
         m_magazzino->controllaFattura(id);
     });
-    connect(m_magazzino, &VistaMagazzino::rivediPrezzi, this, [this](const QJsonObject& filtro) {
-        schede()->setCurrentWidget(m_paginaArticoli);
-        m_articoliServer->ricalcolaPrezzi(filtro);
-    });
 }
 
 void FinestraGestione::aggiornaAvvisi()
@@ -578,6 +574,7 @@ void FinestraGestione::abilita(const QString& ruolo, const QString& messaggio)
     m_ruolo = ruolo;
     const bool tutto = ruolo == QLatin1String("amministratore") || ruolo == QLatin1String("responsabile");
     const bool magazzino = tutto || ruolo == QLatin1String("magazziniere");
+    m_magazzino->impostaCambiaPrezzi(tutto);
     for (auto* v : std::as_const(m_vistaServer)) {
         const bool attiva = v == m_magazzino || v == m_ordini ? magazzino
                           : v == m_operatori ? ruolo == QLatin1String("amministratore")

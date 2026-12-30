@@ -20,6 +20,7 @@
 #include "locale/clientserver.h"
 #include "tabellaserver.h"
 
+#include "gestione/dialogovariazioni.h"
 #include "gestione/vistareport.h"
 #include "gestione/vistamagazzino.h"
 #include <QCheckBox>
@@ -372,6 +373,12 @@ private slots:
         });
         m_finestra->findChild<QPushButton*>("carico_da_fattura")->click();
         QVERIFY(fatto);
+
+        // Si apre il riepilogo dei costi con i due articoli caricati
+        auto* variazioni = m_finestra->findChild<DialogoVariazioni*>();
+        QVERIFY(variazioni && variazioni->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(variazioni->findChild<QTableWidget*>("righe_variazioni")->rowCount(), 2, 5000);
+        variazioni->accept();
 
         // La fattura è collegata e sparisce dall'elenco; il carico compare; giacenza aumentata.
         auto* carichi = m_finestra->findChild<TabellaServer*>("carichi");
@@ -730,6 +737,173 @@ private slots:
         QVERIFY(abilitata(QStringLiteral("Magazzino")));
         QVERIFY(!abilitata(QStringLiteral("Vendite")));
         QVERIFY(!abilitata(QStringLiteral("Chiusure")));
+    }
+
+    // Riepilogo delle variazioni: carico a mano, dal palmare e riaperto dall'elenco; il magazziniere vede e basta
+    void riepilogo_dopo_ogni_carico()
+    {
+        apri(QStringLiteral("responsabile@negozio.lan"));
+        auto* client = m_finestra->findChild<ClientServer*>();
+        auto rpc = [client](const QString& nome, const QJsonObject& p) {
+            auto esito = std::make_shared<std::optional<RispostaServer>>();
+            client->rpc(nome, p, [esito](const RispostaServer& r) { *esito = r; });
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(esito->has_value(), 8000); }();
+            return esito->value_or(RispostaServer{});
+        };
+        auto leggi = [client](const QString& cosa) {
+            auto esito = std::make_shared<std::optional<RispostaServer>>();
+            client->leggi(cosa, [esito](const RispostaServer& r) { *esito = r; });
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(esito->has_value(), 8000); }();
+            return esito->value_or(RispostaServer{}).json().array();
+        };
+        // Codici diversi a ogni giro: il server di prova può essere lo stesso
+        const QString giro = QString::number(QDateTime::currentSecsSinceEpoch());
+        struct Merce { const char* nome; int prezzo, costo; const char* nuovo; const char* situazione; const char* proposto; };
+        const Merce merce[] = {
+            {"SAPONE LIQUIDO 500ML", 300, 150, "4,00", "In perdita", "8,00"},
+            {"CAPSULE CAFFE 10PZ", 300, 150, "18,00", "Costo da controllare", "3,00"},
+            {"ACETO BIANCO 1L", 300, 150, "1,80", "Costo salito", "3,60"},
+            {"SPUGNE ABRASIVE", 300, 150, "1,00", "Costo sceso", "2,00"},
+            {"CANDELE BIANCHE", 300, 0, "1,20", "Primo costo", "3,00"},
+            {"SALE FINO 1KG", 300, 150, "1,50", "Uguale", "3,00"},
+        };
+        const int quanti = int(std::size(merce));
+        QStringList ids, barcode;
+        for (int i = 0; i < quanti; ++i) {
+            barcode << QStringLiteral("V%1%2").arg(giro).arg(i);
+            const auto r = rpc(QStringLiteral("crea_articolo"), {{"p", QJsonObject{{"barcode", barcode.last()},
+                {"descrizione", merce[i].nome}, {"prezzo_vendita", merce[i].prezzo}, {"costo_ultimo", merce[i].costo}, {"numero_reparto", 1}}}});
+            QVERIFY2(r.ok(), qPrintable(r.errore));
+            ids << QString::fromUtf8(r.corpo).trimmed().remove(QLatin1Char('"'));
+        }
+        auto finestra = [this]() -> DialogoVariazioni* {
+            for (auto* d : m_finestra->findChildren<DialogoVariazioni*>())
+                if (d->isVisible())
+                    return d;
+            return nullptr;
+        };
+
+        // 1. Carico a mano, dalla finestra
+        vai(QStringLiteral("Magazzino"));
+        bool fatto = false;
+        QTimer::singleShot(0, this, [&] {
+            auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            auto* fornitore = d->findChild<QComboBox*>();
+            QTRY_VERIFY_WITH_TIMEOUT(fornitore->isEnabled() && fornitore->count() > 0 && fornitore->currentData().isValid(), 5000);
+            QLineEdit* codice = nullptr;
+            for (auto* e : d->findChildren<QLineEdit*>())
+                if (e->placeholderText().startsWith(QStringLiteral("Codice o barcode")))
+                    codice = e;
+            QVERIFY(codice);
+            auto* t = d->findChild<QTableWidget*>();
+            for (int i = 0; i < quanti; ++i) {
+                codice->setText(barcode.at(i));
+                QTest::keyClick(codice, Qt::Key_Return);
+                QTRY_COMPARE_WITH_TIMEOUT(t->rowCount(), i + 1, 5000);
+                t->item(i, 2)->setText(QStringLiteral("6"));
+                t->item(i, 3)->setText(QString::fromLatin1(merce[i].nuovo));
+            }
+            auto* ok = d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+            QVERIFY(ok->isEnabled());
+            ok->click();
+            QTRY_VERIFY_WITH_TIMEOUT(!d->isVisible(), 5000);
+            fatto = true;
+        });
+        m_finestra->findChild<QPushButton*>("carico")->click();
+        QVERIFY(fatto);
+
+        QTRY_VERIFY_WITH_TIMEOUT(finestra() != nullptr, 5000);
+        auto* d = finestra();
+        auto* t = d->findChild<QTableWidget*>("righe_variazioni");
+        QTRY_COMPARE_WITH_TIMEOUT(t->rowCount(), quanti, 5000);
+        for (int i = 0; i < quanti; ++i) {   // nell'ordine: prima chi perde soldi
+            QVERIFY2(t->item(i, 1)->text().endsWith(QLatin1String(merce[i].nome)), qPrintable(t->item(i, 1)->text()));
+            QCOMPARE(t->item(i, 2)->text(), QString::fromLatin1(merce[i].situazione));
+            QCOMPARE(t->item(i, 8)->text(), QString::fromLatin1(merce[i].proposto));
+            // Spuntati solo gli aumenti sicuri: non quello col costo da controllare, né i ribassi
+            QCOMPARE(t->item(i, 0)->checkState(), i == 0 || i == 2 ? Qt::Checked : Qt::Unchecked);
+        }
+        QCOMPARE(t->item(2, 5)->text(), QStringLiteral("+0,30 (+20,0%)"));
+        QVERIFY(d->findChild<QLabel*>("riepilogo_variazioni")->text().contains(QStringLiteral("2 in perdita")));
+        if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty())
+            d->grab().save(cartella + "/gestione_riepilogo_carico.png");
+        d->findChild<QCheckBox*>()->setChecked(true);
+        QVERIFY(t->isRowHidden(5) && !t->isRowHidden(4));
+
+        // Prezzo corretto a mano per l'aceto, poi si applicano i due spuntati
+        t->item(2, 8)->setText(QStringLiteral("3,69"));
+        QPointer<DialogoVariazioni> chiuso(d);
+        QTimer::singleShot(0, d, [] {
+            if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                m->button(QMessageBox::Yes)->click();
+        });
+        d->findChild<QPushButton*>("applica_variazioni")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(chiuso.isNull(), 5000);
+        auto prezzo = [&](int i) {
+            return leggi(QStringLiteral("articoli?select=prezzo_vendita&id=eq.") + ids.at(i)).first().toObject().value("prezzo_vendita").toInt();
+        };
+        QCOMPARE(prezzo(0), 800);
+        QCOMPARE(prezzo(1), 300);
+        QCOMPARE(prezzo(2), 369);
+        QCOMPARE(prezzo(3), 300);
+
+        // 2. Riaperto dall'elenco: costo di prima e prezzo di adesso
+        auto* carichi = m_finestra->findChild<TabellaServer*>("carichi");
+        QTRY_VERIFY_WITH_TIMEOUT(!carichi->righe().isEmpty(), 5000);
+        const auto documento = leggi(QStringLiteral("documenti?select=id&tipo=eq.carico_fornitore&order=created_at.desc&limit=1"))
+                                   .first().toObject();
+        emit carichi->attivata(documento);
+        QTRY_VERIFY_WITH_TIMEOUT(finestra() != nullptr, 5000);
+        d = finestra();
+        t = d->findChild<QTableWidget*>("righe_variazioni");
+        QTRY_COMPARE_WITH_TIMEOUT(t->rowCount(), quanti, 5000);
+        for (int i = 0; i < quanti; ++i)
+            if (t->item(i, 1)->text().endsWith(QLatin1String("SAPONE LIQUIDO 500ML"))) {
+                QCOMPARE(t->item(i, 3)->text(), QStringLiteral("1,50"));
+                QCOMPARE(t->item(i, 6)->text(), QStringLiteral("8,00"));
+                QCOMPARE(t->item(i, 2)->text(), QStringLiteral("Costo salito"));   // non è più in perdita
+            }
+        d->accept();
+        QTRY_VERIFY_WITH_TIMEOUT(finestra() == nullptr, 5000);
+
+        // 3. Proposto dal palmare e approvato: stesso riepilogo
+        const auto fornitore = leggi(QStringLiteral("fornitori?select=id&limit=1")).first().toObject().value("id");
+        const auto proposto = rpc(QStringLiteral("proponi_carico"), {{"p", QJsonObject{{"origine", "carico_palmare"},
+            {"fornitore_id", fornitore}, {"numero_esterno", "PALM-" + giro},
+            {"righe", QJsonArray{QJsonObject{{"articolo_id", ids.at(3)}, {"quantita", 3000}, {"costo_unitario", 160}}}}}}});
+        QVERIFY2(proposto.ok(), qPrintable(proposto.errore));
+        const auto carico = leggi(QStringLiteral("v_carichi_da_approvare?numero_esterno=eq.PALM-") + giro).first().toObject();
+        QTimer::singleShot(0, this, [] {
+            auto* a = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(a);
+            auto* ok = a->findChild<QPushButton*>("approva_carico");
+            QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled(), 5000);
+            QTimer::singleShot(0, a, [] {
+                if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                    m->button(QMessageBox::Yes)->click();
+            });
+            ok->click();
+        });
+        auto* magazzino = m_finestra->findChild<VistaMagazzino*>();
+        magazzino->apriApprovazione(carico);
+        QTRY_VERIFY_WITH_TIMEOUT(finestra() != nullptr, 5000);
+        t = finestra()->findChild<QTableWidget*>("righe_variazioni");
+        QTRY_COMPARE_WITH_TIMEOUT(t->rowCount(), 1, 5000);
+        QCOMPARE(t->item(0, 3)->text(), QStringLiteral("1,00"));
+        QCOMPARE(t->item(0, 4)->text(), QStringLiteral("1,60"));
+
+        // 4. Il magazziniere vede il riepilogo ma non cambia i prezzi
+        m_finestra.reset();
+        m_archivio.reset();
+        apri(QStringLiteral("magazzino@negozio.lan"));
+        m_finestra->findChild<VistaMagazzino*>()->apriVariazioni(documento.value("id").toString());
+        QTRY_VERIFY_WITH_TIMEOUT(finestra() != nullptr, 5000);
+        d = finestra();
+        t = d->findChild<QTableWidget*>("righe_variazioni");
+        QTRY_COMPARE_WITH_TIMEOUT(t->rowCount(), quanti, 5000);
+        QVERIFY(t->isColumnHidden(0) && t->isColumnHidden(8));
+        QVERIFY(!d->findChild<QPushButton*>("applica_variazioni")->isVisible());
     }
 
     // Aruba a mano: si sceglie dalla finestra, si segna una fattura e si carica quella di un fornitore

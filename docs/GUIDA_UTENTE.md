@@ -199,7 +199,7 @@ segnalata subito a chi segue il server.
 - **Prezzi…**: ricalcolo in blocco dal ricarico per fornitore, reparto o categoria; si spuntano gli
   articoli e si applica. **Lascia i prezzi attuali** conferma un prezzo senza cambiarlo.
 - La barra arancione **"N prezzi da rivedere"** compare quando un carico ha alzato il costo e il
-  prezzo è rimasto sotto il ricarico voluto.
+  prezzo è rimasto sotto il ricarico voluto (o, per chi non ha un ricarico, sotto il guadagno di prima).
 - **Controllo dati…**: articoli da sistemare (prezzo a zero, sotto costo, barcode sbagliati,
   doppioni, giacenze negative, fornitore mancante, merce ferma). Doppio clic apre l'articolo;
   **Esporta per Excel** per correggerli in blocco e reimportarli con **Importa…**.
@@ -227,8 +227,11 @@ segnalata subito a chi segue il server.
   recenti, arrotondato ai colli e tolta la merce già ordinata. I giorni sono quelli di **«Si ordina
   ogni»** nella scheda del fornitore (14 se vuoto), oppure quelli scelti nella finestra. Le quantità si correggono a mano;
   **Crea ordini** (scheda Ordini), **Esporta per Excel** o **Stampa**.
-- Dopo un carico, se il costo di qualche articolo è salito sotto il ricarico, la gestione propone di
-  rivedere i prezzi.
+- **Riepilogo dopo ogni carico**: per ogni articolo costo prima e dopo, prezzo, guadagno e prezzo
+  proposto. In cima quelli **in perdita** e quelli con un **costo da controllare** (cambiato di oltre
+  tre volte: spesso è il costo della confezione al posto del pezzo). Si spuntano le righe e si preme
+  **Applica i prezzi nuovi**, oppure **Lascia i prezzi attuali**. Doppio clic su un carico in
+  «Ultimi carichi» lo riapre. Senza un ricarico impostato il prezzo proposto tiene il guadagno di prima.
 
 ### Ordini
 

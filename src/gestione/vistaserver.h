@@ -6,6 +6,7 @@
 #include <QWidget>
 #include <optional>
 
+class QDialog;
 class QComboBox;
 
 namespace mdr {
@@ -41,6 +42,10 @@ void riempiCombo(ClientServer& client, QComboBox* combo, const QString& risorsa,
 
 // Filtro "campo=gte....&campo=lt...." per un istante (timestamptz) fra due giorni compresi, ora di qui.
 QString filtroGiorni(const QString& campo, const QDate& dal, const QDate& al);
+
+// Finestre dove si legge un codice col lettore: l'Invio vale solo nel campo. Altrimenti Qt preme anche
+// un tasto della finestra (nel carico a mano "Togli riga": ogni articolo cancellava il precedente).
+void invioSoloNelCampo(QDialog* finestra);
 
 // Messaggio d'errore del server in una finestra.
 void mostraErroreServer(QWidget* parent, const QString& titolo, const RispostaServer& r);

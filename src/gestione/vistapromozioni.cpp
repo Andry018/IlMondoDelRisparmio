@@ -447,6 +447,7 @@ DialogoPromozione::DialogoPromozione(ClientServer& client, const QJsonObject& p,
     connect(m_percentuale, &QDoubleSpinBox::valueChanged, this, &DialogoPromozione::ricalcola);
     for (auto* s : {m_prendi, m_paga, m_quanti})
         connect(s, &QSpinBox::valueChanged, this, &DialogoPromozione::ricalcola);
+    invioSoloNelCampo(this);
     connect(m_codice, &QLineEdit::returnPressed, this, &DialogoPromozione::aggiungiDaCodice);
     connect(tuttaCategoria, &QPushButton::clicked, this, [this] {
         if (const auto id = m_categoria->currentData().toString(); !id.isEmpty())

@@ -1,5 +1,7 @@
 #include "vistaserver.h"
 
+#include <QDialog>
+#include <QKeyEvent>
 #include <QDateTime>
 #include <QComboBox>
 #include <QJsonArray>
@@ -82,6 +84,30 @@ void riempiCombo(ClientServer& client, QComboBox* combo, const QString& risorsa,
         }
         c->setEnabled(true);
     });
+}
+
+namespace {
+
+// L'Invio arriva alla finestra solo se il campo che ha il cursore non l'ha tenuto per sé
+class FermaInvio : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* chi, QEvent* e) override
+    {
+        if (e->type() == QEvent::KeyPress) {
+            const int tasto = static_cast<QKeyEvent*>(e)->key();
+            if (tasto == Qt::Key_Return || tasto == Qt::Key_Enter)
+                return true;
+        }
+        return QObject::eventFilter(chi, e);
+    }
+};
+
+} // namespace
+
+void invioSoloNelCampo(QDialog* finestra)
+{
+    finestra->installEventFilter(new FermaInvio(finestra));
 }
 
 void mostraErroreServer(QWidget* parent, const QString& titolo, const RispostaServer& r)

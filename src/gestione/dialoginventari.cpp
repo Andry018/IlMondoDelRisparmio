@@ -161,6 +161,7 @@ DialogoInventari::DialogoInventari(ClientServer& client, QWidget* parent)
     connect(m_nuovo, &QPushButton::clicked, this, &DialogoInventari::nuovoInventario);
     connect(m_chiudi, &QPushButton::clicked, this, &DialogoInventari::chiudiInventario);
     connect(m_annulla, &QPushButton::clicked, this, &DialogoInventari::annullaInventario);
+    invioSoloNelCampo(this);
     connect(m_codice, &QLineEdit::returnPressed, this, &DialogoInventari::cercaArticolo);
     connect(m_quantita, &QLineEdit::returnPressed, this, &DialogoInventari::registraConta);
     connect(m_registra, &QPushButton::clicked, this, &DialogoInventari::registraConta);

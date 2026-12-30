@@ -4,6 +4,7 @@
 #include "dialogoimportazione.h"
 #include "dialoginventari.h"
 #include "dialogoordine.h"
+#include "dialogovariazioni.h"
 
 #include "comune.h"
 #include "core/quantita.h"
@@ -42,26 +43,22 @@ QTableWidgetItem* modificabile(const QString& testo)
     return item;
 }
 
-// Carico merce a mano: righe con articolo, quantità e costo unitario netto (rpc carico_magazzino).
-QStringList articoliDi(const QJsonArray& righe)
+// Le funzioni di carico rispondono con l'id del documento tra virgolette
+QString documentoDi(const RispostaServer& r)
 {
-    QStringList out;
-    for (const auto& r : righe) {
-        const QString id = r.toObject().value("articolo_id").toString();
-        if (!id.isEmpty() && !out.contains(id))
-            out << id;
-    }
-    return out;
+    return QString::fromUtf8(r.corpo).trimmed().remove(QLatin1Char('"'));
 }
 
+// Carico merce a mano: righe con articolo, quantità e costo unitario netto (rpc carico_magazzino).
 class DialogoCarico : public QDialog {
 public:
-    QStringList caricati;   // articoli del carico registrato
+    QString documento;   // carico registrato
     DialogoCarico(ClientServer& client, QWidget* parent)
         : QDialog(parent)
         , m_client(client)
     {
         setWindowTitle(QStringLiteral("Carico merce da fornitore"));
+        invioSoloNelCampo(this);
         resize(820, 560);
         auto* layout = new QVBoxLayout(this);
 
@@ -203,7 +200,7 @@ private:
             p.insert("note", m_note->text().trimmed());
         m_ok->setEnabled(false);
         QPointer<DialogoCarico> io(this);
-        m_client.rpc(QStringLiteral("carico_magazzino"), {{"p", p}}, [io, inviate = *r](const RispostaServer& risposta) {
+        m_client.rpc(QStringLiteral("carico_magazzino"), {{"p", p}}, [io](const RispostaServer& risposta) {
             if (!io)
                 return;
             if (!risposta.ok()) {
@@ -211,7 +208,7 @@ private:
                 io->m_ok->setEnabled(true);
                 return;
             }
-            io->caricati = articoliDi(inviate);
+            io->documento = documentoDi(risposta);
             io->accept();
         });
     }
@@ -235,7 +232,7 @@ class DialogoCaricoFattura : public QDialog {
     enum Colonna { Carica, InFattura, QtaFattura, Articolo, Quantita_, Costo, Abbinamento, NumeroColonne };
 
 public:
-    QStringList caricati;   // articoli del carico registrato
+    QString documento;   // carico registrato
 
 private:
 
@@ -497,7 +494,7 @@ private:
             p.insert("fornitore_id", m_fornitore->currentData().toString());
         m_ok->setEnabled(false);
         QPointer<DialogoCaricoFattura> io(this);
-        m_client.rpc(QStringLiteral("carico_magazzino"), {{"p", p}}, [io, inviate = *r](const RispostaServer& risposta) {
+        m_client.rpc(QStringLiteral("carico_magazzino"), {{"p", p}}, [io](const RispostaServer& risposta) {
             if (!io)
                 return;
             if (!risposta.ok()) {
@@ -505,7 +502,7 @@ private:
                 io->m_ok->setEnabled(true);
                 return;
             }
-            io->caricati = articoliDi(inviate);
+            io->documento = documentoDi(risposta);
             io->accept();
         });
     }
@@ -526,7 +523,7 @@ class DialogoApprovaCarico : public QDialog {
     enum Colonna { Carica, Articolo, InFattura, Quantita_, Costo, Giacenza, NumeroColonne };
 
 public:
-    QStringList caricati;   // articoli del carico approvato (vuoto se rifiutato)
+    QString documento;   // carico approvato (vuoto se rifiutato)
 
 private:
 
@@ -669,7 +666,7 @@ private:
             return;
         m_ok->setEnabled(false);
         QPointer<DialogoApprovaCarico> io(this);
-        m_client.rpc(QStringLiteral("approva_carico"), {{"p_id", m_id}, {"p_righe", *r}}, [io, inviate = *r](const RispostaServer& risposta) {
+        m_client.rpc(QStringLiteral("approva_carico"), {{"p_id", m_id}, {"p_righe", *r}}, [io](const RispostaServer& risposta) {
             if (!io)
                 return;
             if (!risposta.ok()) {
@@ -677,7 +674,7 @@ private:
                 io->m_ok->setEnabled(true);
                 return;
             }
-            io->caricati = articoliDi(inviate);
+            io->documento = documentoDi(risposta);
             io->accept();
         });
     }
@@ -743,6 +740,7 @@ public:
         form->addRow(chiudi);
         connect(chiudi, &QDialogButtonBox::rejected, this, &QDialog::accept);
 
+        invioSoloNelCampo(this);
         connect(m_codice, &QLineEdit::returnPressed, this, [this, registra] {
             cercaArticoloServer(m_client, m_codice->text(), this, [this, registra](std::optional<QJsonObject> a, const QString& errore) {
                 m_id.clear();
@@ -951,7 +949,8 @@ VistaMagazzino::VistaMagazzino(ClientServer& client, QWidget* parent)
     auto* sotto = new QWidget(divisore);
     auto* lb = new QVBoxLayout(sotto);
     lb->setContentsMargins(0, 0, 0, 0);
-    lb->addWidget(titoloSezione(QStringLiteral("Ultimi carichi"), QString(), sotto));
+    lb->addWidget(titoloSezione(QStringLiteral("Ultimi carichi"),
+                                 QStringLiteral("Doppio clic per rivedere costi e prezzi di quel carico"), sotto));
     m_carichi = new TabellaServer({
         {"data", QStringLiteral("Data"), ColonnaServer::Data},
         {"numero", QStringLiteral("N."), ColonnaServer::Testo,
@@ -970,6 +969,7 @@ VistaMagazzino::VistaMagazzino(ClientServer& client, QWidget* parent)
     connect(daFattura, &QPushButton::clicked, this, &VistaMagazzino::apriCaricoDaFattura);
     connect(m_passive, &TabellaServer::attivata, this, [this] { apriCaricoDaFattura(); });
     connect(m_daApprovare, &TabellaServer::attivata, this, &VistaMagazzino::apriApprovazione);
+    connect(m_carichi, &TabellaServer::attivata, this, [this](const QJsonObject& r) { apriVariazioni(r.value("id").toString()); });
     connect(inventario, &QPushButton::clicked, this, &VistaMagazzino::apriInventario);
     connect(aggiorna, &QPushButton::clicked, this, &VistaMagazzino::aggiorna);
 }
@@ -1001,7 +1001,7 @@ void VistaMagazzino::apriCarico()
     DialogoCarico d(m_client, this);
     if (d.exec() == QDialog::Accepted) {
         aggiorna();
-        controllaPrezzi(d.caricati);
+        apriVariazioni(d.documento);
     }
 }
 
@@ -1051,7 +1051,7 @@ void VistaMagazzino::apriFattura(const QJsonObject& fattura)
     DialogoCaricoFattura d(m_client, fattura, this);
     if (d.exec() == QDialog::Accepted) {
         aggiorna();
-        controllaPrezzi(d.caricati);
+        apriVariazioni(d.documento);
     }
 }
 
@@ -1060,43 +1060,19 @@ void VistaMagazzino::apriApprovazione(const QJsonObject& carico)
     DialogoApprovaCarico d(m_client, carico, this);
     if (d.exec() == QDialog::Accepted) {
         aggiorna();
-        controllaPrezzi(d.caricati);
+        apriVariazioni(d.documento);
     }
 }
 
-void VistaMagazzino::controllaPrezzi(const QStringList& articoli)
+void VistaMagazzino::apriVariazioni(const QString& documentoId)
 {
-    if (articoli.isEmpty())
+    if (documentoId.isEmpty())
         return;
-    QPointer<VistaMagazzino> io(this);
-    m_client.leggi(QStringLiteral("v_prezzi_da_rivedere?select=articolo_id,descrizione,prezzo_attuale,prezzo_proposto"
-                                  "&order=descrizione&articolo_id=in.(%1)").arg(articoli.join(QLatin1Char(','))),
-                   [io](const RispostaServer& r) {
-        if (!io || !r.ok())
-            return;
-        const auto righe = r.json().array();
-        if (righe.isEmpty())
-            return;
-        QStringList elenco, ids;
-        for (const auto& v : righe) {
-            const auto a = v.toObject();
-            ids << a.value("articolo_id").toString();
-            if (elenco.size() < 8)
-                elenco << QStringLiteral("• %1: %2 → %3")
-                              .arg(a.value("descrizione").toString(),
-                                   euro(Money::fromCents(a.value("prezzo_attuale").toInteger())),
-                                   euro(Money::fromCents(a.value("prezzo_proposto").toInteger())));
-        }
-        if (righe.size() > elenco.size())
-            elenco << QStringLiteral("… e altri %1").arg(righe.size() - elenco.size());
-        const auto scelta = QMessageBox::question(
-            io, QStringLiteral("Prezzi da rivedere"),
-            QStringLiteral("Con questo carico il costo di %1 articoli è salito e il prezzo è sotto quello del ricarico "
-                           "voluto:\n\n%2\n\nRivederli adesso?").arg(righe.size()).arg(elenco.join(QLatin1Char('\n'))));
-        emit io->cambiato();
-        if (scelta == QMessageBox::Yes)
-            emit io->rivediPrezzi(QJsonObject{{"articoli", QJsonArray::fromStringList(ids)}});
-    });
+    auto* d = new DialogoVariazioni(m_client, documentoId, m_cambiaPrezzi, this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    connect(d, &DialogoVariazioni::prezziCambiati, this, &VistaMagazzino::cambiato);
+    d->open();
+    d->carica();
 }
 
 void VistaMagazzino::apriGiacenze()
