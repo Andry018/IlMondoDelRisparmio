@@ -10,7 +10,7 @@ indirizzo (`http://<pc>:8000`) e la stessa chiave, come con Supabase.
 | **PostgREST 16.4** | i dati, `/rest/v1/...` | attività pianificata "MDR Server" all'accensione |
 | **Caddy 2.8.4** | l'ingresso sulla porta 8000: controlla la chiave, smista dati e login | stessa attività |
 | **Login** | `/auth/v1/token` nel database (`accesso.sql`): nome e PIN per le persone; una password casuale, che nessuno vede, per i PC delle casse | — |
-| **Backup** | all'accensione (dopo 5 minuti) e ogni 4 ore, controllato e copiato su un secondo disco | attività "MDR Backup" |
+| **Backup** | all'accensione (dopo 5 minuti) e ogni 4 ore a orario (se il PC era spento, appena torna acceso), controllato e copiato su un secondo disco | attività "MDR Backup" |
 | **Prova di ripristino** | una volta al mese, all'accensione | attività "MDR Prova ripristino" |
 | **Connettore SDI** | fatture elettroniche verso Openapi e passive dai fornitori (`infra/connettore-sdi`) | attività "MDR Connettore SDI" all'accensione, se configurato |
 

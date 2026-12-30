@@ -41,3 +41,14 @@ inline constexpr unsigned chiavePubblicaEsponente = 65537;
 "@
 [IO.File]::WriteAllText($header, $testo.Replace("`r`n", "`n") + "`n")
 Write-Host "Chiave pubblica scritta in $header"
+
+# Il palmare ha la stessa chiave, scritta a righe di 128 cifre: se resta quella vecchia rifiuta gli aggiornamenti.
+$js = Join-Path $radice "palmare\www\aggiornamenti.js"
+$codice = [IO.File]::ReadAllText($js)
+$righe = (0..([math]::Ceiling($modulo.Length / 128) - 1) | ForEach-Object {
+    '    "' + $modulo.Substring($_ * 128, [math]::Min(128, $modulo.Length - $_ * 128)) + '"' }) -join " +`n"
+$cerca = [regex]'(?s)(CHIAVE_MODULO =\r?\n).*?;'
+if (-not $cerca.IsMatch($codice)) { throw "chiave non trovata in $js" }
+$nuovo = $cerca.Replace($codice, { param($m) $m.Groups[1].Value + $righe + ";" }, 1)
+[IO.File]::WriteAllText($js, $nuovo.Replace("`r`n", "`n"))
+Write-Host "Chiave pubblica scritta in $js"

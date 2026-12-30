@@ -333,7 +333,7 @@ if (-not $SenzaAttivita) {
     $utente = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 
     $azione = New-ScheduledTaskAction -Execute $ps -Argument "$comune `"$script\avvia_servizi.ps1`" -Cartella `"$Cartella`""
-    $imp = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
+    $imp = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
     Register-ScheduledTask -TaskName "MDR Server" -Action $azione -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal $utente -Settings $imp -Force | Out-Null
     # mdr-gestione avvia il server quando si apre (schtasks /Run) senza essere amministratore: gli
     # utenti del PC (S-1-5-11, AU) possono leggere e avviare questa attivita', non modificarla.
@@ -348,17 +348,20 @@ if (-not $SenzaAttivita) {
         Write-Host "ATTENZIONE: la gestione non potra' avviare il server da sola ($($_.Exception.Message))"
     }
 
-    # Backup: 5 minuti dopo l'accensione e poi ogni 4 ore finche' il PC e' acceso
-    $partenza = New-ScheduledTaskTrigger -AtStartup
-    $partenza.Delay = "PT5M"
-    $partenza.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 4)).Repetition
+    # Backup: 5 minuti dopo l'accensione e poi ogni 4 ore a orario. Non basta l'accensione: con l'avvio
+    # rapido di Windows (spegnere e riaccendere) AtStartup non scatta, e reinstallando il conto riparte da
+    # zero. Se all'orario il PC era spento la copia si fa appena torna acceso (StartWhenAvailable).
+    $accensione = New-ScheduledTaskTrigger -AtStartup
+    $accensione.Delay = "PT5M"
+    $partenza = @($accensione, (New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddMinutes(30) -RepetitionInterval (New-TimeSpan -Hours 4)))
     $azione = New-ScheduledTaskAction -Execute $ps -Argument "$comune `"$script\backup.ps1`" -Cartella `"$Cartella`""
-    $imp = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1) -StartWhenAvailable
+    $imp = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1) -StartWhenAvailable
     Register-ScheduledTask -TaskName "MDR Backup" -Action $azione -Trigger $partenza -Principal $utente -Settings $imp -Force | Out-Null
 
-    # Prova di ripristino: a ogni accensione, la fa davvero una volta al mese
-    $partenza = New-ScheduledTaskTrigger -AtStartup
-    $partenza.Delay = "PT20M"
+    # Prova di ripristino: a ogni accensione e una volta al giorno, la fa davvero una volta al mese
+    $accensione = New-ScheduledTaskTrigger -AtStartup
+    $accensione.Delay = "PT20M"
+    $partenza = @($accensione, (New-ScheduledTaskTrigger -Daily -At (Get-Date).Date.AddHours(14)))
     $azione = New-ScheduledTaskAction -Execute $ps -Argument "$comune `"$script\prova_ripristino.ps1`" -Cartella `"$Cartella`""
     Register-ScheduledTask -TaskName "MDR Prova ripristino" -Action $azione -Trigger $partenza -Principal $utente -Settings $imp -Force | Out-Null
 
@@ -367,7 +370,7 @@ if (-not $SenzaAttivita) {
     $partenza = New-ScheduledTaskTrigger -AtStartup
     $partenza.Delay = "PT2M"
     $azione = New-ScheduledTaskAction -Execute $ps -Argument "$comune `"$script\connettore_sdi.ps1`" -Cartella `"$Cartella`""
-    $imp = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 5) -StartWhenAvailable
+    $imp = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 5) -StartWhenAvailable
     Register-ScheduledTask -TaskName "MDR Connettore SDI" -Action $azione -Trigger $partenza -Principal $utente -Settings $imp -Force | Out-Null
 
     if (-not (Get-NetFirewallRule -DisplayName "Mondo del Risparmio server" -ErrorAction SilentlyContinue)) {

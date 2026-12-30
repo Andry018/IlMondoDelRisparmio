@@ -62,6 +62,8 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
 
 ## Aggiornamento automatico
 
+- **Chiave nuova dal 30/12/2026 (0.9.4)**: le versioni fino alla 0.9.3 hanno quella vecchia e rifiutano gli
+  aggiornamenti firmati con la nuova, vanno portate alla 0.9.4 a mano (Setup) una volta.
 - Chiave privata: `%USERPROFILE%\.mondodelrisparmio\aggiornamenti_privata.pem` — **NON è nel
   repository**. Va copiata a mano sul nuovo PC (chiavetta), altrimenti non si possono più
   pubblicare aggiornamenti accettati dalle casse. Chiave pubblica: `src/locale/chiaveaggiornamenti.h`.
