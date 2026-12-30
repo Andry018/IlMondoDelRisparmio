@@ -31,6 +31,7 @@ namespace mdr {
 
 class ModificaSchermata;
 class PannelloContanti;
+class SchermataLinguette;
 
 // Vista cassa: lettura barcode, scontrino in corso, pagamento ed emissione sull'RT.
 // Due scontrini paralleli: si può sospendere quello in corso (cliente che cerca il portafoglio)
@@ -72,6 +73,9 @@ public:
     void riservaBasso(int pixel);
     QPushButton* tastoComando(const QString& chiave) const { return m_comandi.value(chiave); }
     PannelloContanti* contanti() const { return m_contanti; }
+    // Schermata a linguette (AspettoCassa::Schermata), al posto delle colonne; creata sempre, si vede se scelta
+    SchermataLinguette* linguette() const { return m_linguette; }
+    bool aLinguette() const { return m_aspetto.schermata == AspettoCassa::Schermata::Linguette; }
 
     // Per i test e l'automazione: equivale a digitare il testo e premere Invio.
     void leggi(const QString& testo);
@@ -82,7 +86,7 @@ public:
     const Carrello& carrello(int indice) const { return m_carrelli[indice]; }
     int scontrinoAttivo() const { return m_attivo; }
     void cambiaScontrino(int indice);
-    // Chiede codice e PIN del nuovo operatore (tasto Operatore, F1).
+    // Chiede nome e PIN del nuovo operatore (tasto Operatore, F1).
     void cambiaOperatore();
     // Mostra il prezzo senza aggiungere l'articolo. Senza codice: il prossimo articolo letto
     // viene solo mostrato.
@@ -139,6 +143,11 @@ public:
     bool impostaCodiceFiscale(const QString& testo);
     // Tasto "Codice fiscale" (F11): lo chiede, anche letto dalla tessera sanitaria.
     void chiediCodiceFiscale();
+    // Codice lotteria del cliente (8 lettere e cifre); vuoto lo toglie. false se non è valido.
+    bool impostaCodiceLotteria(const QString& testo);
+    void chiediCodiceLotteria();
+    void movimentoCassa(const QString& tipo);   // "fondo" o "prelievo"
+    void rapportoCassa();
     // Apre le finestre (exec); sostituibile nei test.
     std::function<int(QDialog&)> esegui = [](QDialog& d) { return d.exec(); };
     // Finestra che chiede il codice fiscale; nullopt = annullato. Sostituibile nei test.
@@ -155,6 +164,9 @@ signals:
     void aspettoTrascinato(const AspettoCassa& aspetto);
     void modificaFinita(bool salva);     // tasti Salva / Annulla della barra in basso
     void altreImpostazioni();            // tasto "Altre impostazioni…" della barra
+    void fatturaRichiesta(bool ultimo);  // pagina Fattura: dell'ultimo scontrino o di uno da scegliere
+    void resoRichiesto();                // "Reso": si sceglie lo scontrino nella scheda Vendite
+    void aspettoRichiesto();             // "Stile e aspetto" nella pagina Sistema
 
 protected:
     void resizeEvent(QResizeEvent* e) override;
@@ -177,6 +189,10 @@ private:
     void creaComandi();                       // tasti della colonna comandi e loro tasti F
     void disponi();                           // pannelli nelle colonne secondo l'aspetto
     void altriPagamenti();
+    void premiLinguette(const QString& comando);   // tasto della schermata a linguette
+    void pagaBanconota(int centesimi);              // "€ 20" nella pagina Pagamenti
+    void aggiornaLinguette();                       // riquadro e scontrino a sinistra
+    void ospitaLinguette(bool dentro);              // campo, righe, tastierino... da una schermata all'altra
     // Icone dei tasti (iconaMenu), ridisegnate a ogni cambio d'aspetto: colore del tema e grandezza del testo
     static QString nomeIcona(const QString& tasto);   // objectName del tasto -> disegno; vuoto = nessuna
     void icona(QPushButton* b, const QString& tasto);
@@ -222,6 +238,23 @@ private:
     QHash<QString, QPushButton*> m_comandi;   // chiave di tuttiIComandi()
     PannelloContanti* m_contanti = nullptr;
     ModificaSchermata* m_strato = nullptr;   // solo durante la personalizzazione
+    // Schermata a linguette, e i posti di prima dei pezzi che le due schermate si scambiano
+    SchermataLinguette* m_linguette = nullptr;
+    bool m_ospitati = false;
+    bool m_incassaPannello = false;   // "Incassa" della pagina Contanti: senza la finestra dei contanti
+    QHBoxLayout* m_rigaCodice = nullptr;
+    QHBoxLayout* m_rigaScontrini = nullptr;
+    QWidget* m_dueScontrini = nullptr;
+    QVBoxLayout* m_postoScontrino = nullptr;
+    // Ultimo scontrino emesso: resta in vista finché non si passa il prossimo articolo
+    struct Emesso {
+        Carrello carrello;
+        QString titolo;
+        Money importo;
+        bool resto = false;
+        QStringList piede;
+    };
+    std::optional<Emesso> m_emesso;
     int m_margineBasso = -1;                 // margine inferiore normale del layout principale
     QTimer* m_inattivita = nullptr;
 };

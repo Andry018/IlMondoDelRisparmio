@@ -33,6 +33,9 @@ from urllib.parse import parse_qs, urlsplit
 # 1 = 22%, 2 = 10%, 3 = 4%, 4 = 0% (esente), 5 = 5%; il reparto N usa il codice IVA N.
 # --aliquote "22,10,4,0,0" per simulare un registratore programmato diversamente.
 IVA = {1: 2200, 2: 1000, 3: 400, 4: 0, 5: 500}
+# Codice di esenzione (EXCODE di getVatRate) delle aliquote a 0%: predefinito nessuno.
+# --esenzioni "4=4:ESENTE" per simularne uno impostato dal tecnico.
+ESENZIONI = {}
 # Tabella "(520) Modalità pagamento": paymentType = numero della riga, 0 non esiste (status 3).
 PAGAMENTI = {1: "CONTANTI", 2: "ASSEGNI", 3: "CARTA DI CREDITO", 4: "PAGAMENTO GENERICO",
              5: "PAGAMENTO BUONO PASTO", 6: "SOSPESO", 7: "CREDITO", 8: "PAGAMENTO DIGITALE",
@@ -46,7 +49,7 @@ class Registratore:
     def __init__(self):
         self.chiusure = 0          # Z già fatte
         self.numero = 0            # ultimo documento della giornata
-        self.documenti = {}        # (z, numero) -> {"totale", "iva", "annullato", "tipo"}
+        self.documenti = {}        # (z, numero) -> {"totale", "iva", "annullato", "tipo", "reso"}
         self.ultima_vendita = None
         self.storico = []          # tutto quello che si vede nella pagina, in ordine
         self.progressivo = 0       # id crescente delle voci dello storico
@@ -124,6 +127,12 @@ def righe_documento(elementi):
         elif el.tag == "printRecMessage":
             testo.append(f"    {el.get('message', '')}")
             righe.append({"tipo": "messaggio", "testo": el.get("message", "")})
+        elif el.tag == "setLotteryCode":
+            codice = el.get("code", "")
+            if len(codice) != 8 or not codice.isalnum() or totale:
+                raise ValueError("setLotteryCode: 8 lettere e cifre, prima degli articoli")
+            testo.append(f"  CODICE LOTTERIA {codice}")
+            righe.append({"tipo": "messaggio", "testo": f"CODICE LOTTERIA {codice}"})
         elif el.tag == "fixedLines":
             # pitch B = codice fiscale / partita IVA del cliente (manuale pag. 55, max 44 caratteri)
             descrizione = el.get("description", "")
@@ -139,6 +148,24 @@ def righe_documento(elementi):
             pagamenti.append({"descrizione": el.get("description", ""), "importo": int(el.get("payment")),
                               "tipo": el.get("paymentType")})
     return totale, iva, pagato, testo, righe, pagamenti
+
+
+def controlla_comandi(elementi):
+    """Errori di forma che la K3-F rifiuterebbe: testi lunghi, numeri non interi, IVA incoerente."""
+    for el in elementi:
+        testo = el.get("description", el.get("message", ""))
+        if not testo.isascii():
+            return f"{el.tag}: caratteri non stampabili in {testo!r}"
+        if el.tag in ("printRecItem", "printRecItemAdjustment", "printRecTotal") and not 1 <= len(testo) <= 22:
+            return f"{el.tag}: descrizione di {len(testo)} caratteri"
+        for nome in ("unitPrice", "quantity", "amount", "payment", "department", "idVat"):
+            valore = el.get(nome)
+            if valore is not None and (not valore.isdigit() or len(valore) > 9):
+                return f"{el.tag}: {nome}={valore!r}"
+        reparto, iva = el.get("department"), el.get("idVat")
+        if reparto and iva and IVA.get(int(reparto)) != IVA.get(int(iva)):
+            return f"{el.tag}: reparto {reparto} e idVat {iva} con aliquote diverse"
+    return ""
 
 
 def riferimento(el):
@@ -168,11 +195,20 @@ def scontrino(elementi):
     if elementi[-1].tag not in ("endFiscalReceipt", "endFiscalReceiptCut"):
         return errore(5, "manca endFiscalReceipt")
 
+    if apertura.tag != "beginRtDocAnnulment" and (motivo := controlla_comandi(elementi[1:-1])):
+        return errore(3, motivo)
     totale, iva, pagato, testo, righe, pagamenti = righe_documento(elementi[1:-1])
     for p in pagamenti:
         if not (p["tipo"] or "").isdigit() or int(p["tipo"]) not in PAGAMENTI:
             # Come la K3-F: printRecTotal rifiutato, il documento resta aperto fino a resetPrinter
             return errore(3, f"paymentType {p['tipo']} non presente nella tabella pagamenti")
+    if apertura.tag == "beginRtDocRefund":
+        origine = rt.documenti[riferimento(apertura)]
+        if origine["reso"] + totale > origine["totale"]:
+            return errore(5, f"reso di {totale}: del documento restano {origine['totale'] - origine['reso']}")
+        if pagato != totale:
+            return errore(25, f"rimborso {pagato} su {totale}")
+        origine["reso"] += totale
     rt.numero += 1
     numero = rt.numero
     if apertura.tag == "beginRtDocAnnulment":
@@ -205,7 +241,7 @@ def scontrino(elementi):
         tipo = "vendita"
         rt.ultima_vendita = (numero, totale)
     rt.documenti[(rt.z, numero)] = {"totale": totale, "iva": iva, "annullato": False, "tipo": tipo,
-                                    "righe": righe}
+                                    "righe": righe, "reso": 0}
 
     rif = riferimento(apertura) if tipo != "vendita" else None
     rt.annota({"tipo": tipo, "z": rt.z, "numero": numero, "righe": righe, "pagamenti": pagamenti,
@@ -238,6 +274,13 @@ def comando(el):
         return risposta(extra=f"<getVatTotalsOnDemand><lastDocument><number>{numero}</number>"
                               f"<total>{totale // 100}.{totale % 100:02d}</total></lastDocument>"
                               f"<vatTotals>{aliquote}</vatTotals></getVatTotalsOnDemand>")
+    if el.tag == "getVatRate":
+        n = int(el.get("numVat") or 0)
+        if not 1 <= n <= 12:
+            return errore(5, f"numVat {el.get('numVat')} non valido")
+        codice, descr = ESENZIONI.get(n, ("0", ""))
+        buf = f"{n:02d}{IVA.get(n, 0):04d}{codice[:1]}1{descr[:25]:<25}"
+        return risposta(info={"lastCommand": "getVatRate", "responseBuf": buf})
     if el.tag == "getDailyTotals":
         g = rt.giorno
         return risposta(extra=(
@@ -274,16 +317,27 @@ def chiusura_z():
 
 
 def non_fiscale(elementi):
-    if not elementi or elementi[0].tag != "beginNonFiscal":
-        return errore(5, "documento non fiscale senza beginNonFiscal")
-    if elementi[-1].tag != "endNonFiscal":
-        return errore(5, "documento non fiscale senza endNonFiscal")
-    righe = [el.get("data", "") for el in elementi[1:-1] if el.tag == "printNormal"]
-    print("  [stampa non fiscale]")
+    """printerNotFiscal: beginNotFiscal, righe printNormal (max 66 caratteri), endNotFiscal (taglio)."""
+    if not elementi or elementi[0].tag != "beginNotFiscal":
+        return errore(5, "manca beginNotFiscal")
+    if elementi[-1].tag != "endNotFiscal":
+        return errore(5, "manca endNotFiscal")
+    righe = []
+    for el in elementi[1:-1]:
+        if el.tag == "printNotFiscalHeader":
+            righe.append({"testo": "MONDO DEL RISPARMIO", "grassetto": True, "intestazione": True})
+        elif el.tag == "printNormal":
+            testo = el.get("data", "")
+            if len(testo) > 66:
+                return errore(24, f"printNormal oltre 66 caratteri: {testo!r}")
+            righe.append({"testo": testo, "grassetto": el.get("font") in ("2", "8", "9")})
+        elif el.tag not in ("feed", "printBarCode", "printGraphicCoupon", "openDrawer"):
+            return errore(5, f"{el.tag} non ammesso in un documento non fiscale")
+    print("--- DOCUMENTO NON FISCALE")
     for r in righe:
-        print("   ", r)
+        print(r["testo"])
     rt.annota({"tipo": "nonfiscale", "righe": righe})
-    return risposta(info={"lastCommand": "endNonFiscal"})
+    return risposta(info={"lastCommand": "endNotFiscal"})
 
 
 def stato_pagina():
@@ -337,10 +391,10 @@ class Gestore(BaseHTTPRequestHandler):
                 figli = list(radice)
                 if radice.tag == "printerFiscalReceipt":
                     testo = scontrino(figli)
+                elif radice.tag == "printerNotFiscal":
+                    testo = non_fiscale(figli)
                 elif radice.tag == "printerFiscalReport" and figli and figli[0].tag == "printZReport":
                     testo = chiusura_z()
-                elif radice.tag == "printerNonFiscal":
-                    testo = non_fiscale(figli)
                 elif radice.tag == "printerCommand" and figli:
                     testo = comando(figli[0])
                 else:
@@ -492,6 +546,19 @@ function documento(v) {
   return s;
 }
 
+// Documento non fiscale: le righe come le manda la cassa (42 colonne), a carattere fisso.
+function nonFiscale(v) {
+  const s = el("div", "scontrino nonfiscale");
+  for (const r of v.righe) {
+    const d = el("div", r.grassetto ? "forte" : "", r.testo || " ");
+    if (r.intestazione) d.className = "centro forte grande";
+    d.style.whiteSpace = "pre"; d.style.fontFamily = "monospace";
+    s.append(d);
+  }
+  s.append(el("div", "finto", "DOCUMENTO NON FISCALE — taglio carta"));
+  return s;
+}
+
 function chiusura(v) {
   const s = el("div", "scontrino chiusura");
   s.append(el("div", "centro forte grande", "CHIUSURA GIORNALIERA"));
@@ -538,7 +605,7 @@ async function aggiorna() {
     for (const v of d.voci) {
       ultimo = Math.max(ultimo, v.id);
       const nodo = ["vendita", "reso", "annullo"].includes(v.tipo) ? documento(v)
-                 : v.tipo === "chiusura" ? chiusura(v) : evento(v);
+                 : v.tipo === "chiusura" ? chiusura(v) : v.tipo === "nonfiscale" ? nonFiscale(v) : evento(v);
       if (!primoGiro) nodo.classList.add("nuovo");
       document.getElementById("vuoto").style.display = "none";
       rotolo.prepend(nodo);
@@ -580,7 +647,15 @@ def main():
     p.add_argument("--password", default="")
     p.add_argument("--aliquote", default="",
                    help='aliquote dei codici IVA 1-5, es. "22,10,4,0,0" (predefinito 22,10,4,0,5)')
+    p.add_argument("--chiusure", type=int, default=0, help="chiusure Z già fatte (predefinito 0)")
+    p.add_argument("--esenzioni", default="",
+                   help='codice di esenzione delle aliquote a 0%%, es. "4=4:ESENTE" (predefinito nessuno)')
     a = p.parse_args()
+    rt.chiusure = a.chiusure
+    for voce in filter(None, (v.strip() for v in a.esenzioni.split(";"))):
+        num, _, resto = voce.partition("=")
+        cod, _, descr = resto.partition(":")
+        ESENZIONI[int(num)] = (cod.strip() or "0", descr.strip())
     if a.utente:
         CREDENZIALI = f"{a.utente}:{a.password}"
     if a.aliquote:

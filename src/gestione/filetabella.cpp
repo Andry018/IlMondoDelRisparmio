@@ -8,6 +8,7 @@
 #include <QXmlStreamReader>
 #include <QtEndian>
 
+#include <algorithm>
 #include <cmath>
 #include <zlib.h>
 
@@ -182,6 +183,27 @@ QString numeroExcel(const QString& testo)
 }
 
 } // namespace
+
+QList<QPair<QString, QByteArray>> fileNelloZip(const QByteArray& zip, const QStringList& estensioni)
+{
+    QList<QPair<QString, QByteArray>> r;
+    const auto voci = indiceZip(zip);
+    QStringList nomi = voci.keys();
+    nomi.sort(Qt::CaseInsensitive);
+    qint64 totale = 0;
+    for (const auto& nome : std::as_const(nomi)) {
+        const bool giusto = std::any_of(estensioni.cbegin(), estensioni.cend(),
+                                        [&](const QString& e) { return nome.endsWith(e, Qt::CaseInsensitive); });
+        const qint64 dimensione = voci.value(nome).dimensione;
+        if (!giusto || dimensione > 20'000'000 || totale + dimensione > 200'000'000)
+            continue;
+        if (auto dati = estraiZip(zip, voci, nome)) {
+            totale += dati->size();
+            r.append({nome, *dati});
+        }
+    }
+    return r;
+}
 
 std::optional<TabellaFile> leggiCsv(const QByteArray& dati, QString* errore)
 {

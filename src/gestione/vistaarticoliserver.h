@@ -19,6 +19,7 @@ class VistaArticoliServer : public VistaServer {
 public:
     explicit VistaArticoliServer(ClientServer& client, QWidget* parent = nullptr);
     void aggiorna() override;
+    void trova(const QString& testo, const QString& campo, const QString& valore);   // cerca e sceglie quella riga (poi aggiorna)
     void modifica(const QJsonObject& articolo);   // vuoto = nuovo
     // Ricalcolo dei prezzi dal ricarico (filtro: campi di proposta_prezzi, es. solo_da_rivedere)
     void ricalcolaPrezzi(const QJsonObject& filtro = {});

@@ -158,23 +158,45 @@ DialogoContanti::DialogoContanti(Money daPagare, QWidget* parent, const QList<in
     }
     caricaRisorseEuro();
     setWindowTitle(QStringLiteral("Pagamento in contanti"));
-    setMinimumSize(880, 580);
+    setMinimumSize(900, 600);
     auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(18, 16, 18, 16);
+    layout->setSpacing(14);
 
-    auto* daPagareLabel = new QLabel(QStringLiteral("Da pagare  %1").arg(euro(daPagare)), this);
-    daPagareLabel->setFont(fontGrande(font(), 22, true));
-    layout->addWidget(daPagareLabel);
+    // In alto tre riquadri: da pagare, ricevuto, resto (o quanto manca).
+    auto riquadro = [this](const char* nome) {
+        auto* l = new QLabel(this);
+        l->setObjectName(QLatin1String(nome));
+        l->setAlignment(Qt::AlignCenter);
+        l->setTextFormat(Qt::RichText);
+        l->setMinimumHeight(104);
+        return l;
+    };
+    m_labelDaPagare = riquadro("da_pagare");
+    m_labelRicevuto = riquadro("ricevuto");
+    m_labelResto = riquadro("resto");
+    auto* riquadri = new QHBoxLayout;
+    riquadri->setSpacing(12);
+    riquadri->addWidget(m_labelDaPagare, 1);
+    riquadri->addWidget(m_labelRicevuto, 1);
+    riquadri->addWidget(m_labelResto, 1);
+    layout->addLayout(riquadri);
 
-    // Banconote su una riga, monete su due.
-    auto* gridBanconote = new QHBoxLayout;
+    // Banconote su una riga, centrate.
+    auto* rigaBanconote = new QHBoxLayout;
+    rigaBanconote->setSpacing(10);
+    rigaBanconote->addStretch();
     for (const int c : std::as_const(banconote)) {
         auto* b = pulsanteTaglio(c, 78, this);
         connect(b, &QPushButton::clicked, this, [this, c] { aggiungi(Money::fromCents(c)); });
-        gridBanconote->addWidget(b);
+        rigaBanconote->addWidget(b);
     }
-    layout->addLayout(gridBanconote);
+    rigaBanconote->addStretch();
+    layout->addLayout(rigaBanconote);
 
+    // Monete su due righe; a destra importo digitato, esatto, azzera.
     auto* gridMonete = new QGridLayout;
+    gridMonete->setSpacing(8);
     for (int i = 0; i < monete.size(); ++i) {
         const int c = monete[i];
         auto* b = pulsanteTaglio(c, 76, this);
@@ -182,51 +204,51 @@ DialogoContanti::DialogoContanti(Money daPagare, QWidget* parent, const QList<in
         gridMonete->addWidget(b, i / 4, i % 4);
     }
     auto* righeMonete = new QHBoxLayout;
-    righeMonete->addLayout(gridMonete);
     righeMonete->addStretch();
+    righeMonete->addLayout(gridMonete);
+    righeMonete->addSpacing(24);
 
-    // A destra delle monete: importo digitato, esatto, azzera.
     auto* altro = new QVBoxLayout;
+    altro->setSpacing(8);
     m_digitato = new QLineEdit(this);
-    m_digitato->setPlaceholderText(QStringLiteral("Importo ricevuto, es. 23,50"));
-    m_digitato->setFont(fontGrande(font(), 14));
+    m_digitato->setPlaceholderText(QStringLiteral("Importo ricevuto"));
+    m_digitato->setFont(fontGrande(font(), 15));
+    m_digitato->setMinimumHeight(52);
+    m_digitato->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    altro->addWidget(m_digitato);
     auto* esatto = new QPushButton(QStringLiteral("Importo esatto"), this);
     auto* azzera = new QPushButton(QStringLiteral("Azzera"), this);
     esatto->setObjectName("esatto");
     azzera->setObjectName("azzera");
     for (auto* b : {esatto, azzera}) {
         b->setMinimumHeight(52);
-        b->setFont(fontGrande(font(), 12));
+        b->setFont(fontGrande(font(), 13));
         b->setFocusPolicy(Qt::NoFocus);
         altro->addWidget(b);
     }
-    altro->insertWidget(0, m_digitato);
-    righeMonete->addLayout(altro);
-    layout->addLayout(righeMonete);
-
-    m_labelRicevuto = new QLabel(this);
-    m_labelRicevuto->setObjectName("ricevuto");
-    m_labelRicevuto->setFont(fontGrande(font(), 18));
-    layout->addWidget(m_labelRicevuto);
-    m_labelResto = new QLabel(this);
-    m_labelResto->setObjectName("resto");
-    m_labelResto->setFont(fontGrande(font(), 34, true));
-    layout->addWidget(m_labelResto);
+    altro->addStretch();
+    auto* colonna = new QWidget(this);
+    colonna->setLayout(altro);
+    colonna->setFixedWidth(250);
+    righeMonete->addWidget(colonna);
+    righeMonete->addStretch();
+    layout->addLayout(righeMonete, 1);
 
     auto* bottoni = new QHBoxLayout;
+    bottoni->setSpacing(12);
     auto* annulla = new QPushButton(QStringLiteral("Annulla"), this);
     m_conferma = new QPushButton(QStringLiteral("Conferma ed emetti"), this);
     m_conferma->setObjectName("conferma");
-    m_conferma->setStyleSheet("QPushButton { background: #2e7d32; color: white; font-weight: bold; }"
+    m_conferma->setStyleSheet("QPushButton { background: #2e7d32; color: white; font-weight: bold; border-radius: 8px; }"
                               "QPushButton:disabled { background: #555; color: #999; }");
     for (auto* b : {annulla, m_conferma}) {
-        b->setMinimumHeight(56);
-        b->setFont(fontGrande(font(), 13));
+        b->setMinimumHeight(60);
+        b->setFont(fontGrande(font(), 14));
     }
     // Il tasto predefinito (Invio, colore del negozio) è Conferma, non Annulla
     annulla->setAutoDefault(false);
     m_conferma->setDefault(true);
-    bottoni->addWidget(annulla);
+    bottoni->addWidget(annulla, 1);
     bottoni->addWidget(m_conferma, 2);
     layout->addLayout(bottoni);
 
@@ -261,19 +283,41 @@ void DialogoContanti::aggiungi(Money taglio)
     aggiorna();
 }
 
+namespace {
+
+// Riquadro: titolo piccolo sopra, importo grande sotto.
+QString testoRiquadro(const QString& titolo, const QString& valore)
+{
+    return QStringLiteral("<div style='font-size:12pt; letter-spacing:1px'>%1</div>"
+                          "<div style='font-size:30pt; font-weight:bold'>%2</div>")
+        .arg(titolo.toHtmlEscaped(), valore.toHtmlEscaped());
+}
+
+QString stileRiquadro(const char* sfondo, const char* testo)
+{
+    return QStringLiteral("QLabel { background: %1; color: %2; border-radius: 12px; padding: 8px; }")
+        .arg(QLatin1String(sfondo), QLatin1String(testo));
+}
+
+} // namespace
+
 void DialogoContanti::aggiorna()
 {
-    m_labelRicevuto->setText(QStringLiteral("Ricevuto  %1").arg(euro(m_ricevuto)));
+    const char* neutro = "rgba(127, 127, 127, 0.16)";
+    m_labelDaPagare->setText(testoRiquadro(QStringLiteral("DA PAGARE"), euro(m_daPagare)));
+    m_labelDaPagare->setStyleSheet(stileRiquadro(neutro, "palette(text)"));
+    m_labelRicevuto->setText(testoRiquadro(QStringLiteral("RICEVUTO"), euro(m_ricevuto)));
+    m_labelRicevuto->setStyleSheet(stileRiquadro(neutro, "palette(text)"));
     if (m_ricevuto <= Money()) {
-        m_labelResto->setText(QStringLiteral("Toccare i contanti ricevuti"));
-        m_labelResto->setStyleSheet(QString());
+        m_labelResto->setText(QStringLiteral("<div style='font-size:15pt'>Toccare i contanti<br>ricevuti</div>"));
+        m_labelResto->setStyleSheet(stileRiquadro(neutro, "palette(text)"));
     } else if (m_ricevuto < m_daPagare) {
         // Si può confermare comunque: il resto si paga con carta o bancomat.
-        m_labelResto->setText(QStringLiteral("Mancano  %1").arg(euro(m_daPagare - m_ricevuto)));
-        m_labelResto->setStyleSheet(QStringLiteral("color: #e53935;"));
+        m_labelResto->setText(testoRiquadro(QStringLiteral("Mancano"), euro(m_daPagare - m_ricevuto)));
+        m_labelResto->setStyleSheet(stileRiquadro("#c62828", "white"));
     } else {
-        m_labelResto->setText(QStringLiteral("RESTO  %1").arg(euro(resto())));
-        m_labelResto->setStyleSheet(QStringLiteral("color: #43a047;"));
+        m_labelResto->setText(testoRiquadro(QStringLiteral("RESTO"), euro(resto())));
+        m_labelResto->setStyleSheet(stileRiquadro("#2e7d32", "white"));
     }
     m_conferma->setEnabled(m_ricevuto > Money());
     m_conferma->setText(m_ricevuto > Money() && m_ricevuto < m_daPagare

@@ -2,6 +2,7 @@
 
 #include "comune.h"
 #include "dialogocontanti.h"
+#include "stile.h"
 
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -150,7 +151,7 @@ void PannelloContanti::aggiorna()
     if (m_finito && m_ricevuto <= Money()) {
         m_resto->setText(m_restoFinale > Money() ? QStringLiteral("RESTO  %1").arg(euro(m_restoFinale))
                                                  : QStringLiteral("Pagato, niente resto"));
-        m_resto->setStyleSheet(QStringLiteral("color: #43a047;"));
+        m_resto->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().successo.name()));
     } else if (m_daPagare <= Money()) {
         m_resto->setText(QString());
         m_resto->setStyleSheet(QString());
@@ -163,10 +164,10 @@ void PannelloContanti::aggiorna()
         return;
     } else if (m_ricevuto < m_daPagare) {
         m_resto->setText(QStringLiteral("Mancano  %1").arg(euro(m_daPagare - m_ricevuto)));
-        m_resto->setStyleSheet(QStringLiteral("color: #e53935;"));
+        m_resto->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().pericolo.name()));
     } else {
         m_resto->setText(QStringLiteral("RESTO  %1").arg(euro(m_ricevuto - m_daPagare)));
-        m_resto->setStyleSheet(QStringLiteral("color: #43a047;"));
+        m_resto->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().successo.name()));
     }
     m_resto->setFont(fontGrande(font(), (20 * m_scala + 50) / 100, true));
     m_incassa->setEnabled(m_daPagare > Money());

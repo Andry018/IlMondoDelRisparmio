@@ -109,7 +109,8 @@ bool OperazioniCassa::recupera(const QJsonObject& dati, QString* errore)
         const auto v = m_archivio.vendita(id);
         if (v && v->stato != QLatin1String("completata"))
             return true;
-        if (m_archivio.registraAnnullo(id, QUuid::fromString(dati.value("operatore_id").toString())))
+        if (m_archivio.registraAnnullo(id, QUuid::fromString(dati.value("operatore_id").toString()),
+                                       dati.value("azzeramento").toInt()))
             return true;
     } else if (operazione == QLatin1String("chiusura")) {
         const auto payload = dati.value("payload").toObject();
@@ -172,6 +173,15 @@ EsitoOperazione OperazioniCassa::vendi(const Carrello& carrello)
     const auto fiscale = m_rt.emettiDocumentoCommerciale(carrello);
     if (!fiscale.ok)
         return {false, fiscale.errore};
+    if (m_rt.modalitaProva()) {
+        // Documento non fiscale di prova: nessuna vendita nell'archivio, nella coda verso il server
+        // o nel magazzino. Il registratore in servizio non ha emesso niente di fiscale.
+        EsitoOperazione esito;
+        esito.ok = true;
+        esito.prova = true;
+        esito.fiscale = fiscale;
+        return esito;
+    }
     return registra(carrello, fiscale, {});
 }
 
@@ -194,13 +204,30 @@ EsitoOperazione OperazioniCassa::annulla(const QUuid& venditaId)
     salvaStato(fiscale);
 
     EsitoOperazione esito{true, {}, true, venditaId, fiscale};
-    if (!m_archivio.registraAnnullo(venditaId, m_operatore)) {
+    // Scontrino di prima dell'ultima Z: l'annullo entra nella chiusura di adesso, non in quella già fatta
+    const int altroAzzeramento = v->matricolaRt == m_rt.matricola() && fiscale.numeroAzzeramento != v->azzeramento
+                                     ? fiscale.numeroAzzeramento : 0;
+    if (!m_archivio.registraAnnullo(venditaId, m_operatore, altroAzzeramento)) {
         esito.salvata = false;
         esito.errore = m_archivio.ultimoErrore();
         QJsonObject dati{{"vendita_id", venditaId.toString(QUuid::WithoutBraces)}};
         if (!m_operatore.isNull())
             dati.insert("operatore_id", m_operatore.toString(QUuid::WithoutBraces));
+        if (altroAzzeramento > 0)
+            dati.insert("azzeramento", altroAzzeramento);
         esito.daParte = mettiDaParte(QStringLiteral("annullo"), dati);
+    }
+    // Scontrino di prima dell'ultima Z: i contanti ridati escono dal cassetto di adesso
+    if (const int adesso = m_archivio.statoRt(m_rt.matricola()).azzeramento; v->azzeramento != adesso) {
+        Money contanti = v->totale;
+        for (const auto& p : pagamentiDaPayload(v->payload))
+            if (p.tipo != TipoPagamento::Contanti)
+                contanti -= p.importo;
+        if (contanti > Money())
+            m_archivio.registraMovimento(m_rt.matricola(), adesso,
+                                         {QUuid::createUuid(), QStringLiteral("rimborso"), contanti,
+                                          QStringLiteral("scontrino %1-%2").arg(v->azzeramento).arg(v->numero),
+                                          m_operatore, QDateTime::currentDateTime()});
     }
     return esito;
 }
@@ -219,15 +246,22 @@ QList<Quantita> OperazioniCassa::quantitaRendibili(const QUuid& venditaId) const
     return residui;
 }
 
-RigaCarrello OperazioniCassa::rigaReso(const RigaCarrello& originale, Quantita quantita)
+RigaCarrello OperazioniCassa::rigaReso(const RigaCarrello& originale, Quantita quantita, Quantita giaResa)
 {
+    // Quota fino a qui meno quota già resa: 1,00 di sconto su 3 pezzi resi uno alla volta è
+    // 0,33 + 0,34 + 0,33. Con tre 0,33 si rimborserebbe un centesimo più del pagato, e il
+    // registratore rifiuta un reso oltre il documento.
+    const auto quota = [&](Money sconto) {
+        const auto finoA = [&](Quantita q) {
+            return dividiArrotondando(sconto.cents() * q.millesimi(), originale.quantita.millesimi());
+        };
+        return Money::fromCents(finoA(giaResa + quantita) - finoA(giaResa));
+    };
     RigaCarrello r = originale;
     r.quantita = quantita;
-    r.sconto = Money::fromCents(
-        dividiArrotondando(originale.sconto.cents() * quantita.millesimi(), originale.quantita.millesimi()));
+    r.sconto = quota(originale.sconto);
     // La parte della promozione in proporzione, mai più dello sconto della riga resa
-    r.scontoPromo = std::min(r.sconto, Money::fromCents(dividiArrotondando(originale.scontoPromo.cents() * quantita.millesimi(),
-                                                                           originale.quantita.millesimi())));
+    r.scontoPromo = std::min(r.sconto, quota(originale.scontoPromo));
     return r;
 }
 
@@ -264,7 +298,11 @@ EsitoOperazione OperazioniCassa::chiusura()
 
     EsitoOperazione esito{true, {}, true, {}, fiscale};
     // Fanno fede i totali letti dal registratore; quelli del giornale solo se mancano.
-    const auto totaliZ = fiscale.totali.presenti ? fiscale.totali : totaliDalGiornale(totali);
+    auto totaliZ = fiscale.totali.presenti ? fiscale.totali : totaliDalGiornale(totali);
+    // Il registratore dà le aliquote senza la natura (N4...): quella delle righe vendute, altrimenti
+    // il server non le abbina e la riga allo 0% risulta sempre diversa
+    if (totaliZ.natura.isEmpty())
+        totaliZ.natura = totali.naturaAliquota;
     esito.payload = payloadRegistraChiusura(totaliZ, fiscale, m_terminaleId, m_rt.matricola(), m_operatore);
     esito.id = QUuid::fromString(esito.payload.value("id").toString());
     if (!m_archivio.registraChiusura(m_rt.matricola(), fiscale.numeroAzzeramento, fiscale.dataOra, totale,
@@ -281,14 +319,49 @@ EsitoOperazione OperazioniCassa::chiusura()
     return esito;
 }
 
-RiepilogoAzzeramento OperazioniCassa::riepilogo() const
+bool OperazioniCassa::registraMovimento(const QString& tipo, Money importo, const QString& motivo, QString* errore)
+{
+    // Il fondo si mette la mattina, prima di vendere: il numero di azzeramento si chiede al
+    // registratore, perché quello salvato può essere rimasto indietro (o non esserci ancora).
+    const auto stato = m_rt.stato();
+    const QString matricola = m_rt.matricola();
+    if (matricola.isEmpty()) {
+        *errore = QStringLiteral("Il registratore non risponde: riprovare quando è acceso e collegato.");
+        return false;
+    }
+    if (stato.numeroAzzeramento > m_archivio.statoRt(matricola).azzeramento)
+        m_archivio.salvaStatoRt(matricola, stato.numeroAzzeramento, 0);
+    const auto r = riepilogo();
+    if (importo <= Money()) {
+        *errore = QStringLiteral("Importo non valido");
+        return false;
+    }
+    if (tipo == QLatin1String("prelievo") && importo > r.contantiCassetto()) {
+        *errore = QStringLiteral("Nel cassetto risultano solo %1 euro").arg(r.contantiCassetto().toString());
+        return false;
+    }
+    if (m_archivio.registraMovimento(matricola, r.azzeramento, {QUuid::createUuid(), tipo, importo, motivo, m_operatore,
+                                                                QDateTime::currentDateTime()}))
+        return true;
+    *errore = m_archivio.ultimoErrore();
+    return false;
+}
+
+RiepilogoAzzeramento OperazioniCassa::riepilogo(int azzeramento) const
 {
     RiepilogoAzzeramento r;
-    r.azzeramento = m_archivio.statoRt(m_rt.matricola()).azzeramento;
+    r.azzeramento = azzeramento > 0 ? azzeramento : m_archivio.statoRt(m_rt.matricola()).azzeramento;
+    r.movimenti = m_archivio.movimenti(m_rt.matricola(), r.azzeramento);
+    for (const auto& m : r.movimenti)
+        (m.tipo == QLatin1String("fondo") ? r.fondi : m.tipo == QLatin1String("prelievo") ? r.prelievi : r.rimborsi) += m.importo;
 
     for (const auto& v : m_archivio.venditeAzzeramento(m_rt.matricola(), r.azzeramento)) {
         const bool reso = v.tipo == QLatin1String("reso");
-        if (!reso && v.stato != QLatin1String("completata")) {
+        for (const auto& riga : righeDaPayload(v.payload))
+            if (!riga.iva.natura.isEmpty())
+                r.naturaAliquota[riga.iva.basisPoints] = riga.iva.natura;
+        // Annullata dopo la sua chiusura: in questa giornata era venduta (l'annullo sta nell'altra)
+        if (!reso && v.stato != QLatin1String("completata") && v.annulloAzzeramento == 0) {
             ++r.annullate;
             r.totaleAnnullate += v.totale;
             continue;
@@ -326,9 +399,21 @@ RiepilogoAzzeramento OperazioniCassa::riepilogo() const
         const auto iva = c.riepilogoIva();
         for (auto it = iva.cbegin(); it != iva.cend(); ++it)
             r.perAliquota[it.key()] += conSegno(it.value().lordo);
-        for (const auto& riga : c.righe())
+    }
+
+    // Scontrini di prima dell'ultima Z annullati adesso: tolgono da questa giornata. I contanti
+    // ridati sono già nei movimenti ("rimborso"); qui gli altri pagamenti.
+    for (const auto& v : m_archivio.annulliDiPrima(m_rt.matricola(), r.azzeramento)) {
+        ++r.annulliDiPrima;
+        r.totaleAnnulliDiPrima += v.totale;
+        for (const auto& riga : righeDaPayload(v.payload)) {
+            r.perAliquota[riga.iva.basisPoints] -= riga.totale();
             if (!riga.iva.natura.isEmpty())
                 r.naturaAliquota[riga.iva.basisPoints] = riga.iva.natura;
+        }
+        for (const auto& p : pagamentiDaPayload(v.payload))
+            if (p.tipo != TipoPagamento::Contanti)
+                r.perPagamento[p.tipo] -= p.importo;
     }
     return r;
 }
@@ -337,11 +422,11 @@ TotaliChiusura totaliDalGiornale(const RiepilogoAzzeramento& r)
 {
     TotaliChiusura t;
     t.presenti = true;
-    // Come v_riconciliazione_chiusure: corrispettivi = vendite completate - resi.
+    // Come v_riconciliazione_chiusure: corrispettivi = vendite - annulli - resi della giornata.
     t.totale = r.netto();
     t.vendite = r.totaleVendite + r.totaleAnnullate;
     t.resi = r.totaleResi;
-    t.annulli = r.totaleAnnullate;
+    t.annulli = r.totaleAnnullate + r.totaleAnnulliDiPrima;
     t.documenti = r.vendite + r.annullate;
     t.perAliquota = r.perAliquota;
     t.natura = r.naturaAliquota;

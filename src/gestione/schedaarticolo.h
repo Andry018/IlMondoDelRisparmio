@@ -15,6 +15,8 @@ class QPushButton;
 
 namespace mdr {
 
+class AndamentoArticolo;
+
 // Prezzo IVA inclusa proposto dal ricarico voluto: costo × (1 + ricarico) × (1 + IVA), al centesimo
 // (arrotondamento metà lontano da zero, come il resto del programma).
 Money prezzoDaRicarico(Money costo, int ricaricoBp, int aliquotaBp);
@@ -69,6 +71,7 @@ private:
     QCheckBox* m_attivo;
     QGridLayout* m_magazzino;
     QLabel* m_ultimoCarico;
+    AndamentoArticolo* m_andamento;
     QPushButton* m_salva;
     QList<QWidget*> m_contenuto;
 };

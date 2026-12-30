@@ -7,10 +7,13 @@ add_library(mdr_cassa STATIC
     modificaschermata.h  modificaschermata.cpp
     pannellocontanti.h   pannellocontanti.cpp
     personalizzacassa.h  personalizzacassa.cpp
+    dialogocassa.h       dialogocassa.cpp
+    dialogofattura.h     dialogofattura.cpp
     dialogooperatore.h   dialogooperatore.cpp
     aspettocassa.h       aspettocassa.cpp
     vistaaspetto.h       vistaaspetto.cpp
     schermocliente.h     schermocliente.cpp
+    schermatalinguette.h schermatalinguette.cpp
     vistacassa.h         vistacassa.cpp
     vistavendite.h       vistavendite.cpp
     finestracassa.h      finestracassa.cpp

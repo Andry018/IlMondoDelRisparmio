@@ -1,65 +1,90 @@
--- Utenti creati dalla gestione.
--- Migrazione 20261017000100_utenti.sql
+-- Utenti dalla gestione: nome, PIN e ruolo; modifica ed eliminazione.
+-- Migrazione 20261229120000_nome_pin_ruolo.sql
 \set ON_ERROR_STOP on
 \set QUIET on
 \o NUL
 
-insert into auth.users (id, email) values ('00000000-0000-0000-0011-0000000000a1', 'capo@prova.lan'),
+insert into auth.users (id, email) values ('00000000-0000-0000-0011-0000000000a1', 'capo-utenti@negozio.lan'),
                                           ('00000000-0000-0000-0011-0000000000b1', 'cassa@prova.lan');
-insert into operatori (id, nome, ruolo, codice) values
-    ('00000000-0000-0000-0011-0000000000a1', 'Capo', 'amministratore', '99101'),
-    ('00000000-0000-0000-0011-0000000000b1', 'Cassa', 'cassiere', '99102');
+insert into operatori (id, nome, ruolo) values
+    ('00000000-0000-0000-0011-0000000000a1', 'Capo utenti', 'amministratore'),
+    ('00000000-0000-0000-0011-0000000000b1', 'Cassa utenti', 'cassiere');
 
 set role authenticated;
 select test.come('00000000-0000-0000-0011-0000000000a1');
 
-select crea_utente('{"email": " Mario@Negozio.LAN ", "password": "segreta1", "nome": "Mario", "codice": "99103", "pin": "4321"}')
-    as mario \gset
-select test.errore($$select crea_utente('{"email": "mario@negozio.lan", "password": "segreta1", "nome": "Mario 2"}')$$, 'Esiste già un utente');
-select test.errore($$select crea_utente('{"email": "x@negozio.lan", "password": "123", "nome": "X"}')$$, 'almeno 6 caratteri');
-select test.errore($$select crea_utente('{"email": "senza-chiocciola", "password": "segreta1", "nome": "X"}')$$, 'Email non valida');
-select test.errore($$select crea_utente('{"email": "y@negozio.lan", "password": "segreta1", "nome": "Y", "codice": "99103"}')$$, 'Codice cassa 99103 già usato');
-select test.errore($$select crea_utente('{"email": "z@negozio.lan", "password": "segreta1", "nome": "Z", "ruolo": "capo"}')$$, 'Ruolo non valido');
-select crea_utente('{"email": "lucia@negozio.lan", "password": "segreta1", "nome": "Lucia", "ruolo": "cassiere"}') as lucia \gset
+select crea_utente('{"nome": "  Mario   Rossi ", "pin": "4321", "ruolo": "responsabile"}') as mario \gset
+select crea_utente('{"nome": "Lucia", "pin": "1234", "ruolo": "cassiere"}') as lucia \gset
+select test.errore($$select crea_utente('{"nome": "mario rossi", "pin": "4321", "ruolo": "cassiere"}')$$, 'Esiste già un utente');
+select test.errore($$select crea_utente('{"nome": "Capo-Utenti", "pin": "4321", "ruolo": "cassiere"}')$$, 'Esiste già un utente');
+select test.errore($$select crea_utente('{"nome": " ", "pin": "4321", "ruolo": "cassiere"}')$$, 'Nome mancante');
+select test.errore($$select crea_utente('{"nome": "x@y.it", "pin": "4321", "ruolo": "cassiere"}')$$, 'Nome non valido');
+select test.errore($$select crea_utente('{"nome": "Kappa", "ruolo": "cassiere"}')$$, 'da 4 a 8 cifre');
+select test.errore($$select crea_utente('{"nome": "Kappa", "pin": "12", "ruolo": "cassiere"}')$$, 'da 4 a 8 cifre');
+select test.errore($$select crea_utente('{"nome": "Kappa", "pin": "4321"}')$$, 'Ruolo mancante');
+select test.errore($$select crea_utente('{"nome": "Kappa", "pin": "4321", "ruolo": "capo"}')$$, 'Ruolo non valido');
 
+-- Modifica: solo i campi indicati
+select modifica_utente(jsonb_build_object('id', :'mario', 'nome', 'Mario R.'));
+select modifica_utente(jsonb_build_object('id', :'mario', 'nome', 'mario r.', 'ruolo', 'magazziniere'));   -- il suo stesso nome va bene
+select test.errore(format('select modifica_utente(%L)', jsonb_build_object('id', :'mario', 'nome', 'LUCIA')), 'Esiste già un utente');
+select test.errore(format('select modifica_utente(%L)', jsonb_build_object('id', gen_random_uuid(), 'nome', 'Zeta')), 'Utente inesistente');
 reset role;
+
 do $$
 declare
+    o operatori;
     u record;
 begin
-    select * into u from auth.users where email = 'mario@negozio.lan';
-    assert u.aud = 'authenticated' and u.role = 'authenticated' and u.email_confirmed_at is not null, 'utente confermato';
-    assert u.encrypted_password = extensions.crypt('segreta1', u.encrypted_password), 'password bcrypt';
+    select * into o from operatori where nome = 'mario r.';
+    assert o.ruolo = 'magazziniere' and o.attivo and not o.eliminato and o.codice is null, 'utente modificato';
+    select * into u from auth.users where id = o.id;
+    assert u.encrypted_password = '' and u.email = o.id::text || '@negozio.lan', 'nessuna password, indirizzo interno';
     assert u.confirmation_token = '' and u.recovery_token = '' and u.email_change = '', 'token vuoti, non NULL (GoTrue)';
-    assert (select provider = 'email' and email = 'mario@negozio.lan' and identity_data ->> 'sub' = u.id::text
-              from auth.identities where user_id = u.id), 'identità email';
-    assert (select ruolo = 'amministratore' and codice = '99103' and nome = 'Mario' from operatori where id = u.id),
-           'operatore amministratore di default';
-    assert exists (select 1 from operatori_pin where operatore_id = u.id), 'PIN impostato';
-    assert (select ruolo = 'cassiere' from operatori o join auth.users a on a.id = o.id where a.email = 'lucia@negozio.lan'),
-           'ruolo indicato';
+    assert exists (select 1 from auth.identities where user_id = o.id), 'identità';
+    assert exists (select 1 from operatori_pin p where p.operatore_id = o.id and p.hash = calcola_hash_pin(p.sale, '4321')), 'PIN';
+    assert not exists (select 1 from operatori where nome = 'Kappa'), 'utente rifiutato non creato';
 end $$;
 
+-- Lucia ha venduto: eliminata, la vendita resta con il suo nome
+insert into terminali (id, descrizione) values ('CASSAUT', 'Prova utenti');
+insert into vendite (id, tipo, terminale_id, operatore_id, data_ora, totale)
+values ('00000000-0000-0000-0011-0000000000f1', 'vendita', 'CASSAUT', :'lucia', now(), 100);
 set role authenticated;
 select test.come('00000000-0000-0000-0011-0000000000a1');
-select cambia_password(:'mario', 'nuova-password');
+select elimina_utente(:'lucia');
+select test.errore(format('select elimina_utente(%L)', :'lucia'), 'Utente inesistente');
+select test.errore(format('select modifica_utente(%L)', jsonb_build_object('id', :'lucia', 'attivo', true)), 'Utente inesistente');
+select test.errore($$select elimina_utente('00000000-0000-0000-0011-0000000000a1')$$, 'con cui si è entrati');
+select crea_utente('{"nome": "Lucia", "pin": "5678", "ruolo": "cassiere"}') as lucia2 \gset
 do $$ begin
-    assert (select count(*) from email_operatori()) >= 4, 'l''amministratore vede le email';
+    assert exists (select 1 from v_operatori_cassa where nome = 'Lucia' and not attivo and pin_hash is null),
+           'le casse vengono a sapere che non lavora più';
 end $$;
 reset role;
 do $$ begin
-    assert (select encrypted_password = extensions.crypt('nuova-password', encrypted_password)
-              from auth.users where email = 'mario@negozio.lan'), 'password cambiata';
+    assert (select o.nome from vendite v join operatori o on o.id = v.operatore_id
+             where v.id = '00000000-0000-0000-0011-0000000000f1') = 'Lucia', 'storico col nome';
+    assert (select count(*) from operatori where nome = 'Lucia' and not eliminato) = 1, 'nome di nuovo libero';
 end $$;
 
--- Il cassiere non crea utenti, non cambia password e non vede le email
+-- L'ultimo amministratore non si toglie (gli altri dei test si spengono solo in questa transazione)
+begin;
+update operatori set attivo = false where ruolo = 'amministratore' and id <> '00000000-0000-0000-0011-0000000000a1';
+set local role authenticated;
+select test.come('00000000-0000-0000-0011-0000000000a1');
+select test.errore($$select modifica_utente('{"id": "00000000-0000-0000-0011-0000000000a1", "ruolo": "cassiere"}')$$, 'unico amministratore');
+select test.errore($$select modifica_utente('{"id": "00000000-0000-0000-0011-0000000000a1", "attivo": false}')$$, 'unico amministratore');
+select modifica_utente('{"id": "00000000-0000-0000-0011-0000000000a1", "nome": "Capo rinominato"}');
+rollback;
+
+-- Il cassiere non crea, non modifica, non elimina; le funzioni interne non si chiamano da fuori
 set role authenticated;
 select test.come('00000000-0000-0000-0011-0000000000b1');
-select test.errore($$select crea_utente('{"email": "w@negozio.lan", "password": "segreta1", "nome": "W"}')$$, 'non autorizzato');
-select test.errore(format('select cambia_password(%L, %L)', :'mario', 'altra-pw'), 'non autorizzato');
-do $$ begin
-    assert (select count(*) from email_operatori()) = 0, 'il cassiere non vede le email';
-end $$;
+select test.errore($$select crea_utente('{"nome": "Vu", "pin": "4321", "ruolo": "cassiere"}')$$, 'non autorizzato');
+select test.errore(format('select modifica_utente(%L)', jsonb_build_object('id', :'mario', 'nome', 'Vu')), 'non autorizzato');
+select test.errore(format('select elimina_utente(%L)', :'mario'), 'non autorizzato');
+select test.errore($$select controlla_nome_utente('Vu')$$, 'permission denied');
 reset role;
 
 \echo 'test_utenti: superati'

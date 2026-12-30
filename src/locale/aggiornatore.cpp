@@ -187,7 +187,7 @@ void Aggiornatore::controlla()
             return;
         }
         if (confrontaVersioni(versione, m_versioneCorrente) <= 0) {
-            imposta(Stato::Fermo, QStringLiteral("La cassa è aggiornata (versione %1)").arg(m_versioneCorrente));
+            imposta(Stato::Fermo, QStringLiteral("Versione aggiornata: %1").arg(m_versioneCorrente));
             return;
         }
         if (versione == versioneFallita()) {

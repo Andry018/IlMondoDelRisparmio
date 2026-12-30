@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(MondoDelRisparmio
-    VERSION 0.4.1
+    VERSION 0.9.3
     DESCRIPTION "Gestionale retail: cassa, magazzino, fatturazione"
     LANGUAGES CXX)
 

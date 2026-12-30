@@ -28,6 +28,7 @@ struct VenditaLocale {
     int numero = 0;
     Money totale;
     QUuid origine;           // per i resi: la vendita di partenza
+    int annulloAzzeramento = 0;   // annullata dopo la sua chiusura Z: azzeramento in cui si è fatto l'annullo
     bool inviata = false;    // registrata sul server
     bool daVerificare = false;   // rifiutata dal server (errore sui dati): non si ritenta da sola
     QString erroreServer;        // ultimo errore dell'invio
@@ -43,7 +44,7 @@ struct OperazioneInCoda {
     QString ultimoErrore;
 };
 
-// Operatore della cassa (copia di v_operatori_cassa): si identifica con codice e PIN anche offline.
+// Operatore della cassa (copia di v_operatori_cassa): si identifica con nome e PIN anche offline.
 struct OperatoreCassa {
     QUuid id;
     QString codice;
@@ -52,6 +53,17 @@ struct OperatoreCassa {
     bool attivo = true;
     QString pinSale;
     QString pinHash;
+};
+
+// Soldi messi o tolti dal cassetto fuori dalle vendite, nell'azzeramento in corso.
+struct MovimentoCassa {
+    QUuid id;
+    QString tipo;            // "fondo" | "prelievo" | "rimborso" (annullo di uno scontrino di prima della Z)
+    Money importo;           // sempre positivo
+    QString motivo;
+    QUuid operatore;
+    QDateTime dataOra;
+    QString nome() const;    // per lo schermo e la stampa
 };
 
 // Contatori del registratore all'ultima operazione: permettono al simulatore di
@@ -102,7 +114,7 @@ public:
 
     // --- Operatori ---
     bool applicaOperatoreSync(const QJsonObject& riga, bool* cambiato = nullptr);
-    std::optional<OperatoreCassa> operatore(const QString& codice) const;   // solo attivi
+    QList<OperatoreCassa> operatoriAttivi() const;   // in ordine di nome
     std::optional<OperatoreCassa> operatorePerId(const QUuid& id) const;
     int contaOperatori() const;   // attivi
     // PIN giusto: sha256(sale + pin) in esadecimale minuscolo (docs/API.md, "PIN degli operatori").
@@ -120,12 +132,15 @@ public:
     // --- Giornale vendite ---
     // Salva la vendita (o il reso) e la accoda per registra_vendita, in un'unica transazione.
     bool registraVendita(const QJsonObject& payload);
-    // Segna annullata la vendita e accoda annulla_vendita.
-    bool registraAnnullo(const QUuid& venditaId, const QUuid& operatore = {});
+    // Segna annullata la vendita e accoda annulla_vendita. azzeramento: quello in cui è uscito
+    // l'annullo, solo se la vendita è di prima dell'ultima chiusura Z (0 = lo stesso della vendita).
+    bool registraAnnullo(const QUuid& venditaId, const QUuid& operatore = {}, int azzeramento = 0);
     QList<VenditaLocale> vendite(const QDate& giorno) const;   // giorno locale, dalla più recente
     std::optional<VenditaLocale> vendita(const QUuid& id) const;
     QList<VenditaLocale> resiDi(const QUuid& venditaId) const;
     QList<VenditaLocale> venditeAzzeramento(const QString& matricolaRt, int azzeramento) const;
+    // Vendite di chiusure precedenti annullate in questo azzeramento.
+    QList<VenditaLocale> annulliDiPrima(const QString& matricolaRt, int azzeramento) const;
 
     // --- Registratore ---
     StatoRt statoRt(const QString& matricolaRt) const;
@@ -133,6 +148,10 @@ public:
     // corpoServer: parametro p di registra_chiusura, accodato nella stessa transazione.
     bool registraChiusura(const QString& matricolaRt, int azzeramento, const QDateTime& dataOra, Money totale,
                           const QJsonObject& corpoServer = {});
+
+    // --- Fondo cassa e prelievi (restano su questa cassa) ---
+    bool registraMovimento(const QString& matricolaRt, int azzeramento, const MovimentoCassa& m);
+    QList<MovimentoCassa> movimenti(const QString& matricolaRt, int azzeramento) const;   // in ordine di ora
 
     // --- Coda di invio ---
     QList<OperazioneInCoda> codaDaInviare() const;   // in ordine di creazione

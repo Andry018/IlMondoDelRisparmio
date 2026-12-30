@@ -1,5 +1,6 @@
 #include "vistamagazzino.h"
 
+#include "dialogogiacenze.h"
 #include "dialogoimportazione.h"
 #include "dialoginventari.h"
 #include "dialogoordine.h"
@@ -7,6 +8,7 @@
 #include "comune.h"
 #include "core/quantita.h"
 #include "tabellaserver.h"
+#include "stile.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -158,8 +160,8 @@ private:
             const auto c = Money::parse(m_righe->item(r, 3)->text());
             const bool okQ = q && *q > Quantita();
             const bool okC = c && *c >= Money();
-            m_righe->item(r, 2)->setForeground(okQ ? palette().text() : QBrush(Qt::red));
-            m_righe->item(r, 3)->setForeground(okC ? palette().text() : QBrush(Qt::red));
+            m_righe->item(r, 2)->setForeground(okQ ? palette().text() : QBrush(coloriAttuali().pericolo));
+            m_righe->item(r, 3)->setForeground(okC ? palette().text() : QBrush(coloriAttuali().pericolo));
             if (!okQ || !okC) {
                 valide = false;
                 continue;
@@ -271,7 +273,7 @@ public:
             auto* avviso = new QLabel(QStringLiteral("Fornitore non in anagrafica (partita IVA %1): sceglierlo qui o "
                                                      "inserirlo prima in anagrafica fornitori.")
                                           .arg(fattura.value("fornitore_partita_iva").toString()), this);
-            avviso->setStyleSheet(QStringLiteral("color: #e65100;"));
+            avviso->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().avviso.name()));
             avviso->setWordWrap(true);
             layout->addWidget(avviso);
         }
@@ -447,8 +449,8 @@ private:
             const auto q = Quantita::parse(m_tabella->item(r, Quantita_)->text());
             const auto c = Money::parse(m_tabella->item(r, Costo)->text());
             const bool ok = q && *q > Quantita() && c && *c >= Money() && !m_righe[r].articoloId.isEmpty();
-            m_tabella->item(r, Quantita_)->setForeground(ok ? palette().text() : QBrush(Qt::red));
-            m_tabella->item(r, Costo)->setForeground(ok ? palette().text() : QBrush(Qt::red));
+            m_tabella->item(r, Quantita_)->setForeground(ok ? palette().text() : QBrush(coloriAttuali().pericolo));
+            m_tabella->item(r, Costo)->setForeground(ok ? palette().text() : QBrush(coloriAttuali().pericolo));
             if (!ok) {
                 valide = false;
                 continue;
@@ -553,7 +555,7 @@ public:
         layout->addWidget(intestazione);
         if (ricevimento) {
             auto* spiega = new QLabel(QStringLiteral("In arancione le righe dove l'arrivato è diverso dalla fattura."), this);
-            spiega->setStyleSheet(QStringLiteral("color: #e65100;"));
+            spiega->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().avviso.name()));
             layout->addWidget(spiega);
         }
 
@@ -627,8 +629,8 @@ private:
             const auto q = Quantita::parse(m_tabella->item(r, Quantita_)->text());
             const auto c = Money::parse(m_tabella->item(r, Costo)->text());
             const bool ok = q && *q > Quantita() && c && *c >= Money();
-            m_tabella->item(r, Quantita_)->setForeground(ok ? palette().text() : QBrush(Qt::red));
-            m_tabella->item(r, Costo)->setForeground(ok ? palette().text() : QBrush(Qt::red));
+            m_tabella->item(r, Quantita_)->setForeground(ok ? palette().text() : QBrush(coloriAttuali().pericolo));
+            m_tabella->item(r, Costo)->setForeground(ok ? palette().text() : QBrush(coloriAttuali().pericolo));
             if (!ok) {
                 valide = false;
                 continue;
@@ -852,6 +854,21 @@ VistaMagazzino::VistaMagazzino(ClientServer& client, QWidget* parent)
     barra->addWidget(aggiorna);
     layout->addLayout(barra);
 
+    m_avvisoGiacenze = new QWidget(this);
+    auto* la = new QHBoxLayout(m_avvisoGiacenze);
+    la->setContentsMargins(0, 0, 0, 0);
+    m_testoGiacenze = new QLabel(m_avvisoGiacenze);
+    m_testoGiacenze->setObjectName("magazzino_sottozero");
+    la->addWidget(m_testoGiacenze);
+    auto* sistema = new QPushButton(QStringLiteral("Conta e correggi…"), m_avvisoGiacenze);
+    sistema->setObjectName("sistema_giacenze");
+    sistema->setToolTip(QStringLiteral("Uno alla volta, dai più venduti: si scrive quanti ce ne sono e si passa al prossimo"));
+    connect(sistema, &QPushButton::clicked, this, &VistaMagazzino::apriGiacenze);
+    la->addWidget(sistema);
+    la->addStretch();
+    m_avvisoGiacenze->hide();
+    layout->addWidget(m_avvisoGiacenze);
+
     auto* divisore = new QSplitter(Qt::Vertical, this);
 
     auto* approvare = new QWidget(divisore);
@@ -967,6 +984,15 @@ void VistaMagazzino::aggiorna()
     m_carichi->carica(m_client, QStringLiteral("documenti?select=id,anno,numero,data,numero_esterno,imponibile,totale,"
                                                "fornitori(ragione_sociale)&tipo=eq.carico_fornitore"
                                                "&order=data.desc,numero.desc&limit=50"));
+    QPointer<VistaMagazzino> io(this);
+    m_client.conta(QStringLiteral("giacenze?select=articolo_id,articoli!inner(attivo)&quantita=lt.0&articoli.attivo=is.true"),
+                   [io](const RispostaServer& r) {
+        if (!io || !r.ok())
+            return;
+        io->m_testoGiacenze->setText(r.conteggio == 1 ? QStringLiteral("<b>1 articolo</b> ha la giacenza sotto zero")
+                                                      : QStringLiteral("<b>%1 articoli</b> hanno la giacenza sotto zero").arg(r.conteggio));
+        io->m_avvisoGiacenze->setVisible(r.conteggio > 0);
+    });
     emit cambiato();
 }
 
@@ -987,8 +1013,27 @@ void VistaMagazzino::apriCaricoDaFattura()
                                  QStringLiteral("Selezionare una fattura passiva dall'elenco."));
         return;
     }
+    apriFattura(*fattura);
+}
+
+void VistaMagazzino::controllaFattura(const QString& passivaId)
+{
+    QPointer<VistaMagazzino> io(this);
+    m_client.leggi(QStringLiteral("v_fatture_passive_da_caricare?id=eq.") + passivaId, [io](const RispostaServer& r) {
+        if (!io)
+            return;
+        const auto righe = r.json().array();
+        if (!r.ok())
+            mostraErroreServer(io, QStringLiteral("Carico"), r);
+        else if (!righe.isEmpty())
+            io->apriFattura(righe.first().toObject());
+    });
+}
+
+void VistaMagazzino::apriFattura(const QJsonObject& fattura)
+{
     // Già ricevuta col palmare: si approva quel carico
-    const QString proposto = fattura->value("carico_proposto_id").toString();
+    const QString proposto = fattura.value("carico_proposto_id").toString();
     if (!proposto.isEmpty()) {
         QPointer<VistaMagazzino> io(this);
         m_client.leggi(QStringLiteral("v_carichi_da_approvare?id=eq.") + proposto, [io](const RispostaServer& r) {
@@ -1003,7 +1048,7 @@ void VistaMagazzino::apriCaricoDaFattura()
         });
         return;
     }
-    DialogoCaricoFattura d(m_client, *fattura, this);
+    DialogoCaricoFattura d(m_client, fattura, this);
     if (d.exec() == QDialog::Accepted) {
         aggiorna();
         controllaPrezzi(d.caricati);
@@ -1052,6 +1097,14 @@ void VistaMagazzino::controllaPrezzi(const QStringList& articoli)
         if (scelta == QMessageBox::Yes)
             emit io->rivediPrezzi(QJsonObject{{"articoli", QJsonArray::fromStringList(ids)}});
     });
+}
+
+void VistaMagazzino::apriGiacenze()
+{
+    DialogoGiacenze d(m_client, this);
+    d.carica();
+    d.exec();
+    aggiorna();
 }
 
 void VistaMagazzino::apriInventario()

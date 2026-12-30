@@ -1,5 +1,6 @@
 #include "ricercaserver.h"
 
+#include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -9,6 +10,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <memory>
 
 namespace mdr {
 
@@ -36,6 +38,21 @@ RicercaServer::RicercaServer(QObject* parent)
     : QObject(parent)
     , m_rete(new QNetworkAccessManager(this))
 {
+}
+
+QString RicercaServer::completaIndirizzo(QString testo)
+{
+    testo = testo.trimmed();
+    while (testo.endsWith(QLatin1Char('/')))
+        testo.chop(1);
+    if (testo.isEmpty())
+        return testo;
+    if (!testo.contains(QStringLiteral("://")))
+        testo.prepend(QStringLiteral("http://"));
+    QUrl url(testo);
+    if (url.isValid() && url.port() == -1 && url.path().isEmpty() && url.scheme() == QLatin1String("http"))
+        url.setPort(portaPredefinita);
+    return url.toString();
 }
 
 QList<QHostAddress> RicercaServer::indirizziDaProvare()
@@ -74,6 +91,32 @@ QString RicercaServer::chiaveDaPresentazione(const QByteArray& corpo)
     if (o.value(QStringLiteral("servizio")).toString() != QLatin1String("mondo-del-risparmio"))
         return {};
     return o.value(QStringLiteral("anon_key")).toString().trimmed();
+}
+
+QString RicercaServer::versioneDaPresentazione(const QByteArray& corpo)
+{
+    if (chiaveDaPresentazione(corpo).isEmpty())
+        return {};
+    return QJsonDocument::fromJson(corpo).object().value(QStringLiteral("versione")).toString().trimmed();
+}
+
+bool RicercaServer::leggiVersione(const QUrl& indirizzo, QString* versione, int attesaMs)
+{
+    QNetworkAccessManager rete;
+    QNetworkRequest r(urlPresentazione(indirizzo));
+    r.setTransferTimeout(attesaMs);
+    std::unique_ptr<QNetworkReply> risposta(rete.get(r));
+    QEventLoop attesa;
+    QObject::connect(risposta.get(), &QNetworkReply::finished, &attesa, &QEventLoop::quit);
+    if (!risposta->isFinished())
+        attesa.exec(QEventLoop::ExcludeUserInputEvents);
+    if (risposta->error() != QNetworkReply::NoError)
+        return false;
+    const QByteArray corpo = risposta->readAll();
+    if (chiaveDaPresentazione(corpo).isEmpty())
+        return false;
+    *versione = versioneDaPresentazione(corpo);
+    return true;
 }
 
 void RicercaServer::cerca(quint16 porta)

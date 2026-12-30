@@ -7,21 +7,25 @@
 //   mdr-prova-rt 192.168.1.50                           solo letture (informazioni e stato)
 //   mdr-prova-rt 192.168.1.50 --non-fiscale             + stampa non fiscale di prova
 //   mdr-prova-rt 192.168.1.50 --cassetto                + apertura del cassetto
+//   mdr-prova-rt 192.168.1.50 --controlla 0042-0008 --data 29/12/2026
+//                                                       + chiede se conosce quello scontrino (reso e annullo)
 //   mdr-prova-rt 192.168.1.50 --addestramento           + vendite, reso, annullo, ristampa, cassetto
 //   mdr-prova-rt 192.168.1.50 --addestramento --chiusura  + chiusura Z alla fine
 //   mdr-prova-rt https://192.168.1.50                   HTTPS (certificato autofirmato accettato)
 //   opzioni: --aliquote "2200=1;1000=2"  --pagamenti "contanti=1;carta=3/1"
 //            --utente <utente> --password <password>   (autenticazione HTTP Basic, se richiesta)
 //            --cartella <dove scrivere il registro> (predefinita: Documenti\prova-rt)
+//            --utente <u> --password <p>   servizio XML con password (sul K3-F: la matricola)
 //
-// Letture, stampa non fiscale e cassetto non emettono documenti fiscali: si possono fare anche col
+// Letture, controllo di uno scontrino, stampa non fiscale e cassetto non emettono documenti fiscali: si possono fare anche col
 // registratore in servizio. Le vendite di prova si fanno SOLO in modalità addestramento: senza
 // --addestramento non si emette nessun documento fiscale, e anche con --addestramento il programma
-// si ferma se il registratore non dice di esserlo (salvo --forza, se il tecnico lo conferma).
+// si ferma se il registratore non dice di esserlo (salvo --forza).
 #include "fiscal/customxml.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDateEdit>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
@@ -37,6 +41,7 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTextStream>
@@ -69,6 +74,8 @@ struct OpzioniProva {
     QString utente;
     QString password;
     QString cartella;
+    QString controlla;            // scontrino già emesso, come è stampato: "0042-0008"
+    QDate controllaData;
     QString xmlLibero;            // richiesta scritta a mano (solo dalla finestra)
 };
 
@@ -107,6 +114,62 @@ bool richiestaFiscale(const QString& xml)
         if (xml.contains(QLatin1String(tag), Qt::CaseInsensitive))
             return true;
     return false;
+}
+
+// Reso e annullo cominciano chiedendo al registratore se conosce lo scontrino d'origine (checkOnly:
+// non apre e non emette nessun documento). Qui si fa solo quella domanda, su uno scontrino già emesso.
+// Si prova anche la chiusura prima e quella dopo: se risponde lì, il programma conta le Z sfasate.
+bool controllaScontrino(const OpzioniProva& o, StampanteCustomXml& rt, TrasportoConRegistro& reg, const Scrivi& scrivi)
+{
+    const auto m = QRegularExpression(QStringLiteral("^\\s*(\\d{1,4})\\s*[-/ ]\\s*(\\d{1,4})\\s*$")).match(o.controlla);
+    if (!m.hasMatch() || !o.controllaData.isValid()) {
+        scrivi(QStringLiteral("ERRORE  controllo scontrino: scrivere il numero come è stampato, es. 0042-0008, e la data"));
+        return false;
+    }
+    const int z = m.captured(1).toInt();
+    const int numero = m.captured(2).toInt();
+    int trovatoZ = 0;
+    QString risposta;
+    for (const int prova : {z, z - 1, z + 1}) {
+        if (prova <= 0 || prova > 9999)
+            continue;
+        reg.nota(QStringLiteral("controllo scontrino %1-%2 del %3 (solo domanda)")
+                     .arg(prova, 4, 10, QLatin1Char('0')).arg(numero, 4, 10, QLatin1Char('0'))
+                     .arg(o.controllaData.toString(QStringLiteral("dd/MM/yyyy"))));
+        const auto r = reg.invia(xmlAnnullo({rt.matricola(), o.controllaData, prova, numero}, rt.matricola(), true), 30000);
+        const auto c = r.ricevuta ? leggiRispostaCustom(r.corpo) : RispostaCustom{};
+        if (!r.ricevuta || !c.valida || !c.successo) {
+            scrivi(QStringLiteral("ERRORE  controllo scontrino: %1")
+                       .arg(!r.ricevuta ? r.errore : c.valida ? messaggioErroreCustom(c.stato) : QStringLiteral("risposta non leggibile")));
+            return false;
+        }
+        const QString esito = c.valore(QStringLiteral("responseBuf")).trimmed();
+        scrivi(QStringLiteral("        scontrino %1-%2: risposta \"%3\"")
+                   .arg(prova, 4, 10, QLatin1Char('0')).arg(numero, 4, 10, QLatin1Char('0')).arg(esito));
+        if (!esito.startsWith(QLatin1Char('0'))) {
+            trovatoZ = prova;
+            risposta = esito;
+            break;
+        }
+    }
+    if (const auto s = rt.stato(); s.numeroAzzeramento > 0)
+        scrivi(QStringLiteral("        il programma scrive gli scontrini di adesso con la chiusura %1")
+                   .arg(s.numeroAzzeramento, 4, 10, QLatin1Char('0')));
+    if (!trovatoZ) {
+        scrivi(QStringLiteral("ERRORE  controllo scontrino: il registratore non lo trova (numero e data giusti?)"));
+        return false;
+    }
+    if (trovatoZ != z) {
+        scrivi(QStringLiteral("ERRORE  controllo scontrino: lo trova con la chiusura %1 invece di %2, il programma va corretto")
+                   .arg(trovatoZ).arg(z));
+        return false;
+    }
+    if (!risposta.startsWith(QLatin1Char('1'))) {
+        scrivi(QStringLiteral("ERRORE  controllo scontrino: lo conosce ma non lascia annullarlo (già annullato o reso?)"));
+        return false;
+    }
+    scrivi(QStringLiteral("OK      controllo scontrino: il registratore lo conosce e permette l'annullo"));
+    return true;
 }
 
 // Esegue le prove scelte. Ritorna 0 se tutto è andato, 1 se qualcosa no.
@@ -171,10 +234,18 @@ int eseguiProva(const OpzioniProva& o, const Scrivi& scrivi)
                                                          {4, {0, QStringLiteral("N4")}}, {5, {500, {}}}};
             for (const auto& a : controllaAliquote(aliquote, reparti, conf))
                 scrivi(QStringLiteral("ATTENZIONE IVA: %1").arg(a));
+            // Aliquote a 0%: natura di esenzione impostata sul registratore (getVatRate)
+            const auto esenzioni = rt.righeIva(codiciAZero(aliquote, conf));
+            for (const auto& e : esenzioni)
+                scrivi(QStringLiteral("        %1").arg(descriviEsenzione(e)));
+            for (const auto& a : controllaEsenzioni(esenzioni))
+                scrivi(QStringLiteral("ATTENZIONE IVA: %1").arg(a));
         }
     }
 
     // 2. Prove senza documenti fiscali
+    if (!o.controlla.trimmed().isEmpty())
+        controllaScontrino(o, rt, *reg, scrivi) ? ++passati : ++falliti;
     if (o.nonFiscale) {
         reg->nota(QStringLiteral("stampa non fiscale"));
         esito(QStringLiteral("stampa non fiscale"),
@@ -217,12 +288,12 @@ int eseguiProva(const OpzioniProva& o, const Scrivi& scrivi)
         return falliti ? 1 : 0;
     }
     // Sicurezza in più: getInfo dice se il registratore è in simulazione (addestramento). Se non lo
-    // è ci si ferma: i documenti sarebbero fiscali veri. --forza solo se il tecnico conferma che
+    // è ci si ferma: i documenti sarebbero fiscali veri. --forza solo se si è certi che
     // l'addestramento è attivo e il registratore non lo dice in getInfo.
     if (!rt.inAddestramento() && !o.forza) {
         scrivi(QStringLiteral("\nFERMO: il registratore non risulta in addestramento (getInfo, \"simulation\").\n"
-                              "Nessun documento emesso. Metterlo in addestramento col tecnico (o, se lui conferma, "
-                              "\"forza\")."));
+                              "Nessun documento emesso. Un registratore già in servizio non ci può andare: usare le "
+                              "prove senza scontrini."));
         return 1;
     }
 
@@ -318,7 +389,8 @@ int rigaDiComando(const QStringList& a)
 {
     QTextStream out(stdout);
     if (a.size() < 2 || a[1].startsWith(QLatin1String("--"))) {
-        out << "Uso: mdr-prova-rt <[https://]indirizzo[:porta]> [--non-fiscale] [--cassetto] [--addestramento] [--chiusura] "
+        out << "Uso: mdr-prova-rt <[https://]indirizzo[:porta]> [--non-fiscale] [--cassetto] [--controlla 0042-0008 --data gg/mm/aaaa] "
+               "[--addestramento] [--chiusura] "
                "[--aliquote ...] [--pagamenti ...] [--utente u --password p] [--cartella dir] [--forza]\n"
                "Senza argomenti si apre la finestra.\n";
         return 2;
@@ -330,6 +402,8 @@ int rigaDiComando(const QStringList& a)
     OpzioniProva o;
     o.indirizzo = a[1];
     o.nonFiscale = a.contains(QStringLiteral("--non-fiscale"));
+    o.controlla = opzione(QStringLiteral("--controlla"));
+    o.controllaData = QDate::fromString(opzione(QStringLiteral("--data")), QStringLiteral("dd/MM/yyyy"));
     o.cassetto = a.contains(QStringLiteral("--cassetto"));
     o.addestramento = a.contains(QStringLiteral("--addestramento"));
     o.chiusura = a.contains(QStringLiteral("--chiusura"));
@@ -370,7 +444,7 @@ public:
 
         m_indirizzo = new QLineEdit(valore(QStringLiteral("indirizzo"), QStringLiteral("rt/indirizzo")));
         m_indirizzo->setPlaceholderText(QStringLiteral("es. 192.168.1.50 oppure https://192.168.1.50"));
-        m_utente = new QLineEdit(valore(QStringLiteral("utente"), QStringLiteral("rt/user")));
+        m_utente = new QLineEdit(valore(QStringLiteral("utente"), QStringLiteral("rt/utente")));
         m_utente->setPlaceholderText(QStringLiteral("se il registratore lo chiede: di solito la matricola"));
         m_password = new QLineEdit(cassa ? c.value(QStringLiteral("rt/password")).toString() : QString());
         m_password->setEchoMode(QLineEdit::Password);
@@ -397,12 +471,28 @@ public:
         ls->addWidget(letture);
         ls->addWidget(m_nonFiscale);
         ls->addWidget(m_cassetto);
+        auto* perReso = new QLabel(QStringLiteral(
+            "<b>Reso e annullo</b>: scrivere uno scontrino già fatto da questo registratore. Si chiede solo se lo "
+            "conosce: non si annulla e non si stampa niente. Vuoto = non si controlla."));
+        perReso->setWordWrap(true);
+        ls->addWidget(perReso);
+        m_controlla = new QLineEdit;
+        m_controlla->setObjectName("controlla_numero");
+        m_controlla->setPlaceholderText(QStringLiteral("numero stampato, es. 0042-0008"));
+        m_controllaData = new QDateEdit(QDate::currentDate());
+        m_controllaData->setCalendarPopup(true);
+        m_controllaData->setDisplayFormat(QStringLiteral("dd/MM/yyyy"));
+        auto* rigaControllo = new QHBoxLayout;
+        rigaControllo->addWidget(m_controlla, 1);
+        rigaControllo->addWidget(new QLabel(QStringLiteral("del")));
+        rigaControllo->addWidget(m_controllaData);
+        ls->addLayout(rigaControllo);
 
         // Documenti fiscali
-        auto* fiscali = new QGroupBox(QStringLiteral("Documenti fiscali di prova (SOLO in modalità addestramento)"));
+        auto* fiscali = new QGroupBox(QStringLiteral("Documenti fiscali di prova (SOLO con un registratore in addestramento, mai in servizio)"));
         m_addestramento = new QCheckBox(QStringLiteral("4 vendite, un reso, un annullo, ristampa"));
         m_chiusura = new QCheckBox(QStringLiteral("Chiusura Z alla fine"));
-        m_forza = new QCheckBox(QStringLiteral("Forza: il tecnico conferma l'addestramento anche se il registratore non lo dice"));
+        m_forza = new QCheckBox(QStringLiteral("Forza: è in addestramento anche se il registratore non lo dice"));
         m_chiusura->setEnabled(false);
         m_forza->setEnabled(false);
         auto* avviso = new QLabel(QStringLiteral(
@@ -433,8 +523,7 @@ public:
         m_aliquote = new QLineEdit(valore(QStringLiteral("aliquote"), QStringLiteral("rt/aliquote")));
         m_aliquote->setPlaceholderText(QStringLiteral("es. 2200=1;1000=2;400=3;N4=4;500=5 (vuoto = IVA dal reparto)"));
         m_pagamenti = new QLineEdit(valore(QStringLiteral("pagamenti"), QStringLiteral("rt/pagamenti")));
-        m_pagamenti->setPlaceholderText(QStringLiteral("vuoto = contanti 1, carte 3, Satispay 8, buoni 5, non riscosso 6; "
-                                                       "/n = index, es. carta=3/1"));
+        m_pagamenti->setPlaceholderText(QStringLiteral("vuoto = contanti 1, carte 3, Satispay 8, buoni 5, non riscosso 6"));
         m_cartella = new QLineEdit(s.value(QStringLiteral("cartella"), cartellaPredefinita()).toString());
         m_xml = new QPlainTextEdit;
         m_xml->setPlaceholderText(QStringLiteral(
@@ -447,8 +536,10 @@ public:
         la->addRow(QStringLiteral("Pagamenti:"), m_pagamenti);
         la->addRow(QStringLiteral("Cartella del registro:"), m_cartella);
         la->addRow(QStringLiteral("Richiesta XML:"), m_xml);
-        connect(mostraAvanzate, &QToolButton::toggled, this, [avanzate, mostraAvanzate](bool on) {
+        fiscali->setVisible(false);
+        connect(mostraAvanzate, &QToolButton::toggled, this, [avanzate, fiscali, mostraAvanzate](bool on) {
             avanzate->setVisible(on);
+            fiscali->setVisible(on);
             mostraAvanzate->setText(on ? QStringLiteral("Avanzate ▾") : QStringLiteral("Avanzate ▸"));
         });
 
@@ -479,9 +570,9 @@ public:
         l->addLayout(formIndirizzo);
         auto* gruppi = new QHBoxLayout;
         gruppi->addWidget(sicure, 1);
-        gruppi->addWidget(fiscali, 1);
         l->addLayout(gruppi);
         l->addWidget(mostraAvanzate, 0, Qt::AlignLeft);
+        l->addWidget(fiscali);
         l->addWidget(avanzate);
         l->addWidget(m_log, 1);
         l->addLayout(pulsanti);
@@ -506,6 +597,8 @@ private:
         }
         o.nonFiscale = m_nonFiscale->isChecked();
         o.cassetto = m_cassetto->isChecked();
+        o.controlla = m_controlla->text().trimmed();
+        o.controllaData = m_controllaData->date();
         o.addestramento = m_addestramento->isChecked();
         o.chiusura = m_chiusura->isChecked();
         o.forza = m_forza->isChecked();
@@ -558,6 +651,8 @@ private:
     QLineEdit* m_indirizzo = nullptr;
     QCheckBox* m_nonFiscale = nullptr;
     QCheckBox* m_cassetto = nullptr;
+    QLineEdit* m_controlla = nullptr;
+    QDateEdit* m_controllaData = nullptr;
     QCheckBox* m_addestramento = nullptr;
     QCheckBox* m_chiusura = nullptr;
     QCheckBox* m_forza = nullptr;
@@ -579,7 +674,8 @@ int main(int argc, char* argv[])
     if (argc > 1) {
 #ifdef Q_OS_WIN
         // Programma a finestre: da riga di comando si riaggancia alla console di chi lo ha lanciato.
-        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        // Se l'uscita va già in un file (> prova.txt) si lascia lì.
+        if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_UNKNOWN && AttachConsole(ATTACH_PARENT_PROCESS)) {
             std::freopen("CONOUT$", "w", stdout);
             std::freopen("CONOUT$", "w", stderr);
             SetConsoleOutputCP(CP_UTF8);

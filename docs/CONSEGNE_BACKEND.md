@@ -54,6 +54,9 @@ Palmare in valutazione: Kingtop KP58H (Android 14, IP67): da confermare modalit√
 scanner, Wi-Fi 5 GHz, Google Play/Chrome; ordinare un campione.
 
 ## Decisioni
+- Annulli dopo la chiusura Z (30/12/2026, `20261230200000_annulli_dopo_chiusura.sql`): `annulla_vendita` accetta
+  `p_rt_azzeramento`, l'annullo conta nella giornata in cui esce. Il server va aggiornato prima delle casse 0.9.3.
+- SDI anche tramite Aruba (30/12/2026, `20261230100000_fatture_aruba.sql`): da solo (Premium) o a mano (base). Mai provato con un account vero.
 - SDI tramite Openapi, API Invoice (`invoice.openapi.com`); connettore che interroga (niente webhook: server in LAN).
 - Solo 400/422 di Openapi mettono una fattura in `errore`; 401/403/404 (token, scope, partita IVA non registrata) e 5xx restano in coda.
 - Bollo sempre dichiarato; addebito al cliente con `impostazioni.addebita_bollo` (default no).

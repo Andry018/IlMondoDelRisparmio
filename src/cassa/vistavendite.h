@@ -22,6 +22,10 @@ public:
     VistaVendite(ArchivioLocale& archivio, OperazioniCassa& operazioni, QWidget* parent = nullptr);
 
     void aggiorna();
+    // Dai tasti Reso e Fattura della cassa: scontrini di oggi, istruzioni in vista, campo pronto per il lettore
+    enum class Scopo { Reso, Fattura };
+    void prepara(Scopo scopo);
+    void finePreparazione();
     void reso();     // reso dello scontrino scelto (finestra guidata)
     void filtra();   // ricerca per numero di documento o barcode di un articolo
 
@@ -30,6 +34,8 @@ public:
 
 signals:
     void documentoEmesso();
+    void finito();   // reso o fattura chiesti dalla cassa conclusi, oppure "Torna alla cassa"
+    void fatturaRichiesta(const QUuid& vendita);
 
 private:
     void mostraDettaglio();
@@ -46,6 +52,9 @@ private:
     QTableWidget* m_dettaglio = nullptr;
     QLabel* m_intestazione = nullptr;
     QLabel* m_totali = nullptr;
+    QWidget* m_guida = nullptr;   // istruzioni, visibili solo dai tasti Reso e Fattura della cassa
+    QLabel* m_istruzioni = nullptr;
+    QPushButton* m_fattura = nullptr;
     QPushButton* m_annulla = nullptr;
     QPushButton* m_reso = nullptr;
 };

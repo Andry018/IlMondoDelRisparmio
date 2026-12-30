@@ -16,7 +16,7 @@
 #   -PgPassword    password dell'utente postgres scelta nell'installatore (se manca la chiede)
 #   -BackupCopia   seconda cartella per i backup (disco esterno, NAS): fortemente consigliata
 #   -Postgrest, -Caddy   archivi .zip gia' scaricati (installazione senza Internet)
-#   -Amministratore      email del primo amministratore (server nuovo): chiede la password
+#   -Amministratore      nome del primo amministratore (server nuovo): chiede il PIN
 #   -SenzaAttivita       niente attivita' pianificate, firewall e permessi (prove)
 #   -Sdi                 configura le fatture elettroniche (Openapi): chiede il token (non va
 #                        scritto sulla riga di comando) e la partita IVA; senza -SdiProduzione
@@ -24,6 +24,9 @@
 #   -SdiPartitaIva       partita IVA del negozio
 #   -SdiProduzione       fatture vere (invoice.openapi.com): una fattura inviata non si ritira
 #   -Python              python.exe da usare per il connettore SDI (predefinito: quello installato)
+#   -Importa             trasloco: cartella MDR-trasloco-... creata da esporta_server.ps1 sul PC
+#                        vecchio. Solo su un server nuovo: ripristina i dati e riusa segreti e
+#                        chiave, cosi' casse, gestione e palmare continuano a funzionare.
 # (file in solo ASCII: PowerShell 5.1 legge i .ps1 senza BOM come ANSI)
 param(
     [string]$Cartella = "C:\MondoDelRisparmio\server",
@@ -38,13 +41,14 @@ param(
     [string]$Postgrest = "",
     [string]$Caddy = "",
     [string]$Amministratore = "",
-    [string]$PasswordAmministratore = "",
+    [string]$PinAmministratore = "",
     [switch]$SenzaAttivita,
     [switch]$SenzaDatiIniziali,
     [switch]$Sdi,
     [string]$SdiPartitaIva = "",
     [switch]$SdiProduzione,
-    [string]$Python = ""
+    [string]$Python = "",
+    [string]$Importa = ""
 )
 . "$PSScriptRoot\comune.ps1"
 
@@ -91,6 +95,24 @@ $conf["MDR_PGUTENTE"] = $PgUtente
 $conf["MDR_DATABASE"] = $Database
 $conf["MDR_PORTA"] = "$Porta"
 $conf["MDR_PORTA_POSTGREST"] = "$PortaPostgrest"
+
+# Trasloco: segreti e chiave del server vecchio (prima di generarne di nuovi qui sotto)
+$conteggiTrasloco = @{}
+if ($Importa) {
+    foreach ($f in @("database.dump", "segreti.env", "conteggi.txt")) {
+        if (-not (Test-Path (Join-Path $Importa $f))) { throw "Trasloco: in $Importa manca $f (e' la cartella creata da esporta_server.ps1?)" }
+    }
+    foreach ($riga in Get-Content (Join-Path $Importa "conteggi.txt")) {
+        if ($riga -match '^([\w.]+)=(.*)$') { $conteggiTrasloco[$matches[1]] = $matches[2].Trim() }
+    }
+    if ((Impronta (Join-Path $Importa "database.dump")) -ne $conteggiTrasloco["impronta"]) {
+        throw "Trasloco: database.dump diverso da quello esportato (copia incompleta?): ricopiare la cartella"
+    }
+    foreach ($riga in Get-Content (Join-Path $Importa "segreti.env")) {
+        if ($riga -match '^\s*([A-Z_]+)\s*=\s*(.*)$') { $conf[$matches[1]] = $matches[2].Trim() }
+    }
+    Write-Host "Trasloco da $Importa (esportato il $($conteggiTrasloco['data']))"
+}
 if ($BackupCopia) { $conf["MDR_BACKUP_COPIA"] = $BackupCopia }
 if (-not $conf["MDR_BACKUP"]) { $conf["MDR_BACKUP"] = Join-Path $Cartella "backup" }
 if (-not $conf["MDR_JWT_SECRET"]) { $conf["MDR_JWT_SECRET"] = Casuale 32 }
@@ -113,9 +135,54 @@ Scrivi-Configurazione $Cartella $conf
 # 1. Database
 Write-Host "Database..."
 $nuovo = (Esegui-Sql $conf "select count(*) from pg_database where datname = $(Sql-Testo $Database)" "postgres") -eq "0"
+if ($Importa -and -not $nuovo) {
+    # Mai sopra un database in uso: si perderebbero le sue vendite
+    if ((Esegui-Sql $conf "select count(*) from pg_namespace where nspname = 'mdr_admin'") -ne "0") {
+        throw "Trasloco: su questo PC il database $Database c'e' gia' ed e' in uso. Il trasloco si importa solo su un server nuovo."
+    }
+    Esegui-Sql $conf "drop database $Database" "postgres" | Out-Null   # vuoto (installazione interrotta)
+    $nuovo = $true
+}
 if ($nuovo) {
     Esegui-Sql $conf "create database $Database encoding 'UTF8' template template0" "postgres" | Out-Null
     Write-Host "  creato il database $Database"
+}
+if ($Importa) {
+    $versione = [int]((Esegui-Sql $conf "show server_version_num" "postgres").Trim()) / 10000
+    $versioneVecchia = [int](($conteggiTrasloco["postgresql"] -replace '^(\d+).*', '$1'))
+    if ([math]::Floor($versione) -lt $versioneVecchia) {
+        Esegui-Sql $conf "drop database $Database" "postgres" | Out-Null
+        throw "Trasloco: qui c'e' PostgreSQL $([math]::Floor($versione)), il server vecchio aveva la $versioneVecchia. Installare PostgreSQL $versioneVecchia o piu' nuovo."
+    }
+    # Ruoli (anon, authenticated, ...) prima del ripristino, se no si perdono i permessi delle tabelle:
+    # sono del server intero, base.sql li crea; lo si esegue in un database di passaggio.
+    Esegui-Sql $conf "drop database if exists mdr_trasloco_ruoli" "postgres" | Out-Null
+    Esegui-Sql $conf "create database mdr_trasloco_ruoli" "postgres" | Out-Null
+    try { Esegui-FileSql $conf (Join-Path $PSScriptRoot "base.sql") "" "mdr_trasloco_ruoli" }
+    finally { Esegui-Sql $conf "drop database if exists mdr_trasloco_ruoli" "postgres" | Out-Null }
+
+    Write-Host "  ripristino dei dati del server vecchio..."
+    $logRipristino = Join-Path $Cartella "log\trasloco_ripristino.log"
+    & (Join-Path $PgBin "pg_restore.exe") -h localhost -p $PgPorta -U $PgUtente -d $Database --no-owner `
+        (Join-Path $Importa "database.dump") 2>&1 | Out-File $logRipristino -Encoding UTF8
+    # Errori innocui (es. "schema public esiste gia'") non fermano: conta il controllo dei dati
+    $mancano = @()
+    foreach ($k in $conteggiTrasloco.Keys) {
+        if ($k -in @("data", "postgresql", "impronta")) { continue }
+        $tabella = if ($k -eq "migrazioni") { "mdr_admin.migrazioni" } elseif ($k -like "*.*") { $k } else { "public.$k" }
+        try { $n = [long](Esegui-Sql $conf "select count(*) from $tabella") } catch { $n = -1 }
+        if ($n -lt [long]$conteggiTrasloco[$k]) { $mancano += "$tabella $n invece di $($conteggiTrasloco[$k])" }
+    }
+    $diverse = Esegui-Sql $conf "select count(*) from public.giacenze g
+        left join (select articolo_id, sum(quantita) s from public.movimenti_magazzino group by 1) m on m.articolo_id = g.articolo_id
+        where g.quantita <> coalesce(m.s, 0)"
+    if ($diverse -ne "0") { $mancano += "giacenze diverse dai movimenti: $diverse" }
+    if ($mancano) {
+        Esegui-Sql $conf "drop database $Database" "postgres" | Out-Null
+        throw "Trasloco NON riuscito, database tolto (dettagli in $logRipristino): $($mancano -join '; ')"
+    }
+    Write-Host "  dati ripristinati e controllati"
+    $nuovo = $false   # niente dati iniziali: ci sono quelli del negozio
 }
 
 # 2. Script e migrazioni nella cartella del server (le attivita' non dipendono dal progetto)
@@ -133,6 +200,13 @@ $argomenti = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $
 if ($nuovo -and -not $SenzaDatiIniziali) { $argomenti += "-Seed" }
 & powershell @argomenti
 if ($LASTEXITCODE -ne 0) { throw "Migrazioni non riuscite" }
+
+# Versione del server: la dice a casse e gestione (/mdr/presentazione), che non passano a una
+# versione piu' nuova. Si scrive solo adesso, a migrazioni riuscite.
+$fileVersione = Join-Path $progetto "versione.txt"
+if (Test-Path $fileVersione) { $conf["MDR_VERSIONE"] = (Get-Content $fileVersione -TotalCount 1).Trim() }
+elseif ((Test-Path (Join-Path $progetto "CMakeLists.txt")) -and
+        (Get-Content (Join-Path $progetto "CMakeLists.txt") -Raw) -match 'VERSION\s+(\d+\.\d+\.\d+)') { $conf["MDR_VERSIONE"] = $matches[1] }
 
 # 4. Segreto dei JWT e password con cui si collega PostgREST
 Esegui-Sql $conf ("alter role authenticator with login password {0}" -f (Sql-Testo $conf["MDR_PASSWORD_AUTHENTICATOR"])) | Out-Null
@@ -185,13 +259,13 @@ Scrivi-Configurazione $Cartella $conf
 
 # Primo amministratore (solo se non ce n'e' gia' uno): dalla gestione si creano poi gli altri
 if ($Amministratore) {
-    if (-not $PasswordAmministratore) {
-        $sicura = Read-Host "Password per $Amministratore (almeno 8 caratteri)" -AsSecureString
-        $PasswordAmministratore = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sicura))
+    if (-not $PinAmministratore) {
+        $sicura = Read-Host "PIN per $Amministratore (da 4 a 8 cifre)" -AsSecureString
+        $PinAmministratore = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sicura))
     }
-    # In un file e non sulla riga di comando: PowerShell 5.1 rovinerebbe le virgolette della password
+    # In un file e non sulla riga di comando: il PIN si leggerebbe nell'elenco dei processi
     $temp = [System.IO.Path]::GetTempFileName()
-    Scrivi-Testo $temp ("select accesso.crea_primo_amministratore({0}, {1});" -f (Sql-Testo $Amministratore), (Sql-Testo $PasswordAmministratore))
+    Scrivi-Testo $temp ("select accesso.crea_primo_amministratore({0}, {1});" -f (Sql-Testo $Amministratore), (Sql-Testo $PinAmministratore))
     # Un errore qui (es. amministratore gia' presente in un aggiornamento) non ferma l'installazione
     try {
         Esegui-FileSql $conf $temp
@@ -289,7 +363,7 @@ if (-not $SenzaAttivita) {
     Register-ScheduledTask -TaskName "MDR Prova ripristino" -Action $azione -Trigger $partenza -Principal $utente -Settings $imp -Force | Out-Null
 
     # Connettore SDI: all'accensione, dopo il server; se si ferma per un errore riparte da solo.
-    # Senza token Openapi esce subito senza errori (e non riparte).
+    # Senza token Openapi resta acceso in attesa che la gestione colleghi l'account.
     $partenza = New-ScheduledTaskTrigger -AtStartup
     $partenza.Delay = "PT2M"
     $azione = New-ScheduledTaskAction -Execute $ps -Argument "$comune `"$script\connettore_sdi.ps1`" -Cartella `"$Cartella`""
@@ -304,9 +378,13 @@ if (-not $SenzaAttivita) {
     & icacls (Join-Path $Cartella "config") /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
     if ($LASTEXITCODE -ne 0) { Write-Host "ATTENZIONE: permessi della cartella config non impostati" }
 
+    # Aggiornamento: PostgREST e Caddy gia' accesi terrebbero la configurazione vecchia fino alla
+    # prossima accensione del PC. Si fermano (prima l'attivita', che li riavvierebbe) e ripartono.
+    Stop-ScheduledTask -TaskName "MDR Server" -ErrorAction SilentlyContinue
+    & (Join-Path $script "avvia_servizi.ps1") -Cartella $Cartella -Ferma | Out-Null
     Start-ScheduledTask -TaskName "MDR Server"
     # Connettore riavviato con la configurazione nuova (Register -Force non ferma quello in corsa)
-    if ($conf["MDR_OPENAPI_TOKEN"] -and $conf["MDR_PYTHON"]) {
+    if ($conf["MDR_PYTHON"]) {
         Stop-ScheduledTask -TaskName "MDR Connettore SDI" -ErrorAction SilentlyContinue
         Start-ScheduledTask -TaskName "MDR Connettore SDI"
     }
@@ -315,10 +393,10 @@ if (-not $SenzaAttivita) {
 Write-Host ""
 Write-Host "Server pronto. Nelle Impostazioni di cassa e gestione:"
 Get-Content (Join-Path $Cartella "config\chiavi.txt") | Select-Object -Skip 1 | ForEach-Object { Write-Host "  $_" }
-if (-not $conf["MDR_OPENAPI_TOKEN"]) {
-    Write-Host "Fatture elettroniche: non configurate (rilanciare con -Sdi quando c'e' il token Openapi)"
-} elseif (-not $conf["MDR_PYTHON"]) {
-    Write-Host "ATTENZIONE: fatture elettroniche configurate ma Python 3 non trovato: installarlo (per tutti gli utenti) e rilanciare" -ForegroundColor Yellow
+if (-not $conf["MDR_PYTHON"]) {
+    Write-Host "ATTENZIONE: Python 3 non trovato, senza le fatture elettroniche non partono: installarlo (per tutti gli utenti) e rilanciare" -ForegroundColor Yellow
+} elseif (-not $conf["MDR_OPENAPI_TOKEN"]) {
+    Write-Host "Fatture elettroniche: si collegano dalla gestione (scheda Fatture, Collega le fatture)"
 } else {
     $ambiente = if ($conf["MDR_OPENAPI_URL"] -like "*test.*") { "PROVA (sandbox): non arrivano allo SDI" } else { "PRODUZIONE" }
     Write-Host "Fatture elettroniche: $ambiente; log in $Cartella\log\connettore-sdi.log"

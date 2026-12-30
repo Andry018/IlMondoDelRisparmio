@@ -16,10 +16,12 @@ class VistaChiusure : public VistaServer {
 public:
     explicit VistaChiusure(ClientServer& client, QWidget* parent = nullptr);
     void aggiorna() override;
+    void impostaAnno(int anno) override { m_anno = anno; }
 
 private:
     void mostraAliquote();
 
+    int m_anno = 0;
     QCheckBox* m_soloDifferenze = nullptr;
     TabellaServer* m_chiusure = nullptr;
     TabellaServer* m_aliquote = nullptr;

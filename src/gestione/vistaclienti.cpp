@@ -182,6 +182,7 @@ VistaClienti::VistaClienti(ClientServer& client, QWidget* parent)
     layout->addWidget(m_tabella, 1);
 
     auto* ritardo = new QTimer(this);
+    ritardo->setObjectName("ritardo");
     ritardo->setSingleShot(true);
     ritardo->setInterval(400);
     connect(m_cerca, &QLineEdit::textChanged, ritardo, qOverload<>(&QTimer::start));
@@ -194,6 +195,13 @@ VistaClienti::VistaClienti(ClientServer& client, QWidget* parent)
     connect(m_tabella, &TabellaServer::attivata, this, &VistaClienti::modifica);
     connect(m_tabella, &TabellaServer::selezioneCambiata, this,
             [this] { m_modifica->setEnabled(m_tabella->selezionata().has_value()); });
+}
+
+void VistaClienti::trova(const QString& testo, const QString& campo, const QString& valore)
+{
+    m_cerca->setText(testo);
+    findChild<QTimer*>("ritardo")->stop();   // aggiorna() la chiama chi apre la scheda
+    m_tabella->scegliAllArrivo(campo, valore);
 }
 
 void VistaClienti::aggiorna()

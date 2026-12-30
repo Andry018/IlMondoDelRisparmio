@@ -94,11 +94,36 @@ bool Carrello::scontoTotale(Money importo)
     return true;
 }
 
+void Carrello::impostaCodiceFiscale(const QString& cf)
+{
+    m_codiceFiscale = cf;
+    if (!cf.isEmpty())
+        m_codiceLotteria.clear();
+}
+
+void Carrello::impostaCodiceLotteria(const QString& codice)
+{
+    m_codiceLotteria = codice;
+    if (!codice.isEmpty())
+        m_codiceFiscale.clear();
+}
+
+QString Carrello::codiceLotteriaUtile() const
+{
+    if (totale() < Money::fromCents(100) || m_pagamenti.isEmpty())
+        return {};
+    for (const auto& p : m_pagamenti)
+        if (p.tipo != TipoPagamento::Carta && p.tipo != TipoPagamento::Bancomat)
+            return {};
+    return m_codiceLotteria;
+}
+
 void Carrello::svuota()
 {
     m_righe.clear();
     m_pagamenti.clear();
     m_codiceFiscale.clear();
+    m_codiceLotteria.clear();
 }
 
 Money Carrello::totale() const

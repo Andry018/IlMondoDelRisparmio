@@ -9,14 +9,18 @@ negozio può dare o fare e le prove sull'hardware vero. Il giorno del passaggio:
 ### Registratore telematico Custom K3-F RT
 Il driver c'è (`src/fiscal/customxml.*`, XML via rete), scritto dal manuale Web Services
 `Downloads\0577200M000082_2.00.PDF` (riservato Custom, mai nel repository). Provato solo col
-registratore finto: va provato su quello vero **in modalità addestramento**, col rivenditore.
+registratore finto: quello vero è già in servizio, quindi si prova senza documenti fiscali (`ProvaRegistratore.bat`).
 Punti da verificare in `docs/CONSEGNE_FRONTEND.md`, "Prossimi passi" (codici dei pagamenti,
 aliquote, resi e annulli, chiusura, ristampa, codice fiscale del cliente).
 - [ ] **Indirizzo IP fisso** per ogni registratore, con il servizio **Web/XML** attivo (USB non supportato).
+- [ ] **MODO FPU su "Automatico"** (programmazione 019): con "FPU RS232" il
+      registratore risponde in rete alle letture ma stampa solo dalla seriale di SystemApp. Dopo la
+      modifica: Impostazioni > Registratore > **Prova stampa** dalla cassa.
 - [ ] **Versione del firmware** e **matricola** di ogni registratore.
-- [ ] **Reparti del registratore uguali a quelli del gestionale**: 1 = 22 %, 2 = 10 %, 3 = 4 %,
-      4 = esente art. 10, 5 = 5 %.
-- [ ] Verifica col tecnico che la **trasmissione dei corrispettivi** sia attiva (la fa il
+- [x] **Reparti del registratore**: restano quelli programmati per SystemApp (1 = 22 %, 2 = 10 %,
+      3 = 4 %, 4 = esente art. 10, 5 = 5 %); l'importazione li prende da SystemApp, sul registratore
+      non si cambia niente.
+- [ ] Verificare che la **trasmissione dei corrispettivi** sia attiva (la fa il
       registratore da solo alla chiusura Z).
 - [ ] *(facoltativo)* Scambio importo con il POS bancario (CustomPay, protocollo 17).
 
@@ -29,17 +33,24 @@ PC, e anche aprendo la gestione su quel PC se era fermo.
 - [ ] Installazione: PostgreSQL e `installa_server.ps1` (la facciamo insieme, serve l'amministratore).
 - [ ] Un **account per ogni cassa** e gli **operatori** con codice e PIN (dalla gestione).
 
-### Fatture elettroniche (Openapi)
+### Fatture elettroniche (Aruba)
+
+- [ ] **Credenziali dell'account Aruba** e il tipo (base o Premium). Si scrivono solo nella gestione, mai in chat.
+      Base: *Aruba, a mano*. Premium, o base con delega: *Aruba, da solo*.
+- [ ] Prima prova con una fattura vera di piccolo importo, controllando sul sito di Aruba come la legge.
+
+### Fatture elettroniche (Openapi, in alternativa)
 Provate in sandbox l'8/10 (3 fatture consegnate).
-- [ ] **Partita IVA del negozio** e configurazione su Openapi con `customer_invoice` attivo
-      (e `supplier_invoice` per ricevere le fatture dei fornitori).
+- [ ] **Account Openapi** con credito, poi dalla gestione: scheda Fatture → **Collega le fatture…** → Openapi
+      con email e APIKey (prima in prova, poi in produzione). Crea il token e registra l'azienda
+      (`customer_invoice`, e `supplier_invoice` per le fatture dei fornitori) da solo.
 - [ ] **Codice destinatario PIC7CPS** registrato sul sito dell'Agenzia delle Entrate, se vuoi
       ricevere le fatture dei fornitori nel gestionale (servono anche al ricevimento col palmare).
 - [ ] **Dati del negozio**: ragione sociale, partita IVA, codice fiscale, indirizzo, regime
       fiscale (di solito RF01), IBAN.
 - [ ] **Imposta di bollo**: oggi è dichiarata ma non addebitata al cliente. Va addebitata
       (2 € sulle fatture esenti sopra 77,47 €)? Si cambia con un'impostazione.
-- [ ] **Token di produzione** (`invoice.openapi.com`).
+- [ ] **Produzione**: ricollegare con "Produzione" e l'APIKey di produzione.
 
 ### Aggiornamenti automatici (casse, gestione, palmare)
 - [ ] Prima pubblicazione: `winget install GitHub.cli`, `gh auth login`, poi

@@ -20,6 +20,8 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 
+#include <utility>
+
 namespace mdr {
 
 QJsonValue valoreCampo(const QJsonObject& riga, const QString& campo)
@@ -33,7 +35,8 @@ QJsonValue valoreCampo(const QJsonObject& riga, const QString& campo)
         }
         v = v.toObject().value(parte);
     }
-    return v;
+    // Relazione vuota (es. utente senza PIN): il campo non c'è, per chi guarda vale come null
+    return v.isUndefined() ? QJsonValue() : v;
 }
 
 QString testoCampo(const QJsonObject& riga, const ColonnaServer& c)
@@ -83,6 +86,7 @@ TabellaServer::TabellaServer(QList<ColonnaServer> colonne, QWidget* parent)
     m_tabella->setSelectionMode(QAbstractItemView::SingleSelection);
     m_tabella->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tabella->setAlternatingRowColors(true);
+    m_tabella->horizontalHeader()->setMinimumSectionSize(48);
     layout->addWidget(m_tabella, 1);
     m_stato = new QLabel(this);
     m_stato->setWordWrap(true);
@@ -138,7 +142,7 @@ void TabellaServer::mostraErrore(const QString& testo)
 {
     m_righe = {};
     m_tabella->setRowCount(0);
-    m_stato->setStyleSheet(QStringLiteral("color: #c62828;"));
+    m_stato->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().pericolo.name()));
     m_stato->setText(QStringLiteral("Errore dal server: %1").arg(testo));
     mostraVuoto(QStringLiteral("Elenco non disponibile: %1").arg(testo), true);
 }
@@ -146,7 +150,7 @@ void TabellaServer::mostraErrore(const QString& testo)
 void TabellaServer::mostraVuoto(const QString& testo, bool errore)
 {
     m_vuoto->setText(testo);
-    m_vuoto->setStyleSheet(QStringLiteral("color: %1;").arg(errore ? QStringLiteral("#c62828")
+    m_vuoto->setStyleSheet(QStringLiteral("color: %1;").arg(errore ? coloriAttuali().pericolo.name()
                                                                    : coloriAttuali().testoSecondario.name()));
     m_vuoto->setVisible(!testo.isEmpty());
 }
@@ -164,7 +168,7 @@ void TabellaServer::mostra(const QJsonArray& righe)
                              || col.tipo == ColonnaServer::Intero || col.tipo == ColonnaServer::Aliquota;
             auto* item = cella(testoCampo(riga, col), numero);
             if (rossa)
-                item->setForeground(QColor(0xc6, 0x28, 0x28));
+                item->setForeground(coloriAttuali().pericolo);
             m_tabella->setItem(i, c, item);
         }
     }
@@ -194,6 +198,15 @@ void TabellaServer::mostra(const QJsonArray& righe)
         m_stato->setText(QStringLiteral("Prime %1 righe: usare la ricerca o i filtri per vedere le altre").arg(righe.size()));
     else
         m_stato->setText(righe.size() == 1 ? QStringLiteral("1 riga") : QStringLiteral("%1 righe").arg(righe.size()));
+    if (!m_daScegliere.first.isEmpty()) {
+        const auto [campo, valore] = std::exchange(m_daScegliere, {});
+        for (int i = 0; i < righe.size(); ++i)
+            if (righe[i].toObject().value(campo).toVariant().toString() == valore) {
+                m_tabella->selectRow(i);
+                m_tabella->scrollToItem(m_tabella->item(i, 0));
+                break;
+            }
+    }
 }
 
 FoglioXlsx TabellaServer::foglio(const QString& nome) const

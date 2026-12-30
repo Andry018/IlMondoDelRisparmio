@@ -46,3 +46,4 @@ chiavi.txt
 
 # Grafo del codice di graphify (strumento locale)
 graphify-out/
+__pycache__/

@@ -5,6 +5,8 @@
 #include "dialogoimportazione.h"
 
 #include "tabellaserver.h"
+#include "tastierino.h"
+#include "stile.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -13,15 +15,14 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
-#include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QRegularExpressionValidator>
 #include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -37,6 +38,68 @@ bool scritturaRiuscita(QWidget* parent, const QString& titolo, const RispostaSer
         return true;
     mostraErroreServer(parent, titolo, r.ok() ? RispostaServer{403, {}, QStringLiteral("Permesso negato")} : r);
     return false;
+}
+
+// Nell'ordine in cui si creano di solito; il valore è quello del database (ruolo_operatore).
+QComboBox* sceltaRuolo(const QString& attuale, QWidget* parent)
+{
+    auto* c = new QComboBox(parent);
+    c->setObjectName("utente_ruolo");
+    c->addItem(QStringLiteral("Cassiere: solo la cassa"), QStringLiteral("cassiere"));
+    c->addItem(QStringLiteral("Magazziniere: articoli, magazzino, palmare"), QStringLiteral("magazziniere"));
+    c->addItem(QStringLiteral("Responsabile: tutto, tranne utenti e casse"), QStringLiteral("responsabile"));
+    c->addItem(QStringLiteral("Amministratore: tutto"), QStringLiteral("amministratore"));
+    c->setCurrentIndex(std::max(0, c->findData(attuale)));
+    return c;
+}
+
+QLineEdit* campoPin(const QString& nome, QWidget* parent)
+{
+    auto* e = new QLineEdit(parent);
+    e->setObjectName(nome);
+    e->setEchoMode(QLineEdit::Password);
+    e->setMaxLength(8);
+    e->setPlaceholderText(QStringLiteral("da 4 a 8 cifre"));
+    e->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]{0,8}")), e));
+    return e;
+}
+
+// Salva/Annulla in fondo al modulo; "controlla" dice cosa non va (vuoto = si salva) e la finestra
+// resta aperta con quello che si era scritto.
+void chiudiModulo(QDialog* d, QFormLayout* form, std::function<QString()> controlla)
+{
+    auto* errore = new QLabel(d);
+    errore->setObjectName("dialogo_errore");
+    errore->setWordWrap(true);
+    errore->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().pericolo.name()));
+    errore->hide();
+    form->addRow(errore);
+    auto* bottoni = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, d);
+    bottoni->button(QDialogButtonBox::Save)->setText(QStringLiteral("Salva"));
+    bottoni->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Annulla"));
+    form->addRow(bottoni);
+    QObject::connect(bottoni, &QDialogButtonBox::accepted, d, [d, errore, controlla = std::move(controlla)] {
+        const QString testo = controlla();
+        errore->setText(testo);
+        errore->setVisible(!testo.isEmpty());
+        if (testo.isEmpty())
+            d->accept();
+    });
+    QObject::connect(bottoni, &QDialogButtonBox::rejected, d, &QDialog::reject);
+}
+
+QString controllaPin(const QLineEdit* pin, const QLineEdit* ancora)
+{
+    if (pin->text().size() < 4)
+        return QStringLiteral("Il PIN deve avere da 4 a 8 cifre.");
+    return pin->text() == ancora->text() ? QString() : QStringLiteral("I due PIN non sono uguali.");
+}
+
+QString maiuscola(QString testo)
+{
+    if (!testo.isEmpty())
+        testo[0] = testo[0].toUpper();
+    return testo;
 }
 
 // Dialogo semplice: un campo di testo per colonna.
@@ -133,6 +196,7 @@ VistaFornitori::VistaFornitori(ClientServer& client, QWidget* parent)
     layout->addWidget(m_tabella, 1);
 
     auto* ritardo = new QTimer(this);
+    ritardo->setObjectName("ritardo");
     ritardo->setSingleShot(true);
     ritardo->setInterval(400);
     connect(m_cerca, &QLineEdit::textChanged, ritardo, qOverload<>(&QTimer::start));
@@ -143,6 +207,13 @@ VistaFornitori::VistaFornitori(ClientServer& client, QWidget* parent)
             this->modifica(*f);
     });
     connect(m_tabella, &TabellaServer::attivata, this, &VistaFornitori::modifica);
+}
+
+void VistaFornitori::trova(const QString& testo, const QString& campo, const QString& valore)
+{
+    m_cerca->setText(testo);
+    findChild<QTimer*>("ritardo")->stop();   // aggiorna() la chiama chi apre la scheda
+    m_tabella->scegliAllArrivo(campo, valore);
 }
 
 void VistaFornitori::aggiorna()
@@ -201,201 +272,86 @@ VistaOperatori::VistaOperatori(ClientServer& client, QWidget* parent)
     : VistaServer(client, parent)
 {
     auto* layout = new QVBoxLayout(this);
+    layout->addWidget(titoloSezione(QStringLiteral("Utenti"),
+                                    QStringLiteral("Lo stesso nome e lo stesso PIN valgono in gestione, in cassa e sul palmare."), this));
     auto* barra = new QHBoxLayout;
     auto* nuovo = new QPushButton(style()->standardIcon(QStyle::SP_FileIcon), QStringLiteral("Nuovo utente…"), this);
     nuovo->setObjectName("nuovo_utente");
-    nuovo->setToolTip(QStringLiteral("Email e password (gestione, palmare) e codice e PIN per la cassa, tutto insieme"));
-    auto* modifica = new QPushButton(QStringLiteral("Modifica"), this);
-    auto* pin = new QPushButton(QStringLiteral("Imposta PIN…"), this);
-    auto* password = new QPushButton(style()->standardIcon(QStyle::SP_DialogResetButton), QStringLiteral("Cambia password…"), this);
+    auto* modifica = new QPushButton(QStringLiteral("Modifica…"), this);
+    modifica->setObjectName("modifica_utente");
+    auto* pin = new QPushButton(QStringLiteral("Cambia PIN…"), this);
+    pin->setObjectName("cambia_pin");
+    auto* elimina = new QPushButton(style()->standardIcon(QStyle::SP_TrashIcon), QStringLiteral("Elimina"), this);
+    elimina->setObjectName("elimina_utente");
     auto* aggiorna = pulsanteAggiorna(this);
-    barra->addWidget(nuovo);
-    barra->addWidget(modifica);
-    barra->addWidget(pin);
-    barra->addWidget(password);
+    for (auto* b : {nuovo, modifica, pin, elimina})
+        barra->addWidget(b);
     barra->addStretch();
     barra->addWidget(aggiorna);
     layout->addLayout(barra);
     m_tabella = new TabellaServer({
         {"nome", QStringLiteral("Nome")},
-        {"ruolo", QStringLiteral("Ruolo")},
-        {"codice", QStringLiteral("Codice cassa")},
+        {"ruolo", QStringLiteral("Ruolo"), ColonnaServer::Testo,
+         [](const QJsonObject& o) {
+             return maiuscola(o.value("ruolo").toString())
+                 + (o.value("attivo").toBool() ? QString() : QStringLiteral(" (disattivato)"));
+         }},
         {"pin", QStringLiteral("PIN"), ColonnaServer::Testo,
          [](const QJsonObject& o) {
-             return valoreCampo(o, "operatori_pin.updated_at").isNull() ? QStringLiteral("non impostato") : QStringLiteral("impostato");
+             return valoreCampo(o, "operatori_pin.updated_at").isNull() ? QStringLiteral("manca: «Cambia PIN…»") : QStringLiteral("impostato");
          }},
-        {"attivo", QStringLiteral("Attivo"), ColonnaServer::SiNo},
     }, this);
     m_tabella->setObjectName("operatori");
-    m_tabella->testoVuoto = QStringLiteral("Nessun operatore: «Nuovo utente…» per crearne uno");
-    m_tabella->evidenzia = [](const QJsonObject& o) { return !o.value("attivo").toBool(); };
+    m_tabella->testoVuoto = QStringLiteral("Nessun utente: «Nuovo utente…» per crearne uno");
+    m_tabella->evidenzia = [](const QJsonObject& o) {
+        return !o.value("attivo").toBool() || valoreCampo(o, "operatori_pin.updated_at").isNull();
+    };
     layout->addWidget(m_tabella, 2);
 
-    // Casse: ognuna col suo account, creato qui (prima serviva l'SQL a mano)
-    layout->addWidget(titoloSezione(QStringLiteral("Casse"),
-                                    QStringLiteral("Ogni cassa ha un account suo (es. cassa2) che si scrive una volta nella "
-                                                   "prima installazione della cassa; le cassiere poi entrano col PIN."),
-                                    this));
+    layout->addWidget(titoloSezione(QStringLiteral("Casse"), QStringLiteral("I PC che possono vendere."), this));
     auto* barraCasse = new QHBoxLayout;
-    auto* nuovaCassa = new QPushButton(QStringLiteral("Nuova cassa…"), this);
-    nuovaCassa->setObjectName("nuova_cassa");
-    nuovaCassa->setToolTip(QStringLiteral("Codice (CASSA2) e account della cassa, da usare nella sua prima installazione"));
-    auto* passwordCassa = new QPushButton(QStringLiteral("Password della cassa…"), this);
-    passwordCassa->setObjectName("password_cassa");
-    passwordCassa->setToolTip(QStringLiteral("Password nuova per l'account della cassa scelta (es. PC della cassa sostituito)"));
-    barraCasse->addWidget(nuovaCassa);
-    barraCasse->addWidget(passwordCassa);
-    barraCasse->addStretch();
+    auto* eliminaCassa = new QPushButton(style()->standardIcon(QStyle::SP_TrashIcon), QStringLiteral("Elimina cassa"), this);
+    eliminaCassa->setObjectName("elimina_cassa");
+    barraCasse->addWidget(eliminaCassa);
+    barraCasse->addWidget(nota(QStringLiteral("Per aggiungerne una: aprire il programma della cassa sul suo PC e scrivere nome e PIN "
+                                              "di un amministratore."),
+                               this), 1);
     layout->addLayout(barraCasse);
     m_casse = new TabellaServer({
         {"id", QStringLiteral("Cassa")},
         {"descrizione", QStringLiteral("Descrizione")},
-        {"email", QStringLiteral("Account"), ColonnaServer::Testo,
-         [](const QJsonObject& c) {
-             const QString e = c.value("email").toString();
-             return e.isEmpty() ? QStringLiteral("— manca: «Nuova cassa…» con lo stesso codice") : e;
-         }},
-        {"attivo", QStringLiteral("Attiva"), ColonnaServer::SiNo},
+        {"collegata", QStringLiteral("Collegata a un PC"), ColonnaServer::SiNo},
         {"ultimo_contatto", QStringLiteral("Ultimo collegamento"), ColonnaServer::DataOra},
     }, this);
     m_casse->setObjectName("casse");
-    m_casse->testoVuoto = QStringLiteral("Nessuna cassa: «Nuova cassa…» per la prima");
-    m_casse->evidenzia = [](const QJsonObject& c) { return c.value("email").toString().isEmpty(); };
+    m_casse->testoVuoto = QStringLiteral("Nessuna cassa: si aggiunge dal suo PC");
     layout->addWidget(m_casse, 1);
-    connect(nuovaCassa, &QPushButton::clicked, this, &VistaOperatori::nuovaCassa);
-    connect(passwordCassa, &QPushButton::clicked, this, &VistaOperatori::passwordCassa);
 
     connect(modifica, &QPushButton::clicked, this, [this] {
-        if (const auto o = m_tabella->selezionata())
+        if (const auto o = scelta(m_tabella, QStringLiteral("Modifica"), QStringLiteral("l'utente")))
             this->modifica(*o);
     });
     connect(m_tabella, &TabellaServer::attivata, this, &VistaOperatori::modifica);
     connect(pin, &QPushButton::clicked, this, &VistaOperatori::impostaPin);
     connect(nuovo, &QPushButton::clicked, this, &VistaOperatori::nuovoUtente);
-    connect(password, &QPushButton::clicked, this, &VistaOperatori::cambiaPassword);
+    connect(elimina, &QPushButton::clicked, this, &VistaOperatori::eliminaUtente);
+    connect(eliminaCassa, &QPushButton::clicked, this, &VistaOperatori::eliminaCassa);
     connect(aggiorna, &QPushButton::clicked, this, &VistaOperatori::aggiorna);
-}
-
-void VistaOperatori::nuovoUtente()
-{
-    QDialog d(this);
-    d.setWindowTitle(QStringLiteral("Nuovo utente"));
-    auto* form = new QFormLayout(&d);
-    auto* nome = new QLineEdit(&d);
-    auto* email = new QLineEdit(&d);
-    email->setPlaceholderText(QStringLiteral("es. mario (diventa mario@negozio.lan) oppure un'email"));
-    email->setToolTip(QStringLiteral("Il nome con cui si entra in cassa, gestione e palmare. Senza @ si aggiunge "
-                                     "@negozio.lan: non serve un'email vera."));
-    auto* password = new QLineEdit(&d);
-    password->setEchoMode(QLineEdit::Password);
-    password->setPlaceholderText(QStringLiteral("almeno 6 caratteri"));
-    auto* ruolo = new QComboBox(&d);
-    for (const auto* r : {"amministratore", "responsabile", "magazziniere", "cassiere"})
-        ruolo->addItem(QLatin1String(r), QLatin1String(r));
-    ruolo->setToolTip(QStringLiteral("Amministratore: tutto (gestione, palmare, cassa, utenti)"));
-    auto* codice = new QLineEdit(&d);
-    codice->setPlaceholderText(QStringLiteral("facoltativo: 1-6 cifre, per la cassa"));
-    auto* pin = new QLineEdit(&d);
-    pin->setEchoMode(QLineEdit::Password);
-    pin->setPlaceholderText(QStringLiteral("facoltativo: 4-8 cifre, per la cassa"));
-    d.setObjectName("dialogo_nuovo_utente");
-    nome->setObjectName("utente_nome");
-    email->setObjectName("utente_account");
-    password->setObjectName("utente_password");
-    ruolo->setObjectName("utente_ruolo");
-    codice->setObjectName("utente_codice");
-    pin->setObjectName("utente_pin");
-    form->addRow(QStringLiteral("Nome"), nome);
-    form->addRow(QStringLiteral("Nome di accesso"), email);
-    form->addRow(QStringLiteral("Password"), password);
-    form->addRow(QStringLiteral("Ruolo"), ruolo);
-    form->addRow(QStringLiteral("Codice cassa"), codice);
-    form->addRow(QStringLiteral("PIN"), pin);
-    auto* bottoni = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &d);
-    form->addRow(bottoni);
-    connect(bottoni, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    connect(bottoni, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    if (d.exec() != QDialog::Accepted)
-        return;
-
-    // "mario" -> "mario@negozio.lan": lo stesso che fa l'accesso (ClientServer::emailAccount)
-    const QString account = ClientServer::emailAccount(email->text());
-    static const QRegularExpression valido(QStringLiteral("^[^@\\s]+@[^@\\s]+$"));
-    QString problema;
-    if (nome->text().trimmed().isEmpty())
-        problema = QStringLiteral("Manca il nome.");
-    else if (!valido.match(account).hasMatch())
-        problema = QStringLiteral("Nome di accesso non valido: una parola senza spazi (es. mario) oppure un'email.");
-    else if (password->text().size() < 6)
-        problema = QStringLiteral("La password deve avere almeno 6 caratteri.");
-    else if (!codice->text().trimmed().isEmpty()
-             && !QRegularExpression(QStringLiteral("^[0-9]{1,6}$")).match(codice->text().trimmed()).hasMatch())
-        problema = QStringLiteral("Il codice cassa è di 1-6 cifre.");
-    else if (!pin->text().isEmpty() && !QRegularExpression(QStringLiteral("^[0-9]{4,8}$")).match(pin->text()).hasMatch())
-        problema = QStringLiteral("Il PIN deve avere da 4 a 8 cifre.");
-    if (!problema.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("Nuovo utente"), problema);
-        return;
-    }
-    QJsonObject p{{"nome", nome->text().trimmed()}, {"email", account}, {"password", password->text()},
-                  {"ruolo", ruolo->currentData().toString()}};
-    if (!codice->text().trimmed().isEmpty())
-        p.insert("codice", codice->text().trimmed());
-    if (!pin->text().isEmpty())
-        p.insert("pin", pin->text());
-    QPointer<VistaOperatori> io(this);
-    const QString chi = account;
-    const QString breve = account.endsWith(QLatin1Char('@') + QLatin1String(ClientServer::dominioAccount))
-                              ? account.section(QLatin1Char('@'), 0, 0)
-                              : account;
-    m_client.rpc(QStringLiteral("crea_utente"), {{"p", p}}, [io, chi, breve](const RispostaServer& r) {
-        if (!io)
-            return;
-        if (!r.ok()) {
-            mostraErroreServer(io, QStringLiteral("Nuovo utente"), r);
-            return;
-        }
-        QMessageBox::information(io, QStringLiteral("Nuovo utente"),
-                                 QStringLiteral("Creato %1: entra con «%2» e la sua password nella gestione e nel "
-                                                "palmare; codice e PIN arrivano alle casse con la sincronizzazione.")
-                                     .arg(chi, breve));
-        io->aggiorna();
-    });
-}
-
-void VistaOperatori::cambiaPassword()
-{
-    const auto o = m_tabella->selezionata();
-    if (!o) {
-        QMessageBox::information(this, QStringLiteral("Password"), QStringLiteral("Selezionare prima l'operatore."));
-        return;
-    }
-    bool ok = false;
-    const QString pw = QInputDialog::getText(this, QStringLiteral("Password"),
-                                             QStringLiteral("Nuova password di accesso per %1 (almeno 6 caratteri):")
-                                                 .arg(o->value("nome").toString()),
-                                             QLineEdit::Password, {}, &ok);
-    if (!ok)
-        return;
-    if (pw.size() < 6) {
-        QMessageBox::warning(this, QStringLiteral("Password"), QStringLiteral("La password deve avere almeno 6 caratteri."));
-        return;
-    }
-    QPointer<VistaOperatori> io(this);
-    m_client.rpc(QStringLiteral("cambia_password"), {{"p_utente_id", o->value("id").toString()}, {"p_password", pw}},
-                 [io](const RispostaServer& r) {
-        if (!io)
-            return;
-        if (!r.ok())
-            mostraErroreServer(io, QStringLiteral("Password"), r);
-        else
-            QMessageBox::information(io, QStringLiteral("Password"), QStringLiteral("Password cambiata."));
-    });
 }
 
 void VistaOperatori::aggiorna()
 {
-    m_tabella->carica(m_client, QStringLiteral("operatori?select=id,nome,ruolo,codice,attivo,operatori_pin(updated_at)&order=nome"));
+    m_tabella->carica(m_client, QStringLiteral("operatori?select=id,nome,ruolo,attivo,operatori_pin(updated_at)&eliminato=is.false&order=nome"),
+                      [this](const QJsonArray& righe) {
+        QStringList nomi;
+        for (const auto& r : righe) {
+            const auto o = r.toObject();
+            if (o.value("attivo").toBool() && o.value("ruolo").toString() != QLatin1String("cassiere")
+                && !valoreCampo(o, "operatori_pin.updated_at").isNull())
+                nomi << o.value("nome").toString();
+        }
+        emit utentiGestione(nomi);
+    });
     QPointer<VistaOperatori> io(this);
     m_client.rpc(QStringLiteral("casse_con_account"), {}, [io](const RispostaServer& r) {
         if (!io)
@@ -407,171 +363,139 @@ void VistaOperatori::aggiorna()
     });
 }
 
-QString VistaOperatori::passwordProposta()
+std::optional<QJsonObject> VistaOperatori::scelta(TabellaServer* tabella, const QString& titolo, const QString& cosa)
 {
-    static const QString lettere = QStringLiteral("abcdefghjkmnpqrstuvwxyz");
-    static const QString cifre = QStringLiteral("23456789");
-    auto* g = QRandomGenerator::system();
-    QString p;
-    for (int i = 0; i < 5; ++i)
-        p += lettere.at(int(g->bounded(lettere.size())));
-    p += QLatin1Char('-');
-    for (int i = 0; i < 4; ++i)
-        p += cifre.at(int(g->bounded(cifre.size())));
-    return p;   // es. "kfrtm-4827": 10 caratteri, si detta e si ricopia senza errori
+    const auto riga = tabella->selezionata();
+    if (!riga)
+        QMessageBox::information(this, titolo, QStringLiteral("Scegliere prima %1 nell'elenco.").arg(cosa));
+    return riga;
 }
 
-QString VistaOperatori::prossimaCassa(const QStringList& esistenti)
+void VistaOperatori::chiama(const QString& funzione, const QJsonObject& parametri, const QString& titolo)
 {
-    for (int n = 1;; ++n) {
-        const QString c = QStringLiteral("CASSA%1").arg(n);
-        if (!esistenti.contains(c, Qt::CaseInsensitive))
-            return c;
-    }
-}
-
-void VistaOperatori::nuovaCassa()
-{
-    QStringList esistenti;
-    for (const auto& v : m_casse->righe())
-        esistenti << v.toObject().value("id").toString();
-    QDialog d(this);
-    d.setWindowTitle(QStringLiteral("Nuova cassa"));
-    d.setObjectName("dialogo_nuova_cassa");
-    auto* form = new QFormLayout(&d);
-    auto* codice = new QLineEdit(prossimaCassa(esistenti), &d);
-    codice->setObjectName("cassa_codice");
-    auto* descrizione = new QLineEdit(&d);
-    descrizione->setObjectName("cassa_descrizione");
-    descrizione->setPlaceholderText(QStringLiteral("facoltativa, es. banco vicino alla porta"));
-    auto* password = new QLineEdit(passwordProposta(), &d);
-    password->setObjectName("cassa_password");
-    password->setToolTip(QStringLiteral("Almeno 8 caratteri. Si scrive una volta sola, nella prima installazione della cassa"));
-    form->addRow(QStringLiteral("Codice"), codice);
-    form->addRow(QStringLiteral("Descrizione"), descrizione);
-    form->addRow(QStringLiteral("Password dell'account"), password);
-    form->addRow(nota(QStringLiteral("Annotare codice e password: servono nella prima installazione del PC della cassa. "
-                                     "Le cassiere non la usano: entrano col loro PIN."),
-                      &d));
-    auto* bottoni = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &d);
-    form->addRow(bottoni);
-    connect(bottoni, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    connect(bottoni, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    if (d.exec() != QDialog::Accepted)
-        return;
-    const QString c = codice->text().trimmed().toUpper();
-    const QString pw = password->text();
     QPointer<VistaOperatori> io(this);
-    m_client.rpc(QStringLiteral("crea_cassa"),
-                 {{"p", QJsonObject{{"codice", c}, {"descrizione", descrizione->text().trimmed()}, {"password", pw}}}},
-                 [io, c, pw](const RispostaServer& r) {
-                     if (!io)
-                         return;
-                     if (!r.ok()) {
-                         mostraErroreServer(io, QStringLiteral("Nuova cassa"), r);
-                         return;
-                     }
-                     QMessageBox::information(io, QStringLiteral("Nuova cassa"),
-                                              QStringLiteral("Cassa %1 creata.\n\nNella prima installazione del suo PC:\n"
-                                                             "  account: %2\n  password: %3\n  codice della cassa: %1")
-                                                  .arg(c, c.toLower(), pw));
-                     io->aggiorna();
-                 });
-}
-
-void VistaOperatori::passwordCassa()
-{
-    const auto cassa = m_casse->selezionata();
-    if (!cassa) {
-        QMessageBox::information(this, QStringLiteral("Password della cassa"), QStringLiteral("Scegliere prima la cassa nell'elenco."));
-        return;
-    }
-    const QString c = cassa->value("id").toString();
-    bool ok = false;
-    const QString pw = QInputDialog::getText(this, QStringLiteral("Password della cassa"),
-                                             QStringLiteral("Password nuova per l'account di %1 (almeno 8 caratteri):").arg(c),
-                                             QLineEdit::Normal, passwordProposta(), &ok);
-    if (!ok)
-        return;
-    QPointer<VistaOperatori> io(this);
-    m_client.rpc(QStringLiteral("password_cassa"), {{"p_codice", c}, {"p_password", pw}}, [io, c, pw](const RispostaServer& r) {
+    m_client.rpc(funzione, parametri, [io, titolo](const RispostaServer& r) {
         if (!io)
             return;
-        if (!r.ok()) {
-            mostraErroreServer(io, QStringLiteral("Password della cassa"), r);
-            return;
-        }
-        QMessageBox::information(io, QStringLiteral("Password della cassa"),
-                                 QStringLiteral("Password di %1 cambiata: «%2». Va scritta nelle Impostazioni della cassa "
-                                                "(o rifare la prima installazione).").arg(c, pw));
+        if (!r.ok())
+            mostraErroreServer(io, titolo, r);
+        io->aggiorna();
     });
+}
+
+void VistaOperatori::nuovoUtente()
+{
+    QDialog d(this);
+    d.setObjectName("dialogo_nuovo_utente");
+    d.setWindowTitle(QStringLiteral("Nuovo utente"));
+    d.setMinimumWidth(440);
+    auto* form = new QFormLayout(&d);
+    auto* nome = new QLineEdit(&d);
+    nome->setObjectName("utente_nome");
+    nome->setPlaceholderText(QStringLiteral("es. Mario"));
+    auto* pin = campoPin(QStringLiteral("utente_pin"), &d);
+    auto* ancora = campoPin(QStringLiteral("utente_pin_ancora"), &d);
+    auto* ruolo = sceltaRuolo(QStringLiteral("cassiere"), &d);
+    form->addRow(QStringLiteral("Nome"), nome);
+    form->addRow(QStringLiteral("PIN"), pin);
+    form->addRow(QStringLiteral("Ripetere il PIN"), ancora);
+    form->addRow(QStringLiteral("Ruolo"), ruolo);
+    form->addRow(new Tastierino({pin, ancora}, &d, 44));
+    chiudiModulo(&d, form, [=] { return nome->text().trimmed().isEmpty() ? QStringLiteral("Manca il nome.") : controllaPin(pin, ancora); });
+    if (d.exec() != QDialog::Accepted)
+        return;
+    chiama(QStringLiteral("crea_utente"),
+           {{"p", QJsonObject{{"nome", nome->text().trimmed()}, {"pin", pin->text()}, {"ruolo", ruolo->currentData().toString()}}}},
+           QStringLiteral("Nuovo utente"));
 }
 
 void VistaOperatori::modifica(const QJsonObject& operatore)
 {
     QDialog d(this);
-    d.setWindowTitle(QStringLiteral("Operatore"));
+    d.setObjectName("dialogo_modifica_utente");
+    d.setWindowTitle(QStringLiteral("Modifica utente"));
+    d.setMinimumWidth(440);
     auto* form = new QFormLayout(&d);
     auto* nome = new QLineEdit(operatore.value("nome").toString(), &d);
-    auto* ruolo = new QComboBox(&d);
-    for (const auto* r : {"cassiere", "magazziniere", "responsabile", "amministratore"})
-        ruolo->addItem(QLatin1String(r), QLatin1String(r));
-    ruolo->setCurrentIndex(std::max(0, ruolo->findData(operatore.value("ruolo").toString())));
-    auto* codice = new QLineEdit(operatore.value("codice").toString(), &d);
-    codice->setPlaceholderText(QStringLiteral("1-6 cifre, da digitare alla cassa"));
-    auto* attivo = new QCheckBox(QStringLiteral("Attivo"), &d);
-    attivo->setChecked(operatore.value("attivo").toBool());
+    nome->setObjectName("utente_nome");
+    auto* ruolo = sceltaRuolo(operatore.value("ruolo").toString(), &d);
     form->addRow(QStringLiteral("Nome"), nome);
     form->addRow(QStringLiteral("Ruolo"), ruolo);
-    form->addRow(QStringLiteral("Codice cassa"), codice);
-    form->addRow(QString(), attivo);
-    auto* bottoni = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &d);
-    form->addRow(bottoni);
-    connect(bottoni, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    connect(bottoni, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    // Solo per chi era stato disattivato con le versioni di prima: adesso si elimina
+    QCheckBox* riattiva = nullptr;
+    if (!operatore.value("attivo").toBool()) {
+        riattiva = new QCheckBox(QStringLiteral("Riattiva: può di nuovo entrare"), &d);
+        form->addRow(QString(), riattiva);
+    }
+    chiudiModulo(&d, form, [=] { return nome->text().trimmed().isEmpty() ? QStringLiteral("Manca il nome.") : QString(); });
     if (d.exec() != QDialog::Accepted)
         return;
-    const QString c = codice->text().trimmed();
-    if (!c.isEmpty() && !QRegularExpression(QStringLiteral("^[0-9]{1,6}$")).match(c).hasMatch()) {
-        QMessageBox::warning(this, QStringLiteral("Operatore"), QStringLiteral("Il codice cassa è di 1-6 cifre."));
-        return;
-    }
-    QPointer<VistaOperatori> io(this);
-    m_client.modifica(QStringLiteral("operatori"), QStringLiteral("id=eq.") + operatore.value("id").toString(),
-                      {{"nome", nome->text().trimmed()}, {"ruolo", ruolo->currentData().toString()},
-                       {"codice", c.isEmpty() ? QJsonValue() : QJsonValue(c)}, {"attivo", attivo->isChecked()}},
-                      [io](const RispostaServer& r) {
-        if (io && scritturaRiuscita(io, QStringLiteral("Operatore"), r))
-            io->aggiorna();
-    });
+    QJsonObject p{{"id", operatore.value("id")}, {"nome", nome->text().trimmed()}, {"ruolo", ruolo->currentData().toString()}};
+    if (riattiva && riattiva->isChecked())
+        p.insert("attivo", true);
+    chiama(QStringLiteral("modifica_utente"), {{"p", p}}, QStringLiteral("Modifica utente"));
 }
 
 void VistaOperatori::impostaPin()
 {
-    const auto o = m_tabella->selezionata();
+    const auto o = scelta(m_tabella, QStringLiteral("Cambia PIN"), QStringLiteral("l'utente"));
     if (!o)
         return;
-    bool ok = false;
-    const QString pin = QInputDialog::getText(this, QStringLiteral("PIN"),
-                                              QStringLiteral("Nuovo PIN per %1 (4-8 cifre):").arg(o->value("nome").toString()),
-                                              QLineEdit::Password, {}, &ok);
-    if (!ok)
+    QDialog d(this);
+    d.setObjectName("dialogo_pin");
+    d.setWindowTitle(QStringLiteral("PIN di %1").arg(o->value("nome").toString()));
+    d.setMinimumWidth(380);
+    auto* form = new QFormLayout(&d);
+    auto* pin = campoPin(QStringLiteral("utente_pin"), &d);
+    auto* ancora = campoPin(QStringLiteral("utente_pin_ancora"), &d);
+    form->addRow(QStringLiteral("PIN nuovo"), pin);
+    form->addRow(QStringLiteral("Ripetere il PIN"), ancora);
+    form->addRow(new Tastierino({pin, ancora}, &d, 44));
+    chiudiModulo(&d, form, [=] { return controllaPin(pin, ancora); });
+    if (d.exec() != QDialog::Accepted)
         return;
-    if (!QRegularExpression(QStringLiteral("^[0-9]{4,8}$")).match(pin).hasMatch()) {
-        QMessageBox::warning(this, QStringLiteral("PIN"), QStringLiteral("Il PIN deve avere da 4 a 8 cifre."));
+    chiama(QStringLiteral("imposta_pin"), {{"p_operatore_id", o->value("id").toString()}, {"p_pin", pin->text()}},
+           QStringLiteral("Cambia PIN"));
+}
+
+namespace {
+
+bool confermaElimina(QWidget* parent, const QString& titolo, const QString& testo)
+{
+    QMessageBox m(QMessageBox::Warning, titolo, testo, QMessageBox::NoButton, parent);
+    m.setObjectName("conferma_elimina");
+    auto* si = m.addButton(QStringLiteral("Elimina"), QMessageBox::AcceptRole);
+    si->setObjectName("conferma_si");
+    m.setDefaultButton(m.addButton(QStringLiteral("Annulla"), QMessageBox::RejectRole));
+    m.exec();
+    return m.clickedButton() == si;
+}
+
+} // namespace
+
+void VistaOperatori::eliminaUtente()
+{
+    const auto o = scelta(m_tabella, QStringLiteral("Elimina"), QStringLiteral("l'utente"));
+    if (o && confermaElimina(this, QStringLiteral("Elimina utente"),
+                             QStringLiteral("Eliminare %1?\n\nNon potrà più entrare in gestione, in cassa e sul palmare. Le vendite già "
+                                            "fatte restano, col suo nome.").arg(o->value("nome").toString())))
+        chiama(QStringLiteral("elimina_utente"), {{"p_id", o->value("id").toString()}}, QStringLiteral("Elimina utente"));
+}
+
+void VistaOperatori::eliminaCassa()
+{
+    const auto c = scelta(m_casse, QStringLiteral("Elimina cassa"), QStringLiteral("la cassa"));
+    if (!c)
         return;
+    QString testo = QStringLiteral("Eliminare %1?\n\nLe vendite già arrivate al server restano.").arg(c->value("id").toString());
+    if (c->value("collegata").toBool()) {
+        const auto ultimo = QDateTime::fromString(c->value("ultimo_contatto").toString(), Qt::ISODate).toLocalTime();
+        testo += QStringLiteral(" Il suo PC non potrà più mandare niente: le vendite che non ha ancora inviato resterebbero solo lì.")
+               + (ultimo.isValid() ? QStringLiteral("\n\nUltimo collegamento: %1.").arg(ultimo.toString(QStringLiteral("dd/MM/yyyy HH:mm")))
+                                   : QString());
     }
-    QPointer<VistaOperatori> io(this);
-    m_client.rpc(QStringLiteral("imposta_pin"), {{"p_operatore_id", o->value("id").toString()}, {"p_pin", pin}},
-                 [io](const RispostaServer& r) {
-        if (!io)
-            return;
-        if (!r.ok())
-            mostraErroreServer(io, QStringLiteral("PIN"), r);
-        else
-            QMessageBox::information(io, QStringLiteral("PIN"), QStringLiteral("PIN impostato: arriva alle casse con la sincronizzazione."));
-        io->aggiorna();
-    });
+    if (confermaElimina(this, QStringLiteral("Elimina cassa"), testo))
+        chiama(QStringLiteral("elimina_cassa"), {{"p_codice", c->value("id").toString()}}, QStringLiteral("Elimina cassa"));
 }
 
 // ---------------------------------------------------------------- Negozio

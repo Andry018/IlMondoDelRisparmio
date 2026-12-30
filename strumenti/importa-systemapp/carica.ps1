@@ -5,6 +5,9 @@
 #   .\carica.ps1 -Cartella <...> -HostPg 192.168.1.10 -Porta 5432 -Database postgres
 #                                                        server del negozio (chiede la password di postgres)
 #
+#   .\carica.ps1 -Cartella <...> -SoloStorico           solo le vendite: articoli, prezzi, giacenze e clienti
+#                                                        restano com'erano (anni vecchi a negozio avviato)
+#
 # Serve psql (MSYS2: pacman -S mingw-w64-ucrt-x86_64-postgresql).
 # (file in solo ASCII: PowerShell 5.1 legge i .ps1 senza BOM come ANSI)
 param(
@@ -14,6 +17,7 @@ param(
     [string]$Utente = "postgres",
     [string]$Database = "mdr",
     [string]$PgBin = "C:\msys64\ucrt64\bin",
+    [switch]$SoloStorico,
     [switch]$Prova
 )
 
@@ -28,12 +32,13 @@ foreach ($f in "articoli", "barcode", "fornitori", "clienti", "giacenze", "vendi
 
 $env:PGCLIENTENCODING = "UTF8"
 $env:PGOPTIONS = "-c client_min_messages=warning"
+$modoStorico = if ($SoloStorico) { "true" } else { "false" }
 $modoProva = if ($Prova) { "true" } else { "false" }
 
 # I \copy di carica.sql leggono i file con percorso relativo: si lavora nella cartella dei CSV.
 Push-Location $Cartella
 try {
-    & $psql -X -h $HostPg -p $Porta -U $Utente -d $Database -v ON_ERROR_STOP=1 -v prova=$modoProva -f $sql
+    & $psql -X -h $HostPg -p $Porta -U $Utente -d $Database -v ON_ERROR_STOP=1 -v prova=$modoProva -v solo_storico=$modoStorico -f $sql
     if ($LASTEXITCODE -ne 0) { throw "Caricamento non riuscito (psql $LASTEXITCODE): nessuna modifica salvata." }
 } finally {
     Pop-Location

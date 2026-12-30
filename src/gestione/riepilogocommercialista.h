@@ -37,7 +37,8 @@ class DialogoCommercialista : public QDialog {
     Q_OBJECT
 
 public:
-    DialogoCommercialista(ClientServer& client, QWidget* parent = nullptr);
+    // mese: quello da mostrare per primo (senza: il mese scorso)
+    DialogoCommercialista(ClientServer& client, QWidget* parent = nullptr, const QDate& mese = {});
 
     void carica();                       // legge il mese scelto dal server
     const DatiMese& dati() const { return m_dati; }

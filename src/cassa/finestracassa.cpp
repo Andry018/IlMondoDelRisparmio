@@ -1,6 +1,8 @@
 #include "finestracassa.h"
 
 #include "aspettocassa.h"
+#include "dialogofattura.h"
+#include "dialogooperatore.h"
 #include "locale/archiviolocale.h"
 #include "locale/clientserver.h"
 #include "locale/sincronizzatore.h"
@@ -9,6 +11,7 @@
 #include "vistaaspetto.h"
 #include "vistacassa.h"
 #include "vistavendite.h"
+#include "stile.h"
 
 #include <QCloseEvent>
 #include <QLabel>
@@ -26,6 +29,7 @@ FinestraCassa::FinestraCassa(ArchivioLocale& archivio, OperazioniCassa& operazio
                              QString fileImpostazioni, QString infoPostazione, QWidget* parent)
     : FinestraBase(Postazione::Cassa, archivio, impostazioni, fileImpostazioni,
                    std::move(infoPostazione), parent)
+    , m_archivioCassa(archivio)
     , m_op(operazioni)
     , m_fileImpostazioni(std::move(fileImpostazioni))
 {
@@ -53,18 +57,43 @@ FinestraCassa::FinestraCassa(ArchivioLocale& archivio, OperazioniCassa& operazio
         a.salva(m_fileImpostazioni);
     });
     connect(m_aspetto, &VistaAspetto::personalizza, this, &FinestraCassa::personalizza);
+    connect(m_cassa, &VistaCassa::resoRichiesto, this, [this] {
+        schede()->setCurrentWidget(m_vendite);
+        m_vendite->prepara(VistaVendite::Scopo::Reso);
+    });
+    connect(m_cassa, &VistaCassa::fatturaRichiesta, this, [this](bool ultimo) {
+        if (ultimo) {
+            fattura();
+            return;
+        }
+        schede()->setCurrentWidget(m_vendite);
+        m_vendite->prepara(VistaVendite::Scopo::Fattura);
+    });
+    connect(m_vendite, &VistaVendite::fatturaRichiesta, this, [this](const QUuid& id) { fattura(id); });
+    connect(m_vendite, &VistaVendite::finito, this, [this] {
+        schede()->setCurrentWidget(m_cassa);
+        m_cassa->attiva();
+    });
+    connect(schede(), &QTabWidget::currentChanged, m_vendite, [this] {
+        if (schede()->currentWidget() != m_vendite)
+            m_vendite->finePreparazione();
+    });
+    connect(m_cassa, &VistaCassa::aspettoRichiesto, this, [this] { schede()->setCurrentWidget(m_aspetto); });
 
     m_statoTerminale = new QLabel(this);
     m_statoCoda = new QLabel(this);
     m_statoOperatore = new QLabel(this);
     m_avviso = new QLabel(this);
-    m_avviso->setStyleSheet(QStringLiteral("color: #c62828; font-weight: bold;"));
+    m_avviso->setStyleSheet(QStringLiteral("color: %1; font-weight: bold;").arg(coloriAttuali().pericolo.name()));
     m_addestramento = new QLabel(this);
     m_addestramento->setObjectName("rt_addestramento");
     m_addestramento->setStyleSheet(QStringLiteral("background: #c62828; color: white; font-weight: bold; padding: 2px 8px;"));
     statusBar()->addWidget(m_addestramento);
     aggiornaAvvisoRt();
-    if (m_op.rt().inAddestramento())
+    if (m_op.rt().modalitaProva())
+        m_cassa->log(QStringLiteral("ATTENZIONE: MODALITÀ PROVA, si stampano documenti NON fiscali e le vendite "
+                                    "NON vengono registrate (registro: cartella registratore)"));
+    else if (m_op.rt().inAddestramento())
         m_cassa->log(QStringLiteral("ATTENZIONE: registratore in modalità addestramento, documenti non fiscali"));
     else if (m_op.rt().simulato())
         m_cassa->log(QStringLiteral("ATTENZIONE: nessun registratore collegato (simulatore), non esce nessuno scontrino"));
@@ -109,8 +138,46 @@ PersonalizzaCassa* FinestraCassa::finestraPersonalizza() const
     return m_personalizza;
 }
 
+void FinestraCassa::fattura(const QUuid& vendita)
+{
+    std::optional<VenditaLocale> v;
+    if (!vendita.isNull()) {
+        v = m_archivioCassa.vendita(vendita);
+    } else {
+        for (const auto& una : m_archivioCassa.vendite(QDate::currentDate()))
+            if (una.tipo == QLatin1String("vendita") && una.stato == QLatin1String("completata")) {
+                v = una;
+                break;
+            }
+    }
+    const QString titolo = QStringLiteral("Fattura");
+    if (!v || v->tipo != QLatin1String("vendita") || v->stato != QLatin1String("completata")) {
+        QMessageBox::information(this, titolo,
+                                 vendita.isNull() ? QStringLiteral("Oggi non c'è ancora nessuno scontrino: prima si incassa, poi si fa la fattura.")
+                                                  : QStringLiteral("La fattura si fa solo di una vendita, non di un reso o di uno scontrino annullato."));
+        return;
+    }
+    if (!assicuraOperatore(this, m_archivioCassa, m_op))
+        return;
+    DialogoFattura d(m_archivioCassa, *findChild<Sincronizzatore*>(), *v, this);
+    if (eseguiFattura(d) == QDialog::Accepted) {
+        m_cassa->log(QStringLiteral("Fattura %1 dello scontrino %2-%3")
+                         .arg(d.numero()).arg(v->azzeramento, 4, 10, QLatin1Char('0')).arg(v->numero, 4, 10, QLatin1Char('0')));
+        QMessageBox fatto(QMessageBox::Information, titolo,
+                          QStringLiteral("<h2>Fattura %1</h2><p>È salvata sul server. L'invio all'Agenzia delle Entrate parte da solo "
+                                         "quando le fatture elettroniche sono collegate: lo stato si vede in Gestione, scheda Fatture.</p>")
+                              .arg(d.numero()), QMessageBox::Ok, this);
+        eseguiFattura(fatto);
+        schede()->setCurrentWidget(m_cassa);
+    }
+    if (schede()->currentWidget() == m_cassa)
+        m_cassa->attiva();
+}
+
 void FinestraCassa::personalizza()
 {
+    if (m_cassa->aLinguette())
+        return;   // posti fissi: si trascina solo la schermata a colonne
     if (m_personalizza) {
         m_personalizza->show();
         m_personalizza->raise();
@@ -174,18 +241,24 @@ void FinestraCassa::sincronizzazioneTerminata(bool ok, int inviate, int /*artico
 void FinestraCassa::aggiornaAvvisoRt()
 {
     // Sempre in vista: una cassa che non emette scontrini fiscali non deve sembrare normale.
+    const bool prova = m_op.rt().modalitaProva();
     const bool addestramento = m_op.rt().inAddestramento();
     const bool simulato = m_op.rt().simulato();
-    if (addestramento) {
+    if (prova) {
+        m_addestramento->setText(QStringLiteral("PROVA: scontrini NON fiscali"));
+        m_addestramento->setToolTip(QStringLiteral("Il registratore stampa documenti gestionali di prova. Per vendere "
+                                                   "togliere la modalità prova (Impostazioni > Registratore) e "
+                                                   "riavviare la cassa."));
+    } else if (addestramento) {
         m_addestramento->setText(QStringLiteral("REGISTRATORE IN ADDESTRAMENTO: gli scontrini NON sono fiscali"));
-        m_addestramento->setToolTip(QStringLiteral("Il registratore è in modalità addestramento: farla togliere dal tecnico "
+        m_addestramento->setToolTip(QStringLiteral("Il registratore è in modalità addestramento: toglierla "
                                                    "prima di vendere."));
     } else if (simulato) {
         m_addestramento->setText(QStringLiteral("SIMULATORE: NON esce nessuno scontrino"));
         m_addestramento->setToolTip(QStringLiteral("Nessun registratore collegato: la cassa è in prova. Per vendere, "
                                                    "impostare l'indirizzo del registratore in Impostazioni e riavviare."));
     }
-    m_addestramento->setVisible(addestramento || simulato);
+    m_addestramento->setVisible(prova || addestramento || simulato);
 }
 
 void FinestraCassa::aggiornaStato()
@@ -196,7 +269,7 @@ void FinestraCassa::aggiornaStato()
     const bool rtAssente = matricola.isEmpty() || m_cassa->avvisoRtVisibile();
     m_statoTerminale->setText(rtAssente ? QStringLiteral("Terminale %1 · registratore non collegato").arg(m_op.terminale())
                                         : QStringLiteral("Terminale %1 · %2 %3").arg(m_op.terminale(), m_op.rt().nome(), matricola));
-    m_statoTerminale->setStyleSheet(rtAssente ? QStringLiteral("color: #c62828; font-weight: bold;") : QString());
+    m_statoTerminale->setStyleSheet(rtAssente ? QStringLiteral("color: %1; font-weight: bold;").arg(coloriAttuali().pericolo.name()) : QString());
     const int coda = archivio().contaDaInviare();
     const int rifiutate = archivio().contaDaVerificare();
     QString testo = coda == 0   ? QStringLiteral("Nessuna operazione in coda")
@@ -207,7 +280,7 @@ void FinestraCassa::aggiornaStato()
                                 : QStringLiteral(" · %1 RIFIUTATE dal server (vedi Vendite)").arg(rifiutate);
     m_statoCoda->setText(testo);
     // Le vendite non ancora sul server restano solo su questo PC: si devono vedere.
-    m_statoCoda->setStyleSheet(coda == 0 && rifiutate == 0 ? QString() : QStringLiteral("color: #c62828; font-weight: bold;"));
+    m_statoCoda->setStyleSheet(coda == 0 && rifiutate == 0 ? QString() : QStringLiteral("color: %1; font-weight: bold;").arg(coloriAttuali().pericolo.name()));
     const auto operatore = archivio().operatorePerId(m_op.operatore());
     m_statoOperatore->setText(operatore ? QStringLiteral("Operatore: %1").arg(operatore->nome)
                               : archivio().contaOperatori() > 0 ? QStringLiteral("Nessun operatore (F1)")
@@ -242,14 +315,14 @@ void FinestraCassa::controllaServer()
                                         .arg(std::abs(scarto) / 60.0, 0, 'f', 1)
                                   : QString());
     });
-    // Con l'account di un terminale, deve essere quello configurato qui.
+    // Il server deve conoscere questo PC come la cassa configurata qui.
     client().rpc(QStringLiteral("terminale_corrente"), {}, [io](const RispostaServer& r) {
         if (!io || !r.ok())
             return;
         QString t = QString::fromUtf8(r.corpo).trimmed();
         t.remove(QLatin1Char('"'));
         if (t != QLatin1String("null") && !t.isEmpty() && t != io->m_terminale)
-            io->m_avviso->setText(QStringLiteral("Collegato come terminale %1 ma configurato come %2").arg(t, io->m_terminale));
+            io->m_avviso->setText(QStringLiteral("Per il server questa è %1, ma qui è configurata %2: Impostazioni > Collega la cassa").arg(t, io->m_terminale));
     });
 }
 

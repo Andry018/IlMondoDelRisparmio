@@ -207,22 +207,26 @@ def stato_fattura(doc):
     return psql(f"select stato from fatture_sdi where documento_id = '{doc}'")
 
 
+def dati_di_base():
+    psql("""
+        insert into auth.users (id) values ('00000000-0000-0000-0006-0000000000a1') on conflict do nothing;
+        insert into operatori (id, nome, ruolo) values ('00000000-0000-0000-0006-0000000000a1', 'Resp C', 'responsabile')
+            on conflict do nothing;
+        insert into clienti (id, ragione_sociale, partita_iva, indirizzo, cap, comune, codice_destinatario)
+        values ('00000000-0000-0000-0006-0000000000e1', 'Cliente Connettore Srl', '09876543210',
+                'Via Prova, 1', '00100', 'Roma', 'ABC1234') on conflict do nothing;
+        update impostazioni set ragione_sociale = coalesce(nullif(ragione_sociale, ''), 'Negozio'),
+               partita_iva = coalesce(partita_iva, '01234567890'), indirizzo = coalesce(indirizzo, 'Via 1'),
+               cap = coalesce(cap, '00100'), comune = coalesce(comune, 'Roma');
+    """)
+
+
 class TestConnettore(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # Le fatture lasciate dagli altri test non devono entrare in questo scenario.
         psql("update fatture_sdi set stato = 'consegnata'")
-        psql("""
-            insert into auth.users (id) values ('00000000-0000-0000-0006-0000000000a1') on conflict do nothing;
-            insert into operatori (id, nome, ruolo) values ('00000000-0000-0000-0006-0000000000a1', 'Resp C', 'responsabile')
-                on conflict do nothing;
-            insert into clienti (id, ragione_sociale, partita_iva, indirizzo, cap, comune, codice_destinatario)
-            values ('00000000-0000-0000-0006-0000000000e1', 'Cliente Connettore Srl', '09876543210',
-                    'Via Prova, 1', '00100', 'Roma', 'ABC1234') on conflict do nothing;
-            update impostazioni set ragione_sociale = coalesce(nullif(ragione_sociale, ''), 'Negozio'),
-                   partita_iva = coalesce(partita_iva, '01234567890'), indirizzo = coalesce(indirizzo, 'Via 1'),
-                   cap = coalesce(cap, '00100'), comune = coalesce(comune, 'Roma');
-        """)
+        dati_di_base()
         cls.doc = {}
         for nome, causale in (("buona", "Fattura normale"), ("rotta", "XML-ROTTO"), ("rete", "RETE-CADUTA")):
             richiesta = {"cliente_id": "00000000-0000-0000-0006-0000000000e1", "causale": causale,
@@ -283,7 +287,7 @@ class TestConnettore(unittest.TestCase):
         sbagliato = cs.Connettore(self.connettore.db, cs.Openapi(self.connettore.oa.url, "scaduto"), PIVA)
         with self.assertLogs("connettore_sdi", level="ERROR") as registro:
             sbagliato.invia_coda()
-        self.assertIn("rifiuta le credenziali o la configurazione", " ".join(registro.output))
+        self.assertIn("Openapi rifiuta il token", " ".join(registro.output))
         documenti = ", ".join(f"'{d}'" for d in self.doc.values())
         self.assertEqual(psql(f"select string_agg(distinct stato, ',') from fatture_sdi where documento_id in ({documenti})"),
                          "da_inviare")
@@ -335,11 +339,336 @@ class TestConnettore(unittest.TestCase):
         self.assertEqual(ricevute, [("chiave-anon", "Bearer chiave-servizio"),
                                     ("chiave-servizio", "Bearer chiave-servizio")])
 
+    def test_configurazione_dalla_gestione(self):
+        # Il token salvato dalla gestione vale più di quello del server; l'ambiente sceglie l'indirizzo.
+        url_oa = self.connettore.oa.url
+        c = cs.Connettore(self.connettore.db, cs.Openapi(url_oa, "token-del-server"), "99999999999",
+                          url_ambiente={"prova": url_oa, "produzione": "http://127.0.0.1:9"})
+        documenti = ", ".join(f"'{d}'" for d in self.doc.values())
+        # Le fatture degli altri test restano ferme: qui conta solo quale token si usa
+        psql(f"update fatture_sdi set prossimo_tentativo_at = now() + interval '1 day' where documento_id in ({documenti})")
+        try:
+            # Nessun token in gestione: si usa quello del server (qui sbagliato) e l'esito lo dice
+            psql("delete from configurazione_sdi; delete from connettore_sdi")
+            c.esegui()
+            self.assertEqual(c.fonte, "server")
+            self.assertEqual(psql("select esito || ' ' || fonte from connettore_sdi"), "false server")
+            self.assertIn("rifiuta il token", psql("select messaggio from connettore_sdi"))
+
+            # Token salvato dalla gestione, in prova: giusto, il ciclo va e lo registra
+            psql(f"insert into configurazione_sdi (token, ambiente) values ('{TOKEN}', 'prova')")
+            c.esegui()
+            self.assertEqual((c.fonte, c.oa.url, c.oa.token), ("gestione", url_oa, TOKEN))
+            self.assertEqual(c.partita_iva, psql("select partita_iva from impostazioni"))
+            self.assertEqual(psql("select esito || ' ' || fonte || ' ' || url from connettore_sdi"),
+                             f"true gestione {url_oa}")
+
+            # Passato in produzione (qui irraggiungibile): cambia indirizzo al ciclo dopo, senza riavvio
+            psql("update configurazione_sdi set ambiente = 'produzione'")
+            c.esegui()
+            self.assertEqual(c.oa.url, "http://127.0.0.1:9")
+
+            # Scollegato dalla gestione e niente token sul server: in attesa, senza errori
+            psql("delete from configurazione_sdi")
+            vuoto = cs.Connettore(self.connettore.db, None, None)
+            vuoto.esegui()
+            self.assertIsNone(vuoto.oa)
+            self.assertEqual(psql("select esito || ' ' || fonte || ' ' || messaggio from connettore_sdi"),
+                             "true nessuna In attesa: account non collegato")
+        finally:
+            psql("delete from configurazione_sdi; delete from connettore_sdi")
+            psql(f"update fatture_sdi set prossimo_tentativo_at = null, tentativi = 0, ultimo_errore = null "
+                 f"where documento_id in ({documenti})")
+
     def test_supabase_irraggiungibile(self):
         db = cs.Supabase("http://127.0.0.1:9", CHIAVE)
         with self.assertRaises(cs.ErroreHttp) as e:
             db.rpc("sdi_in_attesa")
         self.assertIsNone(e.exception.status)
+
+
+# --- Finto Aruba --------------------------------------------------------------------
+class StatoAruba:
+    def __init__(self):
+        self.accessi = []        # corpi delle richieste di accesso
+        self.fatture = {}        # nome del file -> fattura inviata
+        self.caricati = []       # XML ricevuti con l'upload
+        self.ricevute = {}       # nome del file -> contenuto (base64) delle fatture dei fornitori
+        self.scaricate = []
+        self.troppe = False      # 429 sull'upload
+        self.vietato = False     # 403: account senza web service
+        self.indirizzi = []
+
+
+def xml_fornitore(numero, cliente=PIVA, fornitore="22222222222"):
+    return ('<?xml version="1.0" encoding="UTF-8"?><p:FatturaElettronica xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/'
+            'fatture/v1.2" versione="FPR12"><FatturaElettronicaHeader><CedentePrestatore><DatiAnagrafici><IdFiscaleIVA>'
+            f'<IdPaese>IT</IdPaese><IdCodice>{fornitore}</IdCodice></IdFiscaleIVA><Anagrafica><Denominazione>Fornitore Aruba'
+            '</Denominazione></Anagrafica></DatiAnagrafici></CedentePrestatore><CessionarioCommittente><DatiAnagrafici><IdFiscaleIVA>'
+            f'<IdPaese>IT</IdPaese><IdCodice>{cliente}</IdCodice></IdFiscaleIVA></DatiAnagrafici></CessionarioCommittente>'
+            '</FatturaElettronicaHeader><FatturaElettronicaBody><DatiGenerali><DatiGeneraliDocumento><TipoDocumento>TD01'
+            f'</TipoDocumento><Divisa>EUR</Divisa><Data>2026-12-01</Data><Numero>{numero}</Numero><ImportoTotaleDocumento>122.00'
+            '</ImportoTotaleDocumento></DatiGeneraliDocumento></DatiGenerali><DatiBeniServizi><DettaglioLinee><NumeroLinea>1'
+            '</NumeroLinea><Descrizione>Caffè</Descrizione><Quantita>10.00</Quantita><PrezzoUnitario>10.00</PrezzoUnitario>'
+            '<PrezzoTotale>100.00</PrezzoTotale><AliquotaIVA>22.00</AliquotaIVA></DettaglioLinee><DatiRiepilogo><AliquotaIVA>22.00'
+            '</AliquotaIVA><ImponibileImporto>100.00</ImponibileImporto><Imposta>22.00</Imposta></DatiRiepilogo></DatiBeniServizi>'
+            '</FatturaElettronicaBody></p:FatturaElettronica>')
+
+
+def finto_aruba(stato):
+    class Gestore(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def autorizzato(self):
+            stato.indirizzi.append(self.path)
+            if self.headers.get("Authorization") != "Bearer accesso-aruba":
+                self.rispondi(401, {"error": "Full authentication is required to access this resource"})
+                return False
+            if stato.vietato:
+                self.rispondi(403, {"message": "Forbidden"})
+                return False
+            return True
+
+        def do_POST(self):
+            corpo = self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8")
+            if self.path == "/auth/signin":
+                campi = dict(urllib.parse.parse_qsl(corpo))
+                stato.accessi.append(campi)
+                if campi.get("grant_type") == "refresh_token" or campi.get("password") == "pass & word+1":
+                    return self.rispondi(200, {"access_token": "accesso-aruba", "token_type": "bearer", "expires_in": 1800,
+                                               "refresh_token": "rinnovo"})
+                return self.rispondi(400, {"error": "invalid_grant",
+                                           "error_description": "The user name or password is incorrect."})
+            if not self.autorizzato():
+                return
+            if stato.troppe:
+                return self.rispondi(429, {"message": "Too Many Requests"})
+            xml = base64.b64decode(json.loads(corpo)["dataFile"], validate=True).decode("utf-8")
+            if "<IdTrasmittente><IdPaese>IT</IdPaese><IdCodice>01879020517</IdCodice></IdTrasmittente>" not in xml:
+                return self.rispondi(200, {"errorCode": "0094", "errorDescription": "ID Trasmittente diverso", "uploadFileName": None})
+            if "XML-ROTTO" in xml:
+                return self.rispondi(200, {"errorCode": "0092", "errorDescription": "Errore in validazione XSD", "uploadFileName": None})
+            stato.caricati.append(xml)
+            nome = f"IT01879020517_a{len(stato.caricati):04d}.xml.p7m"
+            data = re.search(r"<Data>([^<]+)</Data>", xml).group(1)
+            stato.fatture[nome] = {"filename": nome, "invoiceType": "FPR12", "idSdi": "77", "errorCode": None,
+                                   "creationDate": f"{data}T10:00:{len(stato.caricati):02d}.000+0000",
+                                   "invoices": [{"number": numero_da_xml(xml), "invoiceDate": f"{data}T00:00:00.000Z",
+                                                 "status": "Presa in carico", "statusDescription": ""}]}
+            if "RETE-CADUTA" in xml and len([x for x in stato.caricati if x == xml]) == 1:
+                self.close_connection = True
+                self.connection.shutdown(2)
+                return
+            self.rispondi(200, {"errorCode": "0000", "errorDescription": "Operazione effettuata - abc", "uploadFileName": nome})
+
+        def do_GET(self):
+            if not self.autorizzato():
+                return
+            url = urllib.parse.urlparse(self.path)
+            q = dict(urllib.parse.parse_qsl(url.query))
+            if url.path.endswith("/findByUsername"):
+                assert q["username"] == "utente.aruba"
+                uscita = "/out/" in url.path
+                assert q["vatcodeSender" if uscita else "vatcodeReceiver"] == PIVA
+                tutte = list(stato.fatture.values()) if uscita else [
+                    {"filename": n, "idSdi": "88", "invoices": [{}]} for n in stato.ricevute]
+                # Due per pagina, per provare lo scorrimento
+                pagina = int(q["page"])
+                fette = max(1, (len(tutte) + 1) // 2)
+                return self.rispondi(200, {"errorCode": "0000", "content": tutte[(pagina - 1) * 2:pagina * 2],
+                                           "last": pagina >= fette, "totalPages": fette})
+            if url.path == "/services/invoice/out/getByFilename":
+                return self.rispondi(200, stato.fatture[q["filename"]])
+            if url.path == "/services/invoice/in/getInvoiceWithUnsignedFile":
+                stato.scaricate.append(q["filename"])
+                return self.rispondi(200, {"errorCode": None, "unsignedFile": stato.ricevute[q["filename"]], "signed": True})
+            self.rispondi(404, {"message": "not found"})
+
+        def rispondi(self, codice, corpo):
+            dati = json.dumps(corpo).encode()
+            self.send_response(codice)
+            self.send_header("Content-Type", "application/json;charset=UTF-8")
+            self.send_header("Content-Length", str(len(dati)))
+            self.end_headers()
+            self.wfile.write(dati)
+
+    return Gestore
+
+
+class TestAruba(unittest.TestCase):
+    """Le stesse funzioni del database, con Aruba al posto di Openapi."""
+
+    @classmethod
+    def setUpClass(cls):
+        dati_di_base()
+
+    def setUp(self):
+        psql("update fatture_sdi set stato = 'consegnata' where stato <> 'consegnata'; delete from connettore_sdi; "
+             "update fatture_sdi set openapi_id = null where openapi_id like 'IT01879020517%'; "
+             "delete from configurazione_sdi; delete from fatture_passive where fornitore_nome = 'Fornitore Aruba'")
+        self.piva_prima = psql("select partita_iva from impostazioni")
+        psql(f"update impostazioni set partita_iva = '{PIVA}'")
+        self.pgrst, url_db = avvia(FintoPostgrest)
+        self.stato = StatoAruba()
+        self.aruba, self.url = avvia(finto_aruba(self.stato))
+        self.c = cs.Connettore(cs.Supabase(url_db, CHIAVE), None, None, minuti_sospese=0,
+                               url_aruba={"prova": (self.url, self.url), "produzione": ("http://127.0.0.1:9", "http://127.0.0.1:9")})
+
+    def tearDown(self):
+        psql(f"delete from configurazione_sdi; delete from connettore_sdi; update impostazioni set partita_iva = '{self.piva_prima}'; "
+             "update fatture_sdi set stato = 'consegnata' where stato <> 'consegnata'")
+        for s in (self.pgrst, self.aruba):
+            s.shutdown()
+            s.server_close()
+
+    def configura(self, password="pass & word+1"):
+        psql("insert into configurazione_sdi (fornitore, utente, password, ambiente) values "
+             f"('aruba', 'utente.aruba', '{password}', 'prova') on conflict (id) do update "
+             "set password = excluded.password, aggiornata_at = clock_timestamp()")
+
+    def emetti(self, causale):
+        richiesta = {"cliente_id": "00000000-0000-0000-0006-0000000000e1", "causale": causale,
+                     "righe": [{"descrizione": "Articolo", "quantita": 1000, "prezzo_unitario": 1220, "aliquota_bp": 2200}]}
+        return psql("select test.come('00000000-0000-0000-0006-0000000000a1'); "
+                    f"select emetti_fattura({letterale(richiesta)})", ruolo="authenticated").splitlines()[-1]
+
+    def campo(self, doc, nome):
+        return psql(f"select {nome} from fatture_sdi where documento_id = '{doc}'")
+
+    def segna(self, doc, stato, descrizione=""):
+        self.stato.fatture[self.campo(doc, "openapi_id")]["invoices"][0].update(status=stato, statusDescription=descrizione)
+
+    def ciclo_registrato(self):
+        return psql("select esito || ' ' || messaggio from connettore_sdi")
+
+    def test_invio_ed_esiti(self):
+        prima = self.emetti("Emessa quando c'era Openapi")   # già in coda col trasmittente del negozio
+        self.assertIn(f"<IdTrasmittente><IdPaese>IT</IdPaese><IdCodice>{PIVA}</IdCodice>", self.campo(prima, "xml"))
+        self.configura()
+        rotta, rete = self.emetti("XML-ROTTO"), self.emetti("RETE-CADUTA")
+        self.c.esegui()
+        self.assertEqual(self.ciclo_registrato().strip(), "true")
+        self.assertEqual(self.stato.accessi, [{"grant_type": "password", "username": "utente.aruba", "password": "pass & word+1"}])
+        self.assertFalse([i for i in self.stato.indirizzi if "word" in i], "password nell'indirizzo")
+        self.assertEqual(self.campo(prima, "stato"), "inviata")
+        self.assertEqual(self.campo(prima, "openapi_id"), "IT01879020517_a0001.xml.p7m")
+        self.assertIn("<IdCodice>01879020517</IdCodice></IdTrasmittente>", self.campo(prima, "xml"))
+        self.assertEqual(self.campo(rotta, "stato || ' ' || ultimo_errore"), "errore Aruba 0092: Errore in validazione XSD")
+        self.assertEqual(self.campo(rete, "stato"), "invio_in_corso")
+
+        # Ritrovata per numero e data, non reinviata; l'altra è consegnata
+        self.segna(prima, "Consegnata")
+        self.c.esegui()
+        self.assertEqual(len(self.stato.caricati), 2, "doppio invio")
+        self.assertEqual(self.campo(rete, "stato || ' ' || openapi_id"), "inviata IT01879020517_a0002.xml.p7m")
+        self.assertEqual(self.campo(prima, "stato || ' ' || sdi_stato || ' ' || sdi_id"), "consegnata RC 77")
+        self.assertEqual(len(self.stato.accessi), 1, "il token si riusa")
+
+        # Scartata: corretta e rigenerata riparte con lo stesso numero, e quella scartata non inganna la ricerca
+        self.segna(rete, "Scartata", "00305 partita IVA non valida")
+        self.c.esegui()
+        self.assertEqual(self.campo(rete, "stato || ' ' || sdi_stato || ' ' || ultimo_errore"),
+                         "scartata NS 00305 partita IVA non valida")
+        d = psql(f"select d.numero || ' ' || d.data from documenti d where id = '{rete}'").split()
+        self.assertIsNone(self.c.oa.cerca(PIVA, d[0], d[1]))
+        psql("select test.come('00000000-0000-0000-0006-0000000000a1'); "
+             f"select rigenera_fattura_sdi('{rete}')", ruolo="authenticated")
+        self.c.esegui()
+        self.assertEqual(self.campo(rete, "stato || ' ' || openapi_id"), "inviata IT01879020517_a0003.xml.p7m")
+        self.segna(rete, "Non consegnata")
+        self.c.esegui()
+        self.assertEqual(self.campo(rete, "stato || ' ' || sdi_stato"), "consegnata MC")
+        self.assertIn("cassetto fiscale", self.campo(rete, "sdi_messaggio"))
+
+    def test_password_sbagliata(self):
+        self.configura("sbagliata")
+        doc = self.emetti("Resta in coda")
+        with self.assertLogs("connettore_sdi", level="ERROR"):
+            self.c.esegui()
+        self.assertIn("false Aruba rifiuta nome utente o password", self.ciclo_registrato())
+        self.assertEqual(self.campo(doc, "stato"), "da_inviare")
+        # Non si insiste: Aruba potrebbe bloccare l'utenza
+        psql("update fatture_sdi set prossimo_tentativo_at = null")
+        with self.assertLogs("connettore_sdi", level="ERROR"):
+            self.c.esegui()
+        self.assertEqual(len(self.stato.accessi), 1)
+        # Ricollegata con quella giusta parte senza riavviare
+        self.configura()
+        psql("update fatture_sdi set prossimo_tentativo_at = null")
+        self.c.esegui()
+        self.assertEqual(self.campo(doc, "stato"), "inviata")
+
+    def test_account_senza_web_service(self):
+        self.configura()
+        doc = self.emetti("Account base")
+        self.stato.vietato = True
+        with self.assertLogs("connettore_sdi", level="ERROR"):
+            self.c.esegui()
+        self.assertIn("serve un account Premium", self.ciclo_registrato())
+        self.assertEqual(self.campo(doc, "stato"), "da_inviare")
+
+    def test_troppe_richieste(self):
+        self.configura()
+        docs = [self.emetti("Una"), self.emetti("Due")]
+        self.stato.troppe = True
+        with self.assertLogs("connettore_sdi", level="ERROR"):
+            self.c.esegui()
+        tentativi = len([i for i in self.stato.indirizzi if i.endswith("/upload")])
+        self.assertEqual(tentativi, 1, "dopo un 429 ci si ferma")
+        self.stato.troppe = False
+        psql("update fatture_sdi set prossimo_tentativo_at = null")
+        self.c.esegui()
+        self.assertEqual([self.campo(d, "stato") for d in docs], ["da_inviare", "da_inviare"])
+        self.c.oa._pausa_fino = 0
+        self.c.esegui()
+        self.assertEqual([self.campo(d, "stato") for d in docs], ["inviata", "inviata"])
+
+    def test_fatture_dei_fornitori(self):
+        self.configura()
+        b64 = lambda t: base64.b64encode(t.encode("utf-8")).decode()  # noqa: E731
+        self.stato.ricevute = {"IT111_a.xml.p7m": b64(b64(xml_fornitore("A/1"))),   # base64 due volte, come nell'esempio di Aruba
+                               "IT111_b.xml": b64(xml_fornitore("A/2")),
+                               "IT111_c.xml": b64(xml_fornitore("A/1")),            # la stessa fattura, altro file
+                               "IT111_d.xml": b64(xml_fornitore("A/3", cliente="33333333333")),
+                               "IT111_e.xml": b64("<html>niente</html>")}
+        for _ in range(4):
+            self.c._passive_alle = None
+            self.c.esegui()
+        righe = psql("select numero || ' ' || totale || ' ' || fornitore_partita_iva || ' ' || r.descrizione from fatture_passive f "
+                     "join fatture_passive_righe r on r.fattura_passiva_id = f.id where fornitore_nome = 'Fornitore Aruba' order by 1")
+        self.assertEqual(righe.splitlines(), ["A/1 12200 IT22222222222 Caffè", "A/2 12200 IT22222222222 Caffè"])
+        self.assertEqual({n: self.stato.scaricate.count(n) for n in self.stato.ricevute},
+                         {"IT111_a.xml.p7m": 1, "IT111_b.xml": 1, "IT111_c.xml": 1, "IT111_d.xml": 1, "IT111_e.xml": 3})
+        self.assertIn("IT111_e.xml", self.ciclo_registrato())
+
+    def test_a_mano(self):
+        psql("insert into configurazione_sdi (fornitore, ambiente) values ('aruba_manuale', 'produzione')")
+        doc = self.emetti("A mano")
+        # Nemmeno il token di riserva del server deve spedirla
+        riserva = cs.Connettore(self.c.db, cs.Openapi("http://127.0.0.1:9", TOKEN), PIVA)
+        riserva.esegui()
+        self.assertEqual(self.campo(doc, "stato"), "da_inviare")
+        self.assertEqual(self.ciclo_registrato(), "true Fatture caricate a mano su Aruba")
+
+    def test_accesso_e_limiti(self):
+        ora = [1000.0]
+        dormite = []
+
+        def dormi(s):
+            dormite.append(s)
+            ora[0] += s
+        a = cs.Aruba("utente.aruba", "pass & word+1", PIVA, url=(self.url, self.url), orologio=lambda: ora[0], dormi=dormi)
+        a.ricevute("2026-12-01")
+        ora[0] += 1750      # token quasi scaduto: si rinnova senza ridare la password
+        a.ricevute("2026-12-01")
+        self.assertEqual([x["grant_type"] for x in self.stato.accessi], ["password", "refresh_token"])
+        for _ in range(12):
+            a.ricevute("2026-12-01")
+        self.assertEqual(len(dormite), 1, "al massimo 10 ricerche al minuto")
+        ora[0] += 10000     # scaduto anche il rinnovo
+        a.ricevute("2026-12-01")
+        self.assertEqual(self.stato.accessi[-1]["grant_type"], "password")
 
 
 if __name__ == "__main__":

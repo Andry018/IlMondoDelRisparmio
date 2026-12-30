@@ -36,4 +36,8 @@ struct FoglioXlsx {
 // File .xlsx con uno o più fogli (zip senza compressione: si apre con Excel e LibreOffice).
 QByteArray scriviXlsx(const QList<FoglioXlsx>& fogli);
 
+// File dentro uno zip con una di queste estensioni (".xml"), con il loro contenuto. Quelli troppo grandi
+// per essere documenti (oltre 20 MB, o 200 MB in tutto) si saltano.
+QList<QPair<QString, QByteArray>> fileNelloZip(const QByteArray& zip, const QStringList& estensioni);
+
 } // namespace mdr

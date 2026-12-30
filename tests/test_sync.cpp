@@ -112,8 +112,8 @@ private slots:
         QCOMPARE(db.contaDaInviare(), 0);
         QCOMPARE(db.contaDaVerificare(), 0);
         // Operatore con PIN copiato in locale: si verifica anche offline.
-        const auto sara = db.operatore("7");
-        QVERIFY(sara);
+        QCOMPARE(db.operatoriAttivi().size(), 1);
+        const std::optional<OperatoreCassa> sara = db.operatoriAttivi().first();
         QCOMPARE(sara->id.toString(QUuid::WithoutBraces), idOperatore);
         QVERIFY(ArchivioLocale::verificaPin(*sara, "1234"));
         QVERIFY(!ArchivioLocale::verificaPin(*sara, "1235"));

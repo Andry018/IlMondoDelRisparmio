@@ -2,6 +2,19 @@
 
 namespace mdr {
 
+StampanteSimulata::StampanteSimulata(const QString& terminale)
+{
+    // CASSA1 resta 99SIM000001, come nelle vendite di prova già registrate
+    quint32 n = 1;
+    if (const QString t = terminale.trimmed().toUpper(); !t.isEmpty() && t != QLatin1String("CASSA1")) {
+        n = 2166136261u;   // FNV-1a: uguale a ogni avvio e su ogni PC
+        for (const char c : t.toUtf8())
+            n = (n ^ quint8(c)) * 16777619u;
+        n = 2 + n % 999998u;
+    }
+    m_matricola = QStringLiteral("99SIM%1").arg(n, 6, 10, QLatin1Char('0'));
+}
+
 EsitoFiscale StampanteSimulata::esitoOk()
 {
     return {true, {}, m_azzeramento, m_documento, QDateTime::currentDateTime()};
@@ -47,8 +60,10 @@ EsitoFiscale StampanteSimulata::emettiDocumentoCommerciale(const Carrello& carre
                       .arg(m_azzeramento, 4, 10, QChar('0'))
                       .arg(m_documento, 4, 10, QChar('0'))
                       .arg(carrello.totale().toString(),
-                           carrello.codiceFiscale().isEmpty() ? QString()
-                                                              : QStringLiteral(" C.F. ") + carrello.codiceFiscale());
+                           !carrello.codiceFiscale().isEmpty() ? QStringLiteral(" C.F. ") + carrello.codiceFiscale()
+                           : !carrello.codiceLotteriaUtile().isEmpty()
+                               ? QStringLiteral(" LOTTERIA ") + carrello.codiceLotteriaUtile()
+                               : QString());
     m_ultimoDocumento = m_giornale.last();
     return esitoOk();
 }
@@ -71,10 +86,16 @@ EsitoFiscale StampanteSimulata::reso(const Carrello& righeRese, const Riferiment
 EsitoFiscale StampanteSimulata::annullo(const RiferimentoDocumento& rif)
 {
     ++m_documento;
-    // Un documento di questo azzeramento esce dai corrispettivi e dai totali per aliquota.
-    if (rif.numeroAzzeramento == m_azzeramento && m_vendite.contains(rif.numeroDocumento)
-        && !m_vendite[rif.numeroDocumento].annullato) {
-        auto& doc = m_vendite[rif.numeroDocumento];
+    // L'annullo conta nella giornata in cui si fa, anche per uno scontrino di prima della Z.
+    Documento* trovato = nullptr;
+    if (rif.numeroAzzeramento == m_azzeramento && m_vendite.contains(rif.numeroDocumento))
+        trovato = &m_vendite[rif.numeroDocumento];
+    else if (const QPair<int, int> k{rif.numeroAzzeramento, rif.numeroDocumento}; m_precedenti.contains(k))
+        trovato = &m_precedenti[k];
+    if (!trovato)
+        m_totaliCompleti = false;   // emesso prima di un riavvio: non si sa di quanto
+    if (trovato && !trovato->annullato) {
+        auto& doc = *trovato;
         doc.annullato = true;
         m_totali.annulli += doc.totale;
         m_totaleGiorno -= doc.totale;
@@ -98,6 +119,8 @@ EsitoFiscale StampanteSimulata::chiusuraGiornaliera()
     ++m_azzeramento;
     m_documento = 0;
     m_totaleGiorno = {};
+    for (auto it = m_vendite.cbegin(); it != m_vendite.cend(); ++it)
+        m_precedenti.insert({m_azzeramento - 1, it.key()}, it.value());
     m_vendite.clear();
     m_totali = {};
     m_totaliCompleti = true;
@@ -110,6 +133,12 @@ EsitoFiscale StampanteSimulata::ristampaUltimoDocumento()
     if (m_ultimoDocumento.isEmpty())
         return {false, QStringLiteral("Nessun documento da ristampare dall'ultima chiusura")};
     m_giornale << QStringLiteral("COPIA (non fiscale) di: ") + m_ultimoDocumento;
+    return esitoOk();
+}
+
+EsitoFiscale StampanteSimulata::stampaNonFiscale(const QStringList& righe)
+{
+    m_giornale << righe;
     return esitoOk();
 }
 

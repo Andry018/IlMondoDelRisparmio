@@ -4,29 +4,75 @@ MONDO DEL RISPARMIO - CASSA E GESTIONE - INSTALLAZIONE
 Requisiti: Windows 10 (versione 1809 o successiva) o Windows 11, 64 bit.
 Non serve installare altro: tutto il necessario e' nella cartella "app".
 
-Il pacchetto contiene due programmi e li installa ENTRAMBI su ogni PC:
+Il pacchetto contiene due programmi:
    - Cassa      vendita al banco con il registratore telematico
    - Gestione   anagrafiche e amministrazione (ufficio)
-Cosi', se un PC si guasta, si apre lo stesso programma su un altro PC.
+L'installazione chiede che PC e' e mette i collegamenti solo dei programmi che servono li'.
+Se un PC si guasta, basta rilanciare Installa.bat su un altro PC e scegliere quel ruolo.
 
 INSTALLARE
 1. Estrarre TUTTO lo zip (tasto destro > Estrai tutto...). Non avviare da dentro lo zip.
 2. Doppio clic su  Installa.bat
-3. Rispondere alle domande:
-   - avvio automatico della cassa all'accensione del PC (S sul POS, N sul PC ufficio)
-   - avviare subito la cassa
+3. Scegliere che PC e':
+     1  CASSA                  solo la cassa, che parte all'accensione del PC (POS al banco)
+     2  UFFICIO con il SERVER  gestione + server del negozio: UNO SOLO nel negozio, acceso
+                               durante l'orario. Si apre una finestra da amministratore che
+                               installa da sola il database (PostgreSQL, serve Internet) e chiede
+                               il nome e il PIN del primo amministratore (o la cartella del
+                               trasloco, vedi sotto). Da allora il server parte
+                               all'accensione del PC, e la gestione si apre da sola.
+                               Chiede poi se su questo PC si vende anche: con S c'e' anche la
+                               cassa (una cassa con Windows 10/11 puo' fare da server).
+     3  UFFICIO senza server   solo la gestione; il server e' su un altro PC
+     4  TUTTI E DUE            cassa e gestione, senza server (chiede se avviare la cassa
+                               all'accensione)
+   Reinstallando, Invio ripropone la scelta della volta prima.
+
+PROGRAMMA DI INSTALLAZIONE CON LE FINESTRE
+Accanto allo zip c'e' MondoDelRisparmio-Setup-<versione>.exe: fa le stesse cose di Installa.bat,
+con le finestre (che PC e', amministratore, trasloco, backup). Basta uno dei due.
+
+UTENTI: NOME, PIN E RUOLO
+Gli stessi nome e PIN valgono in gestione, in cassa (si tocca il proprio nome) e sul palmare. Si
+creano, si cambiano e si eliminano in gestione, scheda Operatori. Una cassa nuova si collega dal
+suo PC, al primo avvio, con nome e PIN di un amministratore; si elimina dalla stessa scheda.
+Nella gestione si entra a ogni apertura. PIN dimenticato (o server installato con una versione fino
+alla 0.4.5, che usava la password): sul PC del server, menu Start > Mondo del Risparmio >
+"PIN della gestione".
+
+TRASLOCO DEL SERVER SU UN ALTRO PC
+1. Sul PC vecchio: menu Start > Mondo del Risparmio > "Trasloco - esporta il server", scegliere la
+   chiavetta. Prima fare la chiusura Z sulle casse.
+2. Sul PC nuovo: programma di installazione, ruolo UFFICIO con il SERVER, "Trasloco da un altro PC",
+   scegliere la cartella MDR-trasloco-... sulla chiavetta (con Installa.bat: scelta 2, poi indicare
+   la cartella alla domanda sul trasloco).
+3. Il PC vecchio: reinstallarlo come CASSA (scelta 1).
+Dati, utenti e chiavi passano tutti: le casse ritrovano il server nuovo da sole, senza toccarle.
+La chiavetta contiene i dati del negozio: tenerla al sicuro e cancellare la cartella dopo.
+
+CASSA E GESTIONE TROVANO IL SERVER DA SOLE
+Alla prima apertura il programma cerca il server nella rete del negozio ("Cerca il server").
+Se non lo trova (server spento, rete diversa) si scrive l'indirizzo del PC del server nel campo
+"Indirizzo del server", es. 192.168.1.10, e si preme "Collega": la chiave la chiede da solo.
+Se poi il PC del server cambia indirizzo, la cassa lo ritrova da sola entro un paio di minuti.
+Il PC del server deve essere acceso, con la rete impostata come "Privata" (l'installazione lo controlla).
 
 Vengono creati:
-   - sul desktop: "Cassa Mondo del Risparmio" (a schermo intero) e "Gestione Mondo del Risparmio"
-   - nel menu Start, cartella "Mondo del Risparmio": Cassa, Cassa (in finestra), Gestione, Disinstalla
+   - sul desktop: "Cassa Mondo del Risparmio" (a schermo intero) e/o "Gestione Mondo del Risparmio"
+   - nel menu Start, cartella "Mondo del Risparmio": Cassa, Cassa (in finestra) e/o Gestione, Disinstalla
 
 Se Windows mostra "Windows ha protetto il PC": "Ulteriori informazioni" > "Esegui comunque".
+Per evitarlo: prima di estrarre, tasto destro sullo zip > Proprieta' > spuntare "Sblocca" > OK.
+I programmi installati vengono comunque sbloccati da Installa.bat: aprendoli l'avviso non compare.
 
 AGGIORNARE
-Di solito non serve fare niente: cassa e gestione controllano da sole ogni 4 ore se c'e' una versione
-nuova (serve internet), la scarica e la installa alla prossima accensione. Si puo' anche:
-   - Impostazioni > Aggiornamenti > "Controlla ora" e poi "Installa e riavvia"
-   - rispondere Si' alla domanda che compare dopo la chiusura Z
+Cassa e gestione controllano da sole ogni 4 ore se c'e' una versione nuova (serve internet) e la
+scaricano. Quando e' pronta in basso compare un tasto blu.
+   1. Sul PC del server: aprire la gestione e toccare "Aggiorna tutto alla versione ...". Fa una copia
+      dei dati, poi aggiorna il server e i programmi (qualche minuto; se Windows chiede il permesso,
+      toccare Si'). Se il server non si aggiorna, tutto resta com'era e un avviso dice perche'.
+   2. Le casse e gli altri PC si aggiornano da soli alla prossima accensione, ma solo dopo il server.
+      Per farlo subito: tasto blu in basso, o rispondere Si' alla domanda dopo la chiusura Z.
 Se la nuova versione non parte, torna da sola quella di prima (registro in
 %LOCALAPPDATA%\Mondo del Risparmio\mdr-cassa\aggiornamento.log).
 
@@ -39,16 +85,19 @@ Scheda Impostazioni > "Esci dal programma" (oppure Alt+F4 con la tastiera).
 
 SE UNA CASSA SI GUASTA
 Su un altro PC aprire "Cassa (in finestra)" dal menu Start, scheda Impostazioni:
-   - Terminale: il codice della cassa guasta (es. CASSA1)
-   - Registratore: "Rete" e l'indirizzo IP del registratore
-Salvare e vendere. Una cassa alla volta per registratore.
+   - "Collega la cassa...": la cassa guasta (es. CASSA1), nome e PIN di un amministratore e la
+     spunta "Questo PC prende il posto di quello di prima"
+   - Registratore: "Rete" e l'indirizzo IP del registratore, poi Salva
+Poi si vende. Una cassa alla volta per registratore.
 
 PROVA DEL REGISTRATORE
 Doppio clic su  ProvaRegistratore.bat  (nello zip estratto o nella cartella del programma):
 si apre una finestra. Scrivere l'indirizzo IP del registratore e scegliere le prove:
-   - senza scontrini (anche col registratore in servizio): letture, stampa non fiscale, cassetto;
-   - documenti fiscali di prova: SOLO col tecnico, in modalita' addestramento. Se il
-     registratore non e' in addestramento il programma si ferma da solo.
+   - senza scontrini (anche col registratore in servizio): letture, stampa non fiscale, cassetto,
+     e il controllo per reso e annullo: si scrive uno scontrino gia' fatto e il registratore dice
+     se lo conosce, senza annullare niente;
+   - documenti fiscali di prova: (sotto "Avanzate") SOLO con un registratore in
+     addestramento, mai con uno gia' in servizio. Se non e' in addestramento il programma si ferma da solo.
 Il registro della prova e' in Documenti\prova-rt (pulsante "Apri cartella del registro").
 
 DOVE SONO I DATI

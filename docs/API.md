@@ -110,27 +110,35 @@ gestione la chiede agli indirizzi della rete locale ("Cerca il server") o all'in
 mano, così nessuno copia la chiave. La `ANON_KEY` è pubblica per costruzione: i dati li proteggono
 login e RLS. Sul Supabase self-hosted (Kong) non c'è: lì la chiave si copia da `chiavi.txt`.
 
-**Account con nome breve**: i client aggiungono `@negozio.lan` a un nome senza `@` (`cassa1` →
-`cassa1@negozio.lan`, `ClientServer::emailAccount`, `emailAccount` del palmare); il server riceve
-sempre l'email completa.
-
 ### Due modi di collegarsi
 
 | Chi | Login | Ruolo sul server | Operatore delle vendite |
 |---|---|---|---|
-| **Cassa** (consigliato) | account del terminale (`cassa1@negozio.lan`), sempre collegato | `cassiere` | da codice + PIN, nel campo `operatore_id` |
-| PC ufficio, palmare, cassa di emergenza | email + password dell'operatore | il suo ruolo | l'operatore collegato |
+| **Cassa** | account del PC, creato da [`collega_cassa`](#collega_cassa) e sempre collegato: nessuno lo vede né lo scrive | `cassiere` | da nome + PIN, nel campo `operatore_id` |
+| **Gestione e palmare** (dalla 0.4.7) | nome + PIN dell'operatore (`grant_type=pin`) | il suo ruolo | l'operatore collegato |
 
-L'account del terminale è collegato a `terminali.utente_id` (lo configura l'amministratore,
-vedi `infra/supabase/README.md`). Disattivando il terminale l'account smette di funzionare.
+L'account del terminale è collegato a `terminali.utente_id` (lo fa `collega_cassa`).
+Eliminando la cassa l'account sparisce e il suo PC non si collega più.
 
 ### Login (entrambi i casi)
 
 ```bash
 curl -X POST 'http://<ip-server>:8000/auth/v1/token?grant_type=password' \
   -H 'apikey: <ANON_KEY>' -H 'Content-Type: application/json' \
-  -d '{"email": "cassa1@negozio.lan", "password": "..."}'
+  -d '{"email": "<email di collega_cassa>", "password": "<password di collega_cassa>"}'
 ```
+
+Gestione, con nome e PIN (solo server nativo su Windows, `accesso.token_pin`):
+
+```bash
+curl -X POST 'http://<ip-server>:8000/auth/v1/token?grant_type=pin' \
+  -H 'apikey: <ANON_KEY>' -H 'Content-Type: application/json' \
+  -d '{"nome": "mario", "pin": "1234"}'
+```
+
+`nome` è il nome dell'operatore, senza badare a maiuscole e spazi ai lati (o il vecchio nome utente, per
+chi c'era prima della 0.4.7). La risposta ha anche `user.nome`. Entrano tutti i ruoli; la gestione rifiuta
+da sé il `cassiere`. Errori: 400 `Nome o PIN non corretti`; 429 dopo 5 PIN sbagliati in 15 minuti.
 
 Risposta (campi utili): `access_token` (JWT, scade dopo `expires_in` secondi, di norma 3600),
 `refresh_token`, `user.id`.
@@ -357,7 +365,7 @@ le vendite ricevute dal server con la stessa matricola e lo stesso azzeramento.
 | Colonna | Note |
 |---|---|
 | `chiusura_id`, `terminale_id`, `rt_matricola`, `rt_azzeramento`, `data_ora` | |
-| `totale_rt` / `totale_server` / `differenza` | corrispettivi: vendite completate − resi (annullate escluse) |
+| `totale_rt` / `totale_server` / `differenza` | corrispettivi: vendite − annulli − resi; un annullo conta nella giornata in cui è uscito |
 | `vendite_rt` / `vendite_server` | vendite lorde, annullate comprese |
 | `resi_rt` / `resi_server`, `annulli_rt` / `annulli_server` | |
 | `documenti_rt` / `documenti_server` | documenti commerciali di vendita |
@@ -375,6 +383,29 @@ curl 'http://<ip-server>:8000/rest/v1/v_riconciliazione_chiusure?quadra=is.false
 ```
 
 <a id="report"></a>
+### Gestione: `incassi_mensili`, `merce_ferma`, `cerca_ovunque`
+
+Migrazione `20261229180000_confronto_ferma_cerca.sql`. Solo lettura.
+
+| RPC | Chi | Risposta |
+|---|---|---|
+| `incassi_mensili(p_oggi?)` | amministratore, responsabile | `oggi`, `dal`, `mesi` [{`anno`, `mese`, `incasso`, `scontrini`}], `finora` [{`anno`, `incasso`, `scontrini`, `mese_finora`}] fino allo stesso giorno di `oggi` (di norma oggi, o l'ultima vendita se è prima) |
+| `merce_ferma(p_mesi = 6, p_limite = 2000)` | amministratore, responsabile | `articoli`, `valore`, `senza_costo`, `storico_dal`, `righe` (attivi, in giacenza, né venduti né arrivati da `p_mesi` mesi) |
+| `cerca_ovunque(p_testo, p_limite = 6)` | anche magazziniere (solo `articoli`) | `articoli`, `clienti`, `fornitori`, `fatture`, `scontrini` |
+
+### Gestione: `giacenze_da_controllare`, `guadagno`, `andamento_articolo`
+
+Migrazione `20261229200000_giacenze_guadagno_andamento.sql`. Solo lettura.
+
+| RPC | Chi | Risposta |
+|---|---|---|
+| `giacenze_da_controllare(p_limite = 300)` | anche magazziniere | `articoli` (quanti attivi sotto zero), `righe` dai più venduti nell'ultimo anno. La conta si registra con `rettifica_inventario` |
+| `guadagno(p_dal, p_al, p_limite = 1000)` | amministratore, responsabile | `totale`, `mesi`, `reparti`, `articoli_venduti`, `in_perdita` {`articoli`, `importo`}, `articoli`, `scarsi` (margine sotto il 10%). `netto` − `costo` = `guadagno`; `senza_costo` (IVA inclusa) è fuori dal conto |
+| `andamento_articolo(p_articolo_id, p_oggi?)` | anche magazziniere | `mesi` (ultimi 12), `anni`, `arrivi` (ultimi 5) |
+
+`v_costi_articoli`: costo netto di ogni articolo nel tempo, da `articoli_prezzi`. Prima del primo costo
+conosciuto vale quello, anche per le vendite importate.
+
 ### Report: `v_incassi`, `v_venduto_reparto_iva`, `v_venduto_articoli`
 
 Solo vendite completate; annullate escluse; resi in negativo. `giorno` è il giorno di Roma.
@@ -449,7 +480,7 @@ niente.
 | Funzione | Ruoli | Restituisce |
 |---|---|---|
 | [`registra_vendita(p)`](#registra_vendita) | amministratore, responsabile, cassiere | uuid vendita |
-| [`annulla_vendita(p_vendita_id, p_operatore_id?)`](#annulla_vendita) | amministratore, responsabile, cassiere | niente |
+| [`annulla_vendita(p_vendita_id, p_operatore_id?, p_rt_azzeramento?)`](#annulla_vendita) | amministratore, responsabile, cassiere | niente |
 | [`registra_chiusura(p)`](#registra_chiusura) | amministratore, responsabile, cassiere | uuid chiusura |
 | [`carico_magazzino(p)`](#carico_magazzino) | amministratore, responsabile, magazziniere | uuid documento |
 | [`rettifica_inventario(p_articolo_id, p_quantita_contata, p_note?)`](#rettifica_inventario) | amministratore, responsabile, magazziniere | differenza (millesimi) |
@@ -572,6 +603,10 @@ curl -X POST 'http://<ip-server>:8000/rest/v1/rpc/annulla_vendita' \
   -H 'Content-Type: application/json' \
   -d '{"p_vendita_id": "6d0b2c7e-2f61-4b8e-9a51-7a4c1f0e9b21", "p_operatore_id": "a3b1…"}'
 ```
+
+`p_rt_azzeramento` facoltativo: l'azzeramento in cui è uscito l'annullo, da mandare solo se la vendita
+è di prima dell'ultima chiusura Z. Il registratore conta l'annullo nella giornata in cui si fa, e così
+quadrano sia la chiusura vecchia sia quella nuova.
 
 `p_operatore_id` facoltativo (default: l'operatore collegato; con l'account di un terminale
 indicarlo). Risposta: `204` senza corpo (come tutte le RPC che non restituiscono nulla).
@@ -911,6 +946,58 @@ Errori: `42501`; `P0001` `Si rigenera solo una fattura in errore o scartata (sta
 `{"p_documento_id": "…"}` → l'XML FatturaPA del documento (stringa), per anteprima o stampa
 di cortesia. Quello inviato è in `fatture_sdi.xml`.
 
+<a id="configurazione_sdi"></a>
+### Collegamento con Aruba o Openapi: `stato_sdi`, `salva_configurazione_sdi`, `rimuovi_configurazione_sdi`
+
+Migrazione `20261217000000_configurazione_sdi.sql`. Il token Openapi del connettore SDI si salva
+dalla gestione (scheda Fatture, "Collega le fatture"): la gestione lo crea su Openapi con email e
+APIKey dell'account (l'APIKey non arriva mai al server) e lo salva qui. Il token non si rilegge:
+`stato_sdi` ne restituisce solo le ultime 4 lettere.
+
+- `POST /rest/v1/rpc/stato_sdi` `{}` (amministratore, responsabile) → `collegato`, `ambiente`
+  (`prova`/`produzione`), `token` (`…ABCD`), `scadenza`, `account`, `aggiornata_at`, `aggiornata_da`,
+  `partita_iva`, `connettore` (`ultimo_ciclo`, `esito`, `messaggio`, `url`, `fonte`: `gestione`,
+  `server` o `nessuna`; `null` se il connettore non ha mai girato), `in_attesa` (fatture da inviare),
+  `avvisi` (frasi pronte da mostrare: non collegato, modalità prova, token in scadenza o scaduto,
+  connettore fermo da più di 15 minuti o con errore, fatture ferme da più di 2 ore).
+- `POST /rest/v1/rpc/salva_configurazione_sdi` `{"p": {"token": "…", "ambiente": "prova",
+  "scadenza": "2027-12-17T10:00:00Z", "account": "email"}}` (solo amministratore) → come `stato_sdi`.
+  Errori `22023`: `Token Openapi non valido…`, `Ambiente non valido`, `Scadenza del token non valida`.
+- `POST /rest/v1/rpc/rimuovi_configurazione_sdi` `{}` (solo amministratore) → come `stato_sdi`.
+
+**Aruba** (migrazione `20261230100000_fatture_aruba.sql`): `salva_configurazione_sdi` accetta anche
+`"fornitore"`: `openapi` (predefinito), `aruba` (con `utente`, `password`, `ambiente`; password vuota = quella già
+salvata per lo stesso utente e ambiente) o `aruba_manuale` (nient'altro). `stato_sdi` aggiunge `fornitore` e
+`utente`; la password non si rilegge mai. Con una fattura in `invio_in_corso` il servizio non si cambia.
+
+- `POST /rest/v1/rpc/segna_fattura_aruba` `{"p_documento_id": "…", "p_esito": "caricata", "p_messaggio": null}`
+  (amministratore, responsabile; solo con `aruba_manuale`). Esiti: `caricata`, `consegnata`, `scartata`,
+  `da_caricare`. Restituisce il nuovo stato.
+- `POST /rest/v1/rpc/importa_fattura_passiva` `{"p_xml": "…", "p_nome_file": "IT…_00001.xml",
+  "p_solo_controllo": true}` (amministratore, responsabile): fattura di un fornitore da un file. Con
+  `p_solo_controllo` non registra niente. `esito`: `nuova` (solo controllo: `fornitore`, `partita_iva`,
+  `tipo_documento`, `numero`, `data`, `totale`), `importata` (`id`, `righe`; negativo = righe non leggibili),
+  `gia_presente` o `scartata` (`motivo`). Importata, compare in `v_fatture_passive_da_caricare`.
+
+Il connettore (service_role) usa `sdi_configurazione()` e `sdi_registra_ciclo(...)`; con Aruba anche
+`sdi_passive_mancanti` e `sdi_registra_passiva_file`.
+
+<a id="fatture_storiche"></a>
+### Archivio fatture storiche: `v_fatture_storiche`, `importa_fattura_storica`, `fattura_storica_xml`
+
+Migrazione `20261224000000_fatture_storiche.sql`. Fatture elettroniche precedenti al gestionale
+(Aruba, SystemApp), solo consultazione; amministratore e responsabile.
+
+- `GET /rest/v1/v_fatture_storiche` → `id`, `direzione` (`emessa`, `ricevuta`, `altro`: confronto con
+  `impostazioni.partita_iva`), `tipo_documento`, `numero`, `data`, `cedente_id`, `cedente`,
+  `cessionario_id`, `cessionario`, `controparte`, `imponibile`, `imposta`, `totale` (centesimi),
+  `divisa`, `nome_file`, `fonte` (`aruba`, `systemapp`, `altro`), `importata_at`. Senza l'XML.
+- `POST /rest/v1/rpc/importa_fattura_storica` `{"p_xml": "<FatturaElettronica…>", "p_nome_file": "…",
+  "p_fonte": "aruba"}` → `{"esito": "importata"|"gia_presente"|"scartata", "motivo", "id", "numero",
+  "data", "direzione"}`. L'XML va già decodificato (la gestione estrae i `.p7m` e sistema
+  l'encoding); un file che non è una fattura torna `scartata`, senza errore.
+- `POST /rest/v1/rpc/fattura_storica_xml` `{"p_id": "…"}` → l'XML (stringa). `P0002` se non c'è.
+
 <a id="imposta_pin"></a>
 ### `imposta_pin`
 
@@ -920,24 +1007,41 @@ operatore collegato con il proprio login può cambiare il suo. PIN di 4-8 cifre.
 Errori: `42501`; `P0001` `Il PIN deve avere da 4 a 8 cifre`, `Operatore <id> inesistente`.
 
 <a id="verifica_pin"></a>
-### `crea_utente`, `cambia_password`, `email_operatori`
+### `crea_utente`, `modifica_utente`, `elimina_utente`
 
-Utenti creati dalla gestione (scheda Operatori → *Nuovo utente*), senza Supabase Studio. Solo
-amministratore (migrazione `20261017000100_utenti.sql`). Il negozio è familiare: di solito un solo
-amministratore per tutti.
+Un utente è **nome, PIN e ruolo** (migrazione `20261229120000_nome_pin_ruolo.sql`): niente email, password
+o codici. Solo amministratore.
 
 ```
-POST /rest/v1/rpc/crea_utente   { "p": { "email": "mario@negozio.lan", "password": "almeno6",
-    "nome": "Mario", "ruolo": "amministratore", "codice": "10", "pin": "1234" } }   → uuid
-POST /rest/v1/rpc/cambia_password   { "p_utente_id": "<uuid>", "p_password": "..." }
-POST /rest/v1/rpc/email_operatori   {}   → [{ id, email }]   (vuoto per chi non è amministratore)
+POST /rest/v1/rpc/crea_utente      { "p": { "nome": "Mario", "pin": "1234", "ruolo": "cassiere" } }   → uuid
+POST /rest/v1/rpc/modifica_utente  { "p": { "id": "<uuid>", "nome": "Mario R.", "ruolo": "responsabile", "attivo": true } }
+POST /rest/v1/rpc/elimina_utente   { "p_id": "<uuid>" }
 ```
 
-`ruolo` predefinito `amministratore`; `codice` e `pin` facoltativi (alla cassa). L'utente si scrive
-in `auth.users`/`auth.identities` come lo crea GoTrue (bcrypt, email confermata, token vuoti):
-provato il 17/10/2026 su Supabase self-hosted (GoTrue 2.196) con accesso, ruolo e PIN.
-Errori: `Email non valida`, `almeno 6 caratteri`, `Esiste già un utente …`, `Codice cassa … già usato`,
-`Ruolo non valido`.
+`modifica_utente` cambia solo i campi indicati; il PIN si cambia con `imposta_pin`. Il nome è uno solo per
+negozio (senza badare a maiuscole e spazi). `elimina_utente` toglie accesso e PIN e nasconde l'utente
+(`operatori.eliminato`, `attivo = false`): la riga resta per le vendite già fatte e le casse lo tolgono alla
+sincronizzazione. Gli elenchi filtrano `eliminato=is.false`.
+Errori `P0001`: `Nome mancante`, `Esiste già un utente …`, `Il PIN deve avere da 4 a 8 cifre`, `Ruolo non
+valido`, `È l'unico amministratore …`, `Non si può eliminare l'utente con cui si è entrati`.
+
+<a id="collega_cassa"></a>
+### `collega_cassa`, `elimina_cassa`, `casse_con_account`
+
+Solo amministratore. `collega_cassa` la chiama il programma della cassa (prima installazione, Impostazioni →
+*Collega la cassa…*) dopo l'accesso di un amministratore.
+
+```
+POST /rest/v1/rpc/collega_cassa  { "p": { "codice": "CASSA2", "descrizione": "", "sostituisci": false } }
+     → { "email": "...", "password": "..." }   account nuovo del PC, da usare subito con grant_type=password
+POST /rest/v1/rpc/elimina_cassa  { "p_codice": "CASSA2" }
+POST /rest/v1/rpc/casse_con_account  {}   → [{ id, descrizione, collegata, attivo, ultimo_contatto }]
+```
+
+La password è casuale: il programma la usa e la butta, tenendo solo il `refresh_token`. Cassa già collegata a
+un PC: errore con `code` **`MDRC1`**, a meno di `"sostituisci": true` (il PC di prima non entra più).
+`elimina_cassa` cancella la cassa mai usata; con vendite o chiusure resta nascosta (`terminali.eliminata`)
+e si può ricollegare.
 
 ### `verifica_pin`
 
@@ -1181,7 +1285,7 @@ vengono ritrasmessi).
 
 1. **Avvio**: login con l'account del terminale, `ruolo_corrente` + `terminale_corrente`,
    sincronizzazione di `v_articoli_cassa` e `v_operatori_cassa`, sottoscrizione Realtime.
-2. **Operatore**: codice + PIN verificati sulla copia locale.
+2. **Operatore**: nome (scelto dall'elenco) + PIN verificati sulla copia locale.
 3. **Vendita**: scontrino sul registratore → salvataggio in SQLite con UUID, `operatore_id` e
    dati RT → invio a `registra_vendita`. In caso di errore ritentabile resta in coda.
 4. **Coda**: invio in ordine di creazione; un annullo parte solo dopo la sua vendita.
@@ -1252,7 +1356,7 @@ client non vedono. Le fatture passive dei fornitori arrivano in `fatture_passive
 | 7 | Stesso UUID con dati diversi ignorato | **Risolto**: errore |
 | 8 | Carico senza righe con errore tecnico | **Risolto** |
 | 9 | I resi non verificano la vendita di origine né le quantità già rese | **Gestito**: accettati (sono già fiscali) e segnalati in `v_resi_da_verificare` |
-| 10 | `verifica_pin` senza limite di tentativi | **Non serve** (5/11/2026): le casse ricevono già sale e hash dei PIN (`v_operatori_cassa`) per lavorare offline, quindi chi ha l'account di una cassa può provare i PIN sul proprio PC senza passare dal server; un limite qui non proteggerebbe nulla e nessun client usa `verifica_pin`. Il PIN identifica l'operatore su una cassa già autenticata, non è una password: la protezione vera è l'account del terminale (login bloccato dopo 10 errori) |
+| 10 | `verifica_pin` senza limite di tentativi | **Non serve** (5/11/2026): le casse ricevono già sale e hash dei PIN (`v_operatori_cassa`) per lavorare offline, quindi chi ha l'account di una cassa può provare i PIN sul proprio PC senza passare dal server; un limite qui non proteggerebbe nulla e nessun client usa `verifica_pin`. Il PIN identifica l'operatore su una cassa già autenticata, non è una password: la protezione vera è l'account del terminale (login bloccato dopo 10 errori). **Dal 29/12/2026** il PIN apre anche la gestione (`grant_type=pin`, bloccato dopo 5 errori): resta vero che chi ha l'account di una cassa può ricavare i PIN dagli hash, quindi quell'account va tenuto riservato |
 | 11 | Imposta di bollo (2 € su fatture esenti/non imponibili oltre 77,47 €) | **Risolto**: sempre dichiarata; addebito al cliente con `impostazioni.addebita_bollo` (default no) |
 | 12 | Fatture passive: XML, righe e carico in magazzino | **Risolto** (9/10/2026): [Carichi dalle fatture passive](#carichi-passive) |
 | 13 | Verifica sul servizio vero | **Fatto in sandbox** (8/10/2026): TD01, privato con bollo/esente e TD04 generate dal database, inviate dal connettore e consegnate (`DELIVERED`). In produzione serve la partita IVA vera |
@@ -1342,7 +1446,7 @@ Cose che il client deve fare perché il contratto funzioni. Il backend non tocca
 
 1. Totale di riga con la stessa formula del server (vedi [Convenzioni](#convenzioni)).
 2. Dopo il login `ruolo_corrente` (+ `terminale_corrente` in cassa); bloccare l'uso se `null`.
-3. Cassa: login con l'account del terminale; identificazione dell'operatore con codice + PIN
+3. Cassa: login con l'account del terminale; identificazione dell'operatore con nome + PIN
    su `v_operatori_cassa` in SQLite (formula in [Accesso](#accesso)); `operatore_id` in ogni
    vendita, annullo e chiusura.
 4. Sincronizzazione di `v_articoli_cassa` e `v_operatori_cassa` a pagine con `gte` sul

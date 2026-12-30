@@ -101,10 +101,11 @@ stessa matricola e lo stesso azzeramento (`v_riconciliazione_chiusure`).
 
 **Fatture elettroniche.** `emetti_fattura` numera la fattura, scorpora l'IVA dai prezzi
 IVA inclusa (il totale resta quello dello scontrino) e genera l'XML FatturaPA nel database.
-Un connettore sul server (`infra/connettore-sdi`) lo invia allo SDI tramite Openapi e
+Un connettore sul server (`infra/connettore-sdi`) lo invia allo SDI tramite Openapi o Aruba e
 riporta lo stato; il server non è esposto a Internet, quindi il connettore interroga
 Openapi invece di ricevere webhook. Il token Openapi sta solo sul server. Lo stesso
-connettore scarica le fatture passive dei fornitori.
+connettore scarica le fatture passive dei fornitori. Con un account Aruba base (senza web service)
+i file si caricano e si scaricano a mano dal sito, e la gestione li prepara e li importa.
 
 Il contratto completo con i client (viste, RPC, payload, errori) è in [`API.md`](API.md).
 
@@ -133,8 +134,6 @@ L'account di un terminale (cassa) lavora con i permessi del cassiere.
 - ~~Invio delle fatture elettroniche allo SDI~~: Openapi (`infra/connettore-sdi`); manca la
   prova in sandbox con le credenziali del negozio.
 - Imposta di bollo: dichiarata sempre; addebitarla ai clienti? (`impostazioni.addebita_bollo`, ora no).
-- Etichette della bilancia (EAN con prefisso 2, peso o prezzo nel codice): la decodifica c'è
-  (`src/core/barcode.*`) ma la cassa non la usa; da fare se il negozio le usa.
 
 Fatti (17/11/2026): accesso per ruolo nella gestione (le schede si attivano secondo il ruolo),
 importazione da SystemApp (`docs/MIGRAZIONE_SYSTEMAPP.md`), fatture, carichi, inventario e report

@@ -3,15 +3,17 @@
 --
 -- Cassa, gestione e palmare chiamano /auth/v1/token come con Supabase; il gateway (Caddy) le
 -- manda qui:
---   ?grant_type=password       → accesso.token_password(email, password)
+--   ?grant_type=pin            → accesso.token_pin(nome, pin): le persone, in gestione e sul palmare
+--   ?grant_type=password       → accesso.token_password(email, password): solo i PC delle casse, con la
+--                                password casuale di collega_cassa (non la conosce nessuno)
 --   ?grant_type=refresh_token  → accesso.token_rinnovo(refresh_token)
 -- e la risposta è quella di GoTrue: access_token (JWT HS256 per PostgREST), token_type,
 -- expires_in, refresh_token, user {id, email}.
 --
--- Le password sono quelle di auth.users (bcrypt, scritte da crea_utente come fa GoTrue).
+-- Le password sono quelle di auth.users (bcrypt, come fa GoTrue).
 -- Sessioni di 30 giorni che si allungano a ogni rinnovo: il server si spegne la sera e le casse
 -- devono ritrovarsi collegate la mattina dopo. Il token di rinnovo vale una volta sola.
--- Dopo 10 tentativi sbagliati in 15 minuti lo stesso utente aspetta.
+-- Dopo 10 password sbagliate (5 PIN: sono molto più corti) in 15 minuti lo stesso utente aspetta.
 -- Gli errori non sono eccezioni: la funzione imposta response.status (PostgREST) e risponde come
 -- GoTrue {"error", "error_description"}, così il tentativo sbagliato resta registrato.
 --
@@ -121,6 +123,49 @@ begin
     return accesso.nuova_sessione(u.id, u.email);
 end $$;
 
+-- POST /auth/v1/token?grant_type=pin  {"nome", "pin"}: una persona, in gestione o sul palmare.
+-- nome = il nome dell'operatore, se è uno solo a chiamarsi così, oppure il vecchio nome utente
+-- ("mario" di mario@negozio.lan). Il PIN è quello della cassa (operatori_pin). Cosa può
+-- fare lo decide il ruolo (RLS e funzioni). In "user" c'è anche il nome, da mostrare.
+create or replace function accesso.token_pin(nome text, pin text) returns json
+language plpgsql volatile security definer set search_path = pg_catalog, extensions as $$
+declare
+    v_nome    text := lower(trim(coalesce(nome, '')));
+    v_account text := case when position('@' in v_nome) > 0 then v_nome else v_nome || '@negozio.lan' end;
+    v_id      uuid;
+    v_email   text;
+    v_chiave  text;
+    v_giusto  boolean;
+begin
+    select u.id, u.email into v_id, v_email
+      from auth.users u join public.operatori o on o.id = u.id
+     where lower(u.email) = v_account;
+    if v_id is null and (select count(*) from public.operatori o where o.attivo and lower(trim(o.nome)) = v_nome) = 1 then
+        select u.id, u.email into v_id, v_email
+          from auth.users u join public.operatori o on o.id = u.id
+         where o.attivo and lower(trim(o.nome)) = v_nome;
+    end if;
+
+    -- Uno alla volta per utente: tante richieste insieme non devono scavalcare il limite
+    v_chiave := 'pin:' || coalesce(lower(v_email), v_nome);
+    perform pg_advisory_xact_lock(hashtext(v_chiave));
+    if (select count(*) from accesso.tentativi t where t.email = v_chiave and t.quando > now() - interval '15 minutes') >= 5 then
+        return accesso.errore(429, 'over_request_rate_limit', 'Troppi PIN sbagliati: riprovare tra 15 minuti');
+    end if;
+
+    select true into v_giusto
+      from public.operatori o join public.operatori_pin p on p.operatore_id = o.id
+     where o.id = v_id and o.attivo and p.hash = public.calcola_hash_pin(p.sale, coalesce(token_pin.pin, ''));
+    if v_giusto is null then
+        insert into accesso.tentativi (email) values (v_chiave);
+        return accesso.errore(400, 'invalid_grant', 'Nome o PIN non corretti');
+    end if;
+    delete from accesso.tentativi t where t.email = v_chiave or t.quando < now() - interval '1 day';
+    update auth.users set last_sign_in_at = now() where id = v_id;
+    return jsonb_set(accesso.nuova_sessione(v_id, v_email)::jsonb, '{user,nome}',
+                     (select to_jsonb(o.nome) from public.operatori o where o.id = v_id))::json;
+end $$;
+
 -- POST /auth/v1/token?grant_type=refresh_token  {"refresh_token"}
 create or replace function accesso.token_rinnovo(refresh_token text) returns json
 language plpgsql volatile security definer set search_path = pg_catalog, extensions as $$
@@ -138,6 +183,9 @@ begin
     if v_email is null then
         return accesso.errore(400, 'invalid_grant', 'Utente inesistente: accedere di nuovo');
     end if;
+    if exists (select 1 from public.operatori o where o.id = s.user_id and not o.attivo) then
+        return accesso.errore(400, 'invalid_grant', 'Utente eliminato o disattivato');
+    end if;
     delete from accesso.sessioni where scade_at < now();
     return accesso.nuova_sessione(s.user_id, v_email, s.id);
 end $$;
@@ -149,41 +197,85 @@ language sql volatile security definer set search_path = pg_catalog as $$
     select count(*)::int from r
 $$;
 
+-- PIN come public.imposta_pin, senza controllo del ruolo: solo per le due funzioni qui sotto
+create or replace function accesso.scrivi_pin(p_operatore_id uuid, p_pin text) returns void
+language sql volatile security definer set search_path = public, pg_temp as $$
+    insert into operatori_pin (operatore_id, sale, hash)
+    select p_operatore_id, s.sale, calcola_hash_pin(s.sale, p_pin)
+      from (select replace(gen_random_uuid()::text, '-', '') as sale) s
+    on conflict (operatore_id) do update set sale = excluded.sale, hash = excluded.hash, updated_at = now()
+$$;
+
 -- Primo amministratore di un server nuovo (installa_server.ps1 -Amministratore): dalla gestione
--- non si entra finché non c'è. Come crea_utente, ma solo se non esiste già un amministratore
--- attivo; gli altri utenti si creano dalla scheda Operatori della gestione.
-create or replace function accesso.crea_primo_amministratore(p_email text, p_password text, p_nome text default 'Amministratore')
-returns uuid
+-- non si entra finché non c'è. Come crea_utente (nome e PIN), ma solo se non esiste già un
+-- amministratore attivo; gli altri utenti si creano dalla scheda Operatori della gestione.
+-- (drop: fino alla 0.4.6 si passava anche l'email)
+drop function if exists accesso.crea_primo_amministratore(text, text, text);
+create or replace function accesso.crea_primo_amministratore(p_nome text, p_pin text) returns uuid
 language plpgsql volatile security definer set search_path = public, extensions, pg_temp as $$
 declare
     v_id uuid := gen_random_uuid();
-    v_email text := lower(trim(coalesce(p_email, '')));
+    v_email text := v_id::text || '@negozio.lan';
+    v_nome text;
 begin
     if exists (select 1 from operatori where ruolo = 'amministratore' and attivo) then
         raise exception 'Esiste già un amministratore: gli altri utenti si creano dalla gestione (scheda Operatori)';
     end if;
-    if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
-        raise exception 'Email non valida: %', v_email;
-    end if;
-    if length(coalesce(p_password, '')) < 8 then
-        raise exception 'La password dell''amministratore deve avere almeno 8 caratteri';
-    end if;
-    if exists (select 1 from auth.users where lower(email) = v_email) then
-        raise exception 'Esiste già un utente %', v_email;
+    v_nome := controlla_nome_utente(p_nome);
+    if coalesce(p_pin, '') !~ '^[0-9]{4,8}$' then
+        raise exception 'Il PIN deve avere da 4 a 8 cifre';
     end if;
     insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
                             confirmation_token, recovery_token, email_change_token_new, email_change,
                             raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
     values ('00000000-0000-0000-0000-000000000000', v_id, 'authenticated', 'authenticated', v_email,
-            extensions.crypt(p_password, extensions.gen_salt('bf')), now(), '', '', '', '',
-            '{"provider": "email", "providers": ["email"]}', jsonb_build_object('nome', p_nome), now(), now());
+            '', now(), '', '', '', '',
+            '{"provider": "email", "providers": ["email"]}', jsonb_build_object('nome', v_nome), now(), now());
     insert into auth.identities (provider_id, user_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
     values (v_id::text, v_id,
             jsonb_build_object('sub', v_id::text, 'email', v_email, 'email_verified', true, 'phone_verified', false),
             'email', now(), now(), now());
-    insert into operatori (id, nome, ruolo) values (v_id, coalesce(nullif(trim(p_nome), ''), 'Amministratore'), 'amministratore');
+    insert into operatori (id, nome, ruolo) values (v_id, v_nome, 'amministratore');
+    perform accesso.scrivi_pin(v_id, p_pin);
     return v_id;
 end $$;
 
+-- PIN dimenticato (o mai avuto: amministratori creati fino alla 0.4.5) quando in gestione non entra
+-- più nessuno: lo lancia installazione/pin_gestione.ps1 sul PC del server, con i permessi di amministratore di
+-- Windows. Senza nome vale l'unico amministratore attivo. Restituisce il nome dell'operatore.
+create or replace function accesso.reimposta_pin(p_nome text, p_pin text) returns text
+language plpgsql volatile security definer set search_path = public, extensions, pg_temp as $$
+declare
+    v_nome  text := lower(trim(coalesce(p_nome, '')));
+    v_id    uuid;
+    v_quanti int;
+begin
+    if coalesce(p_pin, '') !~ '^[0-9]{4,8}$' then
+        raise exception 'Il PIN deve avere da 4 a 8 cifre';
+    end if;
+    if v_nome = '' then
+        select count(*), (array_agg(id))[1] into v_quanti, v_id from operatori where ruolo = 'amministratore' and attivo;
+        if v_quanti <> 1 then
+            raise exception 'Gli amministratori non sono uno solo: scrivere il nome';
+        end if;
+    else
+        -- Stesso ordine di token_pin: prima il vecchio nome utente, poi il nome se è uno solo
+        select o.id into v_id from auth.users u join operatori o on o.id = u.id
+         where o.attivo and lower(u.email) = case when position('@' in v_nome) > 0 then v_nome else v_nome || '@negozio.lan' end;
+        if v_id is null then
+            select count(*), (array_agg(id))[1] into v_quanti, v_id from operatori where attivo and lower(trim(nome)) = v_nome;
+            if v_quanti <> 1 then
+                v_id := null;
+            end if;
+        end if;
+    end if;
+    if v_id is null then
+        raise exception 'Nessun utente attivo si chiama «%»', trim(p_nome);
+    end if;
+    perform accesso.scrivi_pin(v_id, p_pin);
+    delete from accesso.tentativi where email = (select 'pin:' || lower(u.email) from auth.users u where u.id = v_id);
+    return (select nome from operatori where id = v_id);
+end $$;
+
 revoke all on all functions in schema accesso from public, anon, authenticated;
-grant execute on function accesso.token_password(text, text), accesso.token_rinnovo(text) to anon, authenticated;
+grant execute on function accesso.token_password(text, text), accesso.token_pin(text, text), accesso.token_rinnovo(text) to anon, authenticated;

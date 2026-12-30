@@ -1,3 +1,4 @@
+#include "collegamentocassa.h"
 #include "dialogoprezzi.h"
 #include "dimostrativi.h"
 #include "finestragestione.h"
@@ -16,8 +17,22 @@
 #include "vistapromozioni.h"
 #include "riepilogocommercialista.h"
 #include "primainstallazione.h"
+#include "cercaovunque.h"
+#include "confrontoanni.h"
+#include "merceferma.h"
+#include "guadagnovendite.h"
+#include "andamentoarticolo.h"
+#include "dialogogiacenze.h"
 #include "stile.h"
+#include "tabellaserver.h"
+#include <QDir>
 #include "fintoserver.h"
+#include "openapi.h"
+#include "dialogoaruba.h"
+#include "archiviofatture.h"
+#include "dialogoarchiviofatture.h"
+#include "installazioneaggiornamento.h"
+#include "locale/aggiornatore.h"
 #include "locale/ricercaserver.h"
 #include <QApplication>
 #include <QHostAddress>
@@ -48,11 +63,17 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QVBoxLayout>
+#include <QComboBox>
+#include <QMenu>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSettings>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QMessageBox>
 #include <QtTest>
 
 using namespace mdr;
@@ -71,6 +92,62 @@ private slots:
     {
         QApplication::setStyle(QStringLiteral("Fusion"));
         applicaStile(TemaStile::Chiaro);
+    }
+
+    // Ogni stile si deve leggere: contrasto 4,5 a 1 (WCAG AA) fra le scritte e i loro sfondi
+    void stili_leggibili()
+    {
+        const auto luce = [](const QColor& c) {
+            const auto l = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * l(c.redF()) + 0.7152 * l(c.greenF()) + 0.0722 * l(c.blueF());
+        };
+        const auto contrasto = [&](const QColor& a, const QColor& b) {
+            const double x = luce(a), y = luce(b);
+            return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
+        };
+        QStringList male;
+        for (const auto t : tuttiITemi()) {
+            const auto& c = coloriStile(t);
+            QCOMPARE(temaDaChiave(chiaveTema(t)), t);
+            const QList<std::tuple<const char*, QColor, QColor>> coppie{
+                {"testo", c.testo, c.superficie}, {"testo su sfondo", c.testo, c.sfondo},
+                {"secondario", c.testoSecondario, c.superficie}, {"secondario su sfondo", c.testoSecondario, c.sfondo},
+                {"errore", c.pericolo, c.superficie}, {"bene", c.successo, c.superficie},
+                {"primario", c.primario, c.superficie}, {"su primario", c.testoSuPrimario, c.primario},
+                {"riga scelta", c.testo, c.primarioTenue}};
+            for (const auto& [nome, a, b] : coppie)
+                if (contrasto(a, b) < 4.5)
+                    male << QStringLiteral("%1/%2 %3").arg(nomeTema(t), QLatin1String(nome)).arg(contrasto(a, b), 0, 'f', 1);
+        }
+        QVERIFY2(male.isEmpty(), qPrintable(male.join(QStringLiteral(", "))));
+    }
+
+    // Impostazioni > Stile: vale subito e resta alla prossima apertura
+    void stile_scelto_nelle_impostazioni()
+    {
+        QTemporaryDir cartella;
+        const QString file = cartella.filePath("gestione.ini");
+        QCOMPARE(caricaTema(file), TemaStile::Chiaro);
+        ArchivioLocale archivio(QStringLiteral(":memory:"));
+        QVERIFY(archivio.apri());
+        FinestraGestione f(archivio, Impostazioni{}, file, QStringLiteral("test"));
+        QLabel avviso;
+        avviso.setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().pericolo.name()));
+        auto* tema = f.findChild<QComboBox*>("impostazioni_tema");
+        QVERIFY(tema);
+        QCOMPARE(tema->count(), tuttiITemi().size());
+        const int i = tema->findData(int(TemaStile::BluNotte));
+        tema->setCurrentIndex(i);
+        emit tema->activated(i);
+        QCOMPARE(temaAttuale(), TemaStile::BluNotte);
+        QCOMPARE(caricaTema(file), TemaStile::BluNotte);
+        QVERIFY(qApp->palette().color(QPalette::Window).lightness() < 60);
+        // Anche le scritte colorate già sullo schermo prendono il colore del nuovo stile
+        QVERIFY(avviso.styleSheet().contains(coloriStile(TemaStile::BluNotte).pericolo.name()));
+        Impostazioni{}.salva(file);   // salvare le altre impostazioni non tocca lo stile
+        QCOMPARE(caricaTema(file), TemaStile::BluNotte);
+        applicaStile(TemaStile::Chiaro);
+        QVERIFY(avviso.styleSheet().contains(coloriStile(TemaStile::Chiaro).pericolo.name()));
     }
 
     void ricarico_e_margine_come_systemapp()
@@ -130,9 +207,24 @@ private slots:
             "ripristino": null, "dimensione_database": 157286400, "vendite_in_ritardo": 0,
             "avvisi": ["Prova di ripristino da fare (almeno una al mese)"]})json").object());
         const QString server = c.findChild<QLabel*>("cruscotto_server")->text();
-        QVERIFY2(server.contains("11 MB") && server.contains("150 MB") && server.contains("prova di ripristino mai"), qPrintable(server));
-        QVERIFY(server.contains("da fare (almeno una al mese)"));
+        QVERIFY2(server.contains("11 MB") && server.contains("150 MB") && server.contains("controllo della copia mai"), qPrintable(server));
+        // Gli avvisi: parole semplici e un tasto ciascuno, i gravi per primi
+        c.mostraSdi(QJsonDocument::fromJson(R"json({"avvisi": ["Fatture elettroniche non collegate"]})json").object());
+        const auto testi = c.findChildren<QLabel*>("avviso_testo");
+        const auto tasti = c.findChildren<QPushButton*>("avviso_tasto");
+        QCOMPARE(testi.size(), 2);
+        QVERIFY(testi[0]->text().contains("Fatture elettroniche non collegate"));
+        QVERIFY(testi[1]->text().contains("Copia di sicurezza da controllare"));
         QSignalSpy apri(&c, &VistaCruscotto::apri);
+        tasti[0]->click();
+        QCOMPARE(apri.takeFirst().first().toString(), QStringLiteral("fatture"));
+        tasti[1]->click();
+        QVERIFY(apri.isEmpty());
+        auto* cosaFare = c.findChild<QMessageBox*>("cosa_fare");
+        QVERIFY(cosaFare && cosaFare->text().contains("Riavviare il PC del server"));
+        cosaFare->close();
+        c.mostraSdi({});
+        QCOMPARE(c.findChildren<QLabel*>("avviso_testo").size(), 1);
         c.findChild<QPushButton*>("da_fare_prezzi_da_rivedere")->click();
         QCOMPARE(apri.size(), 1);
         QCOMPARE(apri.first().first().toString(), QStringLiteral("prezzi"));
@@ -319,12 +411,102 @@ private slots:
         QVERIFY(m_finestra->findChildren<QPushButton*>("esporta_excel").size() >= 5);
     }
 
-    void account_col_nome_breve()
+    void nome_salvato_dalle_versioni_vecchie()
     {
-        QCOMPARE(ClientServer::emailAccount(QStringLiteral(" Mario ")), QStringLiteral("mario@negozio.lan"));
-        QCOMPARE(ClientServer::emailAccount(QStringLiteral("cassa1")), QStringLiteral("cassa1@negozio.lan"));
-        QCOMPARE(ClientServer::emailAccount(QStringLiteral("Mario.Rossi@Esempio.it")), QStringLiteral("Mario.Rossi@Esempio.it"));
-        QCOMPARE(ClientServer::emailAccount(QString()), QString());
+        QCOMPARE(ClientServer::nomeAccount(QStringLiteral("mario@negozio.lan")), QStringLiteral("mario"));
+        QCOMPARE(ClientServer::nomeAccount(QStringLiteral("Mario Rossi")), QStringLiteral("Mario Rossi"));
+        QCOMPARE(CollegamentoCassa::prossimaCassa({"CASSA1", "PC-UFFICIO", "cassa2"}), QStringLiteral("CASSA3"));
+        QVERIFY(CollegamentoCassa::codiceValido("CASSA1") && !CollegamentoCassa::codiceValido("CASSA 1"));
+    }
+
+    // Una cassa non passa a una versione più nuova del server; il PC del server aggiorna tutto insieme
+    void aggiornamento_solo_dopo_il_server()
+    {
+        QByteArray versione = R"(, "versione": "0.5.0")";
+        FintoServer finto;
+        finto.gestore = [&versione](const FintoServer::Richiesta&) -> FintoServer::Risposta {
+            return {200, R"({"servizio": "mondo-del-risparmio", "anon_key": "eyJfinta")" + versione + "}"};
+        };
+        impostaPcDelServer(false);
+        QString motivo;
+        QVERIFY(serverPronto("0.5.0", finto.url(), &motivo));
+        QVERIFY(serverPronto("0.4.9", finto.url(), &motivo));
+        QVERIFY(motivo.isEmpty());
+        QVERIFY(!serverPronto("0.5.1", finto.url(), &motivo));
+        QVERIFY2(motivo.contains("Aggiorna tutto"), qPrintable(motivo));
+        versione.clear();   // server fino alla 0.4.9: non dice la versione, è vecchio
+        QVERIFY(!serverPronto("0.5.0", finto.url(), &motivo));
+        QVERIFY(motivo.contains("Aggiorna tutto"));
+        QVERIFY(!serverPronto("0.5.0", QUrl("http://127.0.0.1:9"), &motivo));   // spento
+        QVERIFY2(motivo.contains("non risponde"), qPrintable(motivo));
+        QVERIFY(serverPronto("0.5.0", QUrl(), &motivo));   // postazione di prova senza server
+        impostaPcDelServer(true);
+        QVERIFY(serverPronto("0.5.1", QUrl("http://127.0.0.1:9"), &motivo));
+        impostaPcDelServer(false);
+    }
+
+    // Aggiornamento pronto: tasto in basso, domanda prima di partire, scheda Impostazioni
+    void tasto_aggiorna_tutto()
+    {
+        impostaPcDelServer(true);
+        const QString cartella = m_dir.filePath("agg");
+        QVERIFY(QDir().mkpath(cartella));
+        Impostazioni imp;
+        FinestraGestione f(*m_archivio, imp, cartella + "/g.ini", QStringLiteral("test"));
+        f.resize(1280, 760);
+        f.show();
+        auto* tasto = f.findChild<QPushButton*>("aggiornamento_pronto");
+        QVERIFY(tasto && !tasto->isVisible());
+
+        const QString versione = cartella + "/aggiornamenti/9.9.9/";
+        QVERIFY(QDir().mkpath(versione));
+        const auto scrivi = [&](const QString& nome, const QByteArray& dati) {
+            QFile x(versione + nome);
+            return x.open(QIODevice::WriteOnly) && x.write(dati) == dati.size();
+        };
+        QVERIFY(scrivi("p.zip", "zip") && scrivi("p.zip.sig", "firma")
+                && scrivi("info.json", R"({"versione": "9.9.9", "zip": "p.zip"})"));
+        f.aggiornatore()->impostaVerifica([](const QByteArray&, const QByteArray&) { return true; });
+        QVERIFY(f.aggiornatore()->cercaPronto());
+        QVERIFY(tasto->isVisible());
+        QCOMPARE(tasto->text(), QStringLiteral("Aggiorna tutto alla versione 9.9.9"));
+
+        const auto foto = [](QWidget& w, const QString& nome) {
+            if (const auto dove = qEnvironmentVariable("MDR_SCREENSHOT"); !dove.isEmpty())
+                w.grab().save(dove + "/agg_" + nome + ".png");
+        };
+        auto* schede = f.findChild<QTabWidget*>();
+        schede->setCurrentIndex(schede->count() - 1);
+        QTest::qWait(100);
+        foto(f, "impostazioni");
+        QString domanda;
+        QTimer::singleShot(200, &f, [&] {
+            auto* d = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!d)
+                return;
+            domanda = d->text();
+            foto(*d, "domanda");
+            d->button(QMessageBox::No)->click();
+        });
+        QTest::mouseClick(tasto, Qt::LeftButton);
+        QVERIFY2(domanda.contains("copia dei dati"), qPrintable(domanda));
+        QVERIFY(tasto->isVisible());   // risposto No: resta pronto
+        impostaPcDelServer(false);
+    }
+
+    void esito_dell_aggiornamento_una_volta_sola()
+    {
+        QTemporaryDir dati;
+        bool riuscito = true;
+        QVERIFY(esitoAggiornamento(dati.path(), &riuscito).isEmpty());
+        QVERIFY(QDir().mkpath(dati.filePath("aggiornamenti")));
+        QFile f(dati.filePath("aggiornamenti/esito.txt"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("ERRORE|Il server non è stato aggiornato: motivo | dettaglio");
+        f.close();
+        QCOMPARE(esitoAggiornamento(dati.path(), &riuscito), QStringLiteral("Il server non è stato aggiornato: motivo | dettaglio"));
+        QVERIFY(!riuscito);
+        QVERIFY(esitoAggiornamento(dati.path(), &riuscito).isEmpty());
     }
 
     void ricerca_del_server_nella_rete()
@@ -333,6 +515,11 @@ private slots:
                  QStringLiteral("eyJabc"));
         QVERIFY(RicercaServer::chiaveDaPresentazione(R"({"servizio": "altro", "anon_key": "x"})").isEmpty());
         QVERIFY(RicercaServer::chiaveDaPresentazione("<html>").isEmpty());
+        // Indirizzo scritto a mano (prima installazione e Impostazioni)
+        QCOMPARE(RicercaServer::completaIndirizzo(QStringLiteral(" 192.168.1.10 ")), QStringLiteral("http://192.168.1.10:8000"));
+        QCOMPARE(RicercaServer::completaIndirizzo(QStringLiteral("192.168.1.10:8100/")), QStringLiteral("http://192.168.1.10:8100"));
+        QCOMPARE(RicercaServer::completaIndirizzo(QStringLiteral("https://server.lan")), QStringLiteral("https://server.lan"));
+        QCOMPARE(RicercaServer::completaIndirizzo(QString()), QString());
         const auto indirizzi = RicercaServer::indirizziDaProvare();
         QCOMPARE(indirizzi.first(), QHostAddress(QHostAddress::LocalHost));   // prima questo PC
         QVERIFY(indirizzi.size() <= 1 + 254 * 8);
@@ -449,15 +636,47 @@ private slots:
         QStringList titoli;
         for (int i = 0; i < schede->count(); ++i)
             titoli << schede->tabText(i);
-        QCOMPARE(titoli, (QStringList{"Cruscotto", "Articoli", "Magazzino", "Ordini", "Etichette", "Promozioni", "Vendite", "Fatture", "Clienti", "Fornitori",
+        QCOMPARE(titoli, (QStringList{"Cruscotto", "Vendite", "Articoli", "Magazzino", "Etichette", "Ordini", "Fornitori", "Promozioni", "Fatture", "Clienti",
                                       "Chiusure", "Resi da verificare", "Operatori", "Negozio", "Palmare",
                                       "Impostazioni"}));
     }
 
-    void ogni_scheda_sta_in_1280()
+    void menu_a_gruppi()
     {
-        // La gestione si usa su un monitor normale (la cassa sul POS a 1024x768, test_cassa): col
-        // carattere di Windows e il menu laterale, ogni scheda deve stare in 1280 punti.
+        auto* schede = m_finestra->findChild<QTabWidget*>();
+        auto* barra = static_cast<BarraLaterale*>(schede->tabBar());
+        const QSize prima = m_finestra->size();
+        QStringList titoli;
+        for (int i = 0; i < barra->count(); ++i)
+            if (!barra->titoloSopra(i).isEmpty())
+                titoli << barra->titoloSopra(i);
+        QCOMPARE(titoli, QStringList({"Merce", "Clienti e conti", "Negozio e programma"}));
+        QCOMPARE(schede->tabText(0), QStringLiteral("Cruscotto"));
+        QCOMPARE(schede->tabText(1), QStringLiteral("Vendite"));
+        m_finestra->show();
+        // Sullo schermo della cassa ci stanno tutte; con più spazio le voci sono più alte
+        m_finestra->resize(1024, 700);
+        QCoreApplication::processEvents();
+        QVERIFY2(barra->tabRect(barra->count() - 1).bottom() <= schede->height(),
+                 qPrintable(QStringLiteral("%1 > %2").arg(barra->tabRect(barra->count() - 1).bottom()).arg(schede->height())));
+        const int bassa = barra->tabRect(0).height();
+        m_finestra->resize(1280, 960);
+        QCoreApplication::processEvents();
+        QVERIFY(barra->tabRect(0).height() > bassa);
+        // Toccare il titolo di un gruppo non apre niente
+        schede->setCurrentIndex(barra->count() - 1);
+        int ordini = 0;
+        while (!schede->tabText(ordini).startsWith("Ordini"))
+            ++ordini;
+        QTest::mouseClick(barra, Qt::LeftButton, {}, barra->tabRect(ordini).topLeft() + QPoint(30, 6));
+        QCOMPARE(schede->currentIndex(), barra->count() - 1);
+        m_finestra->resize(prima);
+    }
+
+    void ogni_scheda_sta_in_1024()
+    {
+        // La gestione si usa su un monitor normale, ma a volte la si apre dal PC della cassa
+        // (1024x768): col carattere di Windows e il menu laterale ogni scheda deve starci.
         const QFont prima = QApplication::font();
         if (QFontDatabase::families().contains(QStringLiteral("Segoe UI")))
             QApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
@@ -468,13 +687,13 @@ private slots:
             const int larga = schede->widget(i)->minimumSizeHint().width();
             if (!qEnvironmentVariableIsEmpty("MDR_MISURE"))
                 qInfo("%s: larga almeno %d (menu %d)", qPrintable(schede->tabText(i)), larga, menu);
-            if (menu + larga > 1270)
+            if (menu + larga > 1024)
                 troppo << QStringLiteral("%1=%2").arg(schede->tabText(i)).arg(larga);
         }
         const int finestra = m_finestra->minimumSizeHint().width();
         QApplication::setFont(prima);
         QVERIFY2(troppo.isEmpty(), qPrintable(QStringLiteral("menu %1, schede: %2").arg(menu).arg(troppo.join(", "))));
-        QVERIFY2(finestra <= 1280, qPrintable(QString::number(finestra)));
+        QVERIFY2(finestra <= 1024, qPrintable(QString::number(finestra)));
     }
 
     void senza_server_schede_del_server_spente()
@@ -627,6 +846,260 @@ private slots:
         QVERIFY(xlsx.contains("<v>218.80</v>") || xlsx.contains("<v>218.8</v>"));
     }
 
+    void nome_file_per_aruba()
+    {
+        const auto a = mdr::nomeFileAruba(QStringLiteral("IT 01234567890"), false, 2026, 1);
+        QCOMPARE(a, mdr::nomeFileAruba(QStringLiteral("01234567890"), false, 2026, 1));
+        QVERIFY(QRegularExpression(QStringLiteral("^IT01234567890_[0-9A-Z]{5}\\.xml$")).match(a).hasMatch());
+        QSet<QString> nomi;
+        for (int anno : {2026, 2027, 2029, 2055})
+            for (bool nota : {false, true})
+                for (int n : {1, 2, 999999})
+                    nomi << mdr::nomeFileAruba(QStringLiteral("01234567890"), nota, anno, n);
+        QCOMPARE(nomi.size(), 24);
+        for (const auto& n : std::as_const(nomi))
+            QCOMPARE(n.size(), a.size());
+    }
+
+    void fatture_in_uno_zip()
+    {
+        // Zip compresso fatto con Python: b/IT1_a.xml (fattura), ricevuta.xml, note.txt, IT1_b.XML (fattura)
+        const QByteArray zip = QByteArray::fromBase64("UEsDBBQAAAAIAAAAgV1MRC4WYAAAAHAAAAALAAAAYi9JVDFfYS54bWyzsa/IzVEoSy0qzszPs1Uy1DNQUkjNS85PycxLt1UKDXHT"
+            "tVCyt7MpsHJLLCkpLUp0zUktKSnKz8tMTlSoyM3JK7YqsFUqLcqzqlCys0m0c05MSzu8wkY/0c5GH5seOwBQSwMEFAAAAAgAAACB"
+            "XYi98jIVAAAAEwAAAAwAAAByaWNldnV0YS54bWyzCcpMTi0rLUl0zs8rTk3PS9S3AwBQSwMEFAAAAAgAAACBXYMW3IwDAAAAAQAA"
+            "AAgAAABub3RlLnR4dKsAAFBLAwQUAAAACAAAAIFdTEQuFmAAAABwAAAACQAAAElUMV9iLlhNTLOxr8jNUShLLSrOzM+zVTLUM1BS"
+            "SM1Lzk/JzEu3VQoNcdO1ULK3symwckssKSktSnTNSS0pKcrPy0xOVKjIzckrtiqwVSotyrOqULKzSbRzTkxLO7zCRj/RzkYfmx47"
+            "AFBLAQIUABQAAAAIAAAAgV1MRC4WYAAAAHAAAAALAAAAAAAAAAAAAACAAQAAAABiL0lUMV9hLnhtbFBLAQIUABQAAAAIAAAAgV2I"
+            "vfIyFQAAABMAAAAMAAAAAAAAAAAAAACAAYkAAAByaWNldnV0YS54bWxQSwECFAAUAAAACAAAAIFdgxbcjAMAAAABAAAACAAAAAAA"
+            "AAAAAAAAgAHIAAAAbm90ZS50eHRQSwECFAAUAAAACAAAAIFdTEQuFmAAAABwAAAACQAAAAAAAAAAAAAAgAHxAAAASVQxX2IuWE1M"
+            "UEsFBgAAAAAEAAQA4AAAAHgBAAAAAA==");
+        QCOMPARE(mdr::fileNelloZip(zip, {QStringLiteral(".xml")}).size(), 3);
+        QVERIFY(mdr::fileNelloZip(zip.left(zip.size() / 2), {QStringLiteral(".xml")}).isEmpty());
+        QTemporaryDir d;
+        QFile f(d.filePath(QStringLiteral("fatture.zip")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(zip);
+        f.close();
+        const auto r = mdr::fattureNelFile(f.fileName());
+        QCOMPARE(r.size(), 2);
+        QCOMPARE(r.at(0).nome, QStringLiteral("IT1_a.xml"));
+        QCOMPARE(r.at(1).nome, QStringLiteral("IT1_b.XML"));
+        QVERIFY(r.at(0).xml.contains(QStringLiteral("Caffè")));
+        QVERIFY(mdr::fattureNelFile(d.filePath(QStringLiteral("manca.xml"))).isEmpty());
+    }
+
+    void riepilogo_consumi_openapi()
+    {
+        // Contatori del mese come li dà Openapi (/counters/month): invii di fatture e altre richieste
+        const auto c = QJsonDocument::fromJson(R"({"credito": 18.4, "contatori": {
+            "POST:test.invoice.openapi.com/IT-invoices": {"counter": 12, "paid": 0, "limit": 50},
+            "GET:test.invoice.openapi.com/IT-invoices": {"counter": 30, "paid": 2, "limit": null}}})").object();
+        const auto q = riepilogoConsumi(c);
+        QCOMPARE(q.creditoCentesimi, 1840);
+        QCOMPARE(q.invii, 12);
+        QCOMPARE(q.inviiCompresi, 50);
+        QCOMPARE(q.richieste, 42);
+        QCOMPARE(q.pagate, 2);
+        // Senza limite indicato, e senza niente letto
+        const auto senza = riepilogoConsumi(QJsonDocument::fromJson(R"({"contatori": {
+            "POST:invoice.openapi.com/IT-invoices": {"counter": 3, "paid": 3, "limit": null}}})").object());
+        QCOMPARE(senza.inviiCompresi, -1);
+        QCOMPARE(senza.creditoCentesimi, -1);
+        QCOMPARE(riepilogoConsumi({}).richieste, 0);
+    }
+
+    void collegamento_openapi()
+    {
+        // Finto Openapi: OAuth (wallet, token) e fatture (azienda da registrare, prova del token)
+        FintoServer oa;
+        QString tokenTemporaneoCancellato;
+        oa.gestore = [&](const FintoServer::Richiesta& r) -> FintoServer::Risposta {
+            const QByteArray basic = "Basic " + QByteArray("negozio@example.com:chiave-giusta").toBase64();
+            if (r.percorso == "/credit")
+                return r.intestazioni.value("authorization") == basic
+                           ? FintoServer::Risposta{200, R"({"success":true,"data":{"credit":12.5}})"}
+                           : FintoServer::Risposta{401, R"({"success":false,"message":"Unauthorized"})"};
+            if (r.metodo == "POST" && r.percorso == "/tokens") {
+                const auto c = QJsonDocument::fromJson(r.corpo).object();
+                const bool fatture = c.value("scopes").toArray().first().toString().contains("IT-invoices");
+                return {200, fatture ? R"({"success":true,"data":{"token":"tokenfatture0123456789","expireAt":"2027-12-17T10:00:00Z"}})"
+                                     : R"({"success":true,"data":{"token":"tokentemporaneo"}})"};
+            }
+            if (r.metodo == "DELETE") {
+                tokenTemporaneoCancellato = r.percorso;
+                return {200, R"({"success":true})"};
+            }
+            if (r.metodo == "GET" && r.percorso == "/IT-configurations/01234567890")
+                return {404, R"({"success":false,"message":"Not found"})"};
+            if (r.metodo == "POST" && r.percorso == "/IT-configurations")
+                return {200, R"({"success":true,"data":{"fiscal_id":"01234567890"}})"};
+            if (r.metodo == "GET" && r.percorso.startsWith("/IT-invoices"))
+                return r.intestazioni.value("authorization") == "Bearer tokenfatture0123456789"
+                           ? FintoServer::Risposta{200, R"({"success":true,"data":[]})"}
+                           : FintoServer::Risposta{401, R"({"success":false,"message":"Unauthorized"})"};
+            return {404, "{}"};
+        };
+        mdr::CollegamentoOpenapi c({oa.url(), oa.url()});
+        mdr::AziendaOpenapi az{QStringLiteral("01234567890"), QStringLiteral("Negozio Srl"), QStringLiteral("negozio@example.com"), true};
+
+        std::optional<mdr::EsitoOpenapi> esito;
+        c.accedi(QStringLiteral("negozio@example.com"), QStringLiteral("chiave-giusta"), az, [&](const mdr::EsitoOpenapi& e) { esito = e; });
+        QTRY_VERIFY_WITH_TIMEOUT(esito.has_value(), 10000);
+        QVERIFY2(esito->ok, qPrintable(esito->errore));
+        QCOMPARE(esito->token, QStringLiteral("tokenfatture0123456789"));
+        QCOMPARE(esito->creditoCentesimi, 1250);
+        QCOMPARE(esito->scadenza.date(), QDate(2027, 12, 17));
+        QVERIFY2(esito->avvisi.isEmpty(), qPrintable(esito->avvisi.join('\n')));
+        QCOMPARE(tokenTemporaneoCancellato, QStringLiteral("/tokens/tokentemporaneo"));
+        // L'azienda mancante è stata registrata con le fatture attive
+        bool registrata = false;
+        for (const auto& r : oa.richieste)
+            if (r.metodo == "POST" && r.percorso == "/IT-configurations") {
+                const auto o = QJsonDocument::fromJson(r.corpo).object();
+                registrata = o.value("fiscal_id").toString() == "01234567890" && o.value("customer_invoice").toBool()
+                             && o.value("supplier_invoice").toBool();
+            }
+        QVERIFY(registrata);
+
+        // APIKey sbagliata: messaggio chiaro, nessun token creato
+        esito.reset();
+        const auto prima = oa.richieste.size();
+        c.accedi(QStringLiteral("negozio@example.com"), QStringLiteral("sbagliata"), az, [&](const mdr::EsitoOpenapi& e) { esito = e; });
+        QTRY_VERIFY_WITH_TIMEOUT(esito.has_value(), 10000);
+        QVERIFY(!esito->ok);
+        QVERIFY(esito->errore.contains(QStringLiteral("APIKey")));
+        QCOMPARE(oa.richieste.size(), prima + 1);
+
+        // Token incollato: giusto e sbagliato
+        esito.reset();
+        c.provaToken(QStringLiteral(" tokenfatture0123456789 "), az.partitaIva, [&](const mdr::EsitoOpenapi& e) { esito = e; });
+        QTRY_VERIFY_WITH_TIMEOUT(esito.has_value(), 10000);
+        QVERIFY(esito->ok);
+        QCOMPARE(esito->token, QStringLiteral("tokenfatture0123456789"));
+        esito.reset();
+        c.provaToken(QStringLiteral("altro"), az.partitaIva, [&](const mdr::EsitoOpenapi& e) { esito = e; });
+        QTRY_VERIFY_WITH_TIMEOUT(esito.has_value(), 10000);
+        QVERIFY(!esito->ok);
+        QVERIFY(esito->errore.contains(QStringLiteral("non accetta il token")));
+
+        // Permessi del token: solo fatture, sul dominio giusto
+        QCOMPARE(mdr::scopeFatture(QUrl(QStringLiteral("https://invoice.openapi.com"))),
+                 (QStringList{"POST:invoice.openapi.com/IT-invoices", "POST:invoice.openapi.com/IT-invoices_validate",
+                              "GET:invoice.openapi.com/IT-invoices"}));
+    }
+
+    void archivio_fatture_file()
+    {
+        const QByteArray fattura =
+            "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n"
+            "<p:FatturaElettronica xmlns:p=\"http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2\" versione=\"FPR12\">"
+            "<FatturaElettronicaHeader>"
+            "<CedentePrestatore><DatiAnagrafici><IdFiscaleIVA><IdPaese>IT</IdPaese><IdCodice>01234567890</IdCodice></IdFiscaleIVA>"
+            "<Anagrafica><Denominazione>Negozio di prova</Denominazione></Anagrafica></DatiAnagrafici></CedentePrestatore>"
+            "<CessionarioCommittente><DatiAnagrafici><CodiceFiscale>RSSMRA80A01H501U</CodiceFiscale>"
+            "<Anagrafica><Nome>Mario</Nome><Cognome>Citt\xE0</Cognome></Anagrafica></DatiAnagrafici></CessionarioCommittente>"
+            "</FatturaElettronicaHeader><FatturaElettronicaBody>"
+            "<DatiGenerali><DatiGeneraliDocumento><TipoDocumento>TD04</TipoDocumento><Divisa>EUR</Divisa><Data>2024-03-15</Data>"
+            "<Numero>12/2024</Numero><ImportoTotaleDocumento>12.20</ImportoTotaleDocumento></DatiGeneraliDocumento></DatiGenerali>"
+            "<DatiBeniServizi><DettaglioLinee><NumeroLinea>1</NumeroLinea><Descrizione>Detersivo &amp; ammorbidente</Descrizione>"
+            "<Quantita>2.00</Quantita><PrezzoUnitario>5.00</PrezzoUnitario><PrezzoTotale>10.00</PrezzoTotale><AliquotaIVA>22.00</AliquotaIVA></DettaglioLinee>"
+            "<DatiRiepilogo><AliquotaIVA>22.00</AliquotaIVA><ImponibileImporto>10.00</ImponibileImporto><Imposta>2.20</Imposta></DatiRiepilogo>"
+            "</DatiBeniServizi></FatturaElettronicaBody></p:FatturaElettronica>";
+
+        // Encoding dichiarato ISO-8859-1: la "à" arriva giusta, la dichiarazione sparisce
+        const QString testo = mdr::testoXml(fattura);
+        QVERIFY(testo.startsWith(QStringLiteral("<p:FatturaElettronica")));
+        QVERIFY(testo.contains(QStringLiteral("Città")));
+        // Dichiarato UTF-8 ma scritto in Latin-1 (succede): letto lo stesso
+        QByteArray sbagliato = fattura;
+        sbagliato.replace("ISO-8859-1", "UTF-8");
+        QVERIFY(mdr::testoXml(sbagliato).contains(QStringLiteral("Città")));
+
+        // p7m: DER con lunghezze definite, BER a pezzi con lunghezze indefinite, e in base64
+        auto tlv = [](uchar tag, const QByteArray& c) {
+            QByteArray r(1, char(tag));
+            if (c.size() < 128) {
+                r += char(c.size());
+            } else {
+                QByteArray l;
+                for (qsizetype n = c.size(); n > 0; n >>= 8)
+                    l.prepend(char(n & 0xff));
+                r += char(0x80 | l.size());
+                r += l;
+            }
+            return r + c;
+        };
+        const QByteArray oidSigned = QByteArray::fromHex("06092a864886f70d010702");
+        const QByteArray oidData = QByteArray::fromHex("06092a864886f70d010701");
+        const QByteArray der = tlv(0x30, oidSigned + tlv(0xa0, tlv(0x30, QByteArray::fromHex("020101") + tlv(0x31, {})
+                                                                            + tlv(0x30, oidData + tlv(0xa0, tlv(0x04, fattura))))));
+        QCOMPARE(mdr::xmlDaP7m(der), fattura);
+        QByteArray pezzi;
+        for (qsizetype i = 0; i < fattura.size(); i += 100)
+            pezzi += tlv(0x04, fattura.mid(i, 100));
+        const QByteArray fine("\0\0", 2);
+        const QByteArray ber = QByteArray::fromHex("3080") + oidSigned + QByteArray::fromHex("a0803080") + QByteArray::fromHex("020101")
+                               + tlv(0x31, {}) + QByteArray::fromHex("3080") + oidData + QByteArray::fromHex("a0802480") + pezzi
+                               + fine + fine + fine + fine + fine + fine;
+        QCOMPARE(mdr::xmlDaP7m(ber), fattura);
+        QCOMPARE(mdr::xmlDaP7m(der.toBase64()), fattura);
+        QVERIFY(mdr::xmlDaP7m("non è un p7m").isEmpty());
+
+        QCOMPARE(mdr::xmlFatturaDaFile(QStringLiteral("IT01234567890_00001.xml.p7m"), ber), testo);
+        QVERIFY(mdr::xmlFatturaDaFile(QStringLiteral("IT01234567890_00001_RC_001.xml"),
+                                      "<ns2:RicevutaConsegna xmlns:ns2=\"x\"><IdentificativoSdI>1</IdentificativoSdI></ns2:RicevutaConsegna>")
+                    .isEmpty());
+
+        // Copia leggibile
+        const QString html = mdr::fatturaHtml(testo);
+        for (const char* atteso : {"Nota di credito n. 12/2024 del 15/03/2024", "Negozio di prova", "Mario Città",
+                                   "Detersivo &amp; ammorbidente", "P.IVA IT01234567890", "12,20"})
+            QVERIFY2(html.contains(QString::fromUtf8(atteso)), atteso);
+        QVERIFY(mdr::fatturaHtml(QStringLiteral("<x/>")).contains(QStringLiteral("non è una fattura")));
+    }
+
+    void archivio_fatture_caricamento()
+    {
+        QTemporaryDir cartella;
+        auto scrivi = [&](const QString& nome, const QByteArray& dati) {
+            QDir().mkpath(QFileInfo(cartella.filePath(nome)).path());
+            QFile f(cartella.filePath(nome));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(dati);
+        };
+        const QByteArray fattura = "<FatturaElettronica xmlns=\"x\"><FatturaElettronicaHeader/></FatturaElettronica>";
+        scrivi(QStringLiteral("a/IT1_001.xml"), fattura);
+        scrivi(QStringLiteral("a/b/IT1_002.XML"), fattura);
+        scrivi(QStringLiteral("IT1_001_RC_001.xml"), "<RicevutaConsegna/>");
+        scrivi(QStringLiteral("leggimi.txt"), "niente");
+        QCOMPARE(mdr::fileFatture(cartella.path()).size(), 3);
+
+        FintoServer srv;
+        int chiamate = 0;
+        srv.gestore = [&](const FintoServer::Richiesta& r) -> FintoServer::Risposta {
+            if (r.percorso.contains("rpc/importa_fattura_storica")) {
+                ++chiamate;
+                const auto p = QJsonDocument::fromJson(r.corpo).object();
+                if (p.value("p_fonte").toString() != "aruba")
+                    return {400, R"({"message":"fonte sbagliata"})"};
+                return {200, chiamate == 1 ? R"({"esito":"importata"})" : R"({"esito":"gia_presente"})"};
+            }
+            return {200, "[]"};
+        };
+        mdr::ClientServer c;
+        c.configura(srv.url(), "K");
+        c.impostaRefreshToken("R");
+        mdr::DialogoArchivioFatture d(c);
+        QString riepilogo;
+        d.importaCartella(cartella.path(), QStringLiteral("aruba"), [&](const QString& t) { riepilogo = t; });
+        QTRY_VERIFY_WITH_TIMEOUT(!riepilogo.isEmpty(), 10000);
+        QCOMPARE(chiamate, 2);   // la ricevuta non arriva al server
+        QVERIFY2(riepilogo.contains(QStringLiteral("Fatture caricate: 1")) && riepilogo.contains(QStringLiteral("Già presenti nell'archivio: 1"))
+                     && riepilogo.contains(QStringLiteral("File saltati (non fatture): 1")),
+                 qPrintable(riepilogo));
+        QVERIFY(d.isEnabled());
+    }
+
     void prima_installazione_della_gestione()
     {
         // chiavi.txt del server: si prende l'indirizzo di rete, non 127.0.0.1
@@ -664,6 +1137,515 @@ private slots:
         QCOMPARE(guida.currentId(), int(PrimaInstallazione::Fine));
         QVERIFY(guida.findChild<QLabel*>("guida_riepilogo")->text().contains("Postazione di prova"));
         QVERIFY(guida.impostazioni().server.isEmpty());
+    }
+
+    void accesso_con_nome_e_pin()
+    {
+        // Con un server: all'apertura solo nome e PIN, le schede dopo; il token non resta nel file
+        FintoServer server;
+        int pinChiesti = 0;
+        server.gestore = [&](const FintoServer::Richiesta& r) -> FintoServer::Risposta {
+            if (r.percorso == QLatin1String("/mdr/presentazione"))
+                return {200, R"({"servizio": "mondo-del-risparmio", "anon_key": "chiave"})"};
+            if (r.percorso == QLatin1String("/auth/v1/token?grant_type=pin")) {
+                ++pinChiesti;
+                const auto o = QJsonDocument::fromJson(r.corpo).object();
+                if (o.value("nome").toString() == QLatin1String("mario") && o.value("pin").toString() == QLatin1String("2468"))
+                    return {200, R"({"access_token": "a", "expires_in": 3600, "refresh_token": "segreto-r", "user": {"email": "mario@negozio.lan", "nome": "Mario"}})"};
+                return {400, R"({"error": "invalid_grant", "error_description": "Nome o PIN non corretti"})"};
+            }
+            if (r.percorso.endsWith(QLatin1String("/rpc/ruolo_corrente")))
+                return {200, "\"magazziniere\""};
+            return {200, "[]"};
+        };
+        Impostazioni imp;
+        imp.server = server.url().toString();
+        imp.apiKey = QStringLiteral("chiave");
+        imp.email = QStringLiteral("mario@negozio.lan");
+        imp.refreshToken = QStringLiteral("sessione-di-ieri");   // versioni fino alla 0.4.5: si entrava da soli
+        const QString file = m_dir.filePath("accesso.ini");
+        FinestraGestione f(*m_archivio, imp, file, QStringLiteral("test"));
+        f.show();
+        auto* pagina = f.findChild<QWidget*>("pagina_accesso");
+        auto* schede = f.findChild<QTabWidget*>();
+        auto* nome = f.findChild<QLineEdit*>("accesso_nome");
+        auto* pin = f.findChild<QLineEdit*>("accesso_pin");
+        auto* entra = f.findChild<QPushButton*>("accesso_entra");
+        auto* esito = f.findChild<QLabel*>("accesso_esito");
+        QVERIFY(pagina->isVisible());
+        QVERIFY(!schede->isVisible());
+        QCOMPARE(nome->text(), QStringLiteral("mario"));   // ricordato: resta da scrivere il PIN
+        QTRY_VERIFY(!server.richieste.isEmpty());
+        QTest::qWait(200);
+        for (const auto& r : std::as_const(server.richieste))
+            QCOMPARE(r.percorso, QStringLiteral("/mdr/presentazione"));   // la sessione di ieri non si usa
+        QVERIFY(!entra->isEnabled());
+
+        // PIN: solo cifre; sbagliato si resta qui, col campo vuoto
+        QTest::keyClicks(pin, "12a34");
+        QCOMPARE(pin->text(), QStringLiteral("1234"));
+        if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+            f.resize(1280, 800);
+            QTest::qWait(100);
+            f.grab().save(cartella + "/gestione_accesso.png");
+        }
+        entra->click();
+        QTRY_VERIFY(esito->isVisible());
+        QCOMPARE(esito->text(), QStringLiteral("Nome o PIN non corretti"));
+        QVERIFY(pin->text().isEmpty());
+        QVERIFY(pagina->isVisible());
+
+        // Giusto (con Invio): schede, sulla prima che il ruolo può usare
+        QTest::keyClicks(pin, "2468");
+        QTest::keyClick(pin, Qt::Key_Return);
+        QTRY_VERIFY(schede->isVisible());
+        QCOMPARE(pinChiesti, 2);
+        QVERIFY(!pagina->isVisible());
+        QCOMPARE(f.ruolo(), QStringLiteral("magazziniere"));
+        QCOMPARE(schede->tabText(schede->currentIndex()), QStringLiteral("Articoli"));
+        QVERIFY(pin->text().isEmpty());
+        QTest::qWait(200);
+        QCOMPARE(Impostazioni::carica(file).email, QStringLiteral("Mario"));
+        QVERIFY(Impostazioni::carica(file).refreshToken.isEmpty());
+        // Il nome scritto col vecchio nome utente diventa quello vero, da toccare la prossima volta
+        QCOMPARE(QSettings(file, QSettings::IniFormat).value("accesso/nomi").toStringList(), QStringList{"Mario"});
+        QVERIFY(schede->tabBar()->isVisible());
+
+        // Esci: si torna a nome e PIN
+        auto* esci = f.findChild<QPushButton*>("cambia_utente");
+        QVERIFY(esci->isVisible());
+        esci->click();
+        QTRY_VERIFY(pagina->isVisible());
+        QVERIFY(!schede->isVisible());
+        QVERIFY(f.ruolo().isEmpty());
+
+        // Impostazioni del server dall'accesso, e ritorno
+        f.findChild<QPushButton*>("accesso_impostazioni")->click();
+        QVERIFY(schede->isVisible());
+        QCOMPARE(schede->tabText(schede->currentIndex()), QStringLiteral("Impostazioni"));
+        QTest::qWait(200);
+        QVERIFY(schede->isVisible());
+        QVERIFY(!schede->tabBar()->isVisible());   // prima dell'accesso il menu non si vede
+        f.findChild<QPushButton*>("vai_accesso")->click();
+        QVERIFY(pagina->isVisible());
+    }
+
+    // PC della cassa: solo tocco, a 1024x768. Nome scritto con le lettere, PIN col tastierino; poi
+    // i nomi si toccano, e l'elenco lo completa l'amministratore.
+    void scelta_dell_anno()
+    {
+        // Primo accesso: solo l'anno in corso. Il server ha vendite dal 2020: dalla volta dopo gli anni
+        // sono nella schermata di accesso, e quelli passati si aprono solo da consultare.
+        FintoServer server;
+        QStringList chieste;
+        QString ruolo = QStringLiteral("responsabile");
+        server.gestore = [&](const FintoServer::Richiesta& r) -> FintoServer::Risposta {
+            chieste << r.percorso;
+            if (r.percorso == QLatin1String("/mdr/presentazione"))
+                return {200, R"({"servizio": "mondo-del-risparmio", "anon_key": "chiave"})"};
+            if (r.percorso == QLatin1String("/auth/v1/token?grant_type=pin"))
+                return {200, R"({"access_token": "a", "expires_in": 3600, "refresh_token": "r", "user": {"email": "mario@negozio.lan", "nome": "Mario"}})"};
+            if (r.percorso.endsWith(QLatin1String("/rpc/ruolo_corrente")))
+                return {200, "\"" + ruolo.toUtf8() + "\""};
+            if (r.percorso.contains(QLatin1String("vendite?select=data_ora&")))
+                return {200, R"([{"data_ora": "2020-12-16T14:43:08+01:00"}])"};
+            return {200, "[]"};
+        };
+        const int oggi = QDate::currentDate().year();
+        Impostazioni imp;
+        imp.server = server.url().toString();
+        imp.apiKey = QStringLiteral("chiave");
+        imp.email = QStringLiteral("mario@negozio.lan");
+        const QString file = m_dir.filePath("anni.ini");
+        const auto entra = [](FinestraGestione& f) {
+            f.findChild<QLineEdit*>("accesso_pin")->setText("2468");
+            f.findChild<QPushButton*>("accesso_entra")->click();
+        };
+        const auto visibili = [](FinestraGestione& f) {
+            QStringList v;
+            auto* s = f.findChild<QTabWidget*>();
+            for (int i = 0; i < s->count(); ++i)
+                if (s->isTabVisible(i))
+                    v << s->tabText(i);
+            return v;
+        };
+        {
+            FinestraGestione f(*m_archivio, imp, file, QStringLiteral("test"));
+            f.show();
+            QVERIFY(!f.findChild<QWidget*>("accesso_anni")->isVisible());
+            entra(f);
+            auto* tasto = f.findChild<QPushButton*>("cambia_anno");
+            QTRY_VERIFY(tasto->isVisible());
+            QCOMPARE(tasto->text(), QStringLiteral("Anno %1").arg(oggi));
+            QCOMPARE(tasto->menu()->actions().size(), oggi - 2020 + 1);
+            QCOMPARE(f.anno(), 0);
+            QVERIFY(!f.findChild<QWidget*>("avviso_anno")->isVisible());
+        }
+        FinestraGestione f(*m_archivio, imp, file, QStringLiteral("test"));
+        f.resize(1024, 700);
+        f.show();
+        QVERIFY(f.findChild<QWidget*>("accesso_anni")->isVisible());
+        QVERIFY(f.findChild<QPushButton*>(QStringLiteral("accesso_anno_%1").arg(oggi))->isChecked());
+        QVERIFY2(f.minimumSizeHint().width() <= 1024, qPrintable(QString::number(f.minimumSizeHint().width())));
+        f.findChild<QPushButton*>("accesso_anno_2023")->click();
+        if (const auto c = qEnvironmentVariable("MDR_SCREENSHOT"); !c.isEmpty())
+            f.grab().save(c + "/gestione_accesso_anni.png");
+        chieste.clear();
+        entra(f);
+        QTRY_COMPARE(f.anno(), 2023);
+        QVERIFY(f.findChild<QWidget*>("avviso_anno")->isVisible());
+        QCOMPARE(visibili(f), QStringList({"Vendite", "Fatture", "Chiusure", "Impostazioni"}));
+        auto* schede = f.findChild<QTabWidget*>();
+        QCOMPARE(schede->tabText(schede->currentIndex()), QStringLiteral("Vendite"));
+        QTRY_VERIFY(!chieste.filter(QStringLiteral("v_incassi?giorno=gte.2023-01-01&giorno=lte.2023-12-31")).isEmpty());
+        QVERIFY(!f.findChild<QPushButton*>("nuova_fattura")->isVisibleTo(&f));
+        // Si torna al lavoro normale: tutte le schede, la fattura nuova, il mese in corso
+        f.findChild<QPushButton*>("torna_anno")->click();
+        QCOMPARE(f.anno(), 0);
+        QVERIFY(visibili(f).size() > 10);
+        QTRY_VERIFY(!chieste.filter(QStringLiteral("v_incassi?giorno=gte.%1").arg(
+                                        QDate(oggi, QDate::currentDate().month(), 1).toString(Qt::ISODate))).isEmpty());
+        // Programma aperto la notte di Capodanno: l'anno nuovo compare da solo ed è quello in corso
+        f.giornoNuovo(QDate(oggi + 1, 1, 1));
+        QCOMPARE(f.findChild<QPushButton*>("cambia_anno")->text(), QStringLiteral("Anno %1").arg(oggi + 1));
+        QCOMPARE(f.findChild<QPushButton*>("cambia_anno")->menu()->actions().size(), oggi + 1 - 2020 + 1);
+        QVERIFY(f.findChild<QPushButton*>(QStringLiteral("accesso_anno_%1").arg(oggi + 1))->isChecked());
+        QTRY_VERIFY(!chieste.filter(QStringLiteral("v_incassi?giorno=gte.%1-01-01&giorno=lte.%1-01-01").arg(oggi + 1)).isEmpty());
+        f.impostaAnno(oggi);   // quello appena finito è da consultare
+        QCOMPARE(f.anno(), oggi);
+        QCOMPARE(visibili(f).size(), 4);
+        f.giornoNuovo(QDate::currentDate());
+        f.impostaAnno(0);
+        // Uscendo da un anno passato si riparte da quello in corso
+        f.impostaAnno(2022);
+        f.findChild<QPushButton*>("cambia_utente")->click();
+        QTRY_VERIFY(f.findChild<QWidget*>("pagina_accesso")->isVisible());
+        QCOMPARE(f.anno(), 0);
+        QVERIFY(f.findChild<QPushButton*>(QStringLiteral("accesso_anno_%1").arg(oggi))->isChecked());
+        // Il magazziniere lavora solo sull'anno in corso
+        ruolo = QStringLiteral("magazziniere");
+        f.findChild<QPushButton*>("accesso_anno_2021")->click();
+        entra(f);
+        QTRY_COMPARE(f.ruolo(), ruolo);
+        QCOMPARE(f.anno(), 0);
+        QVERIFY(!f.findChild<QPushButton*>("cambia_anno")->isVisible());
+    }
+
+    void confronto_tra_anni()
+    {
+        ClientServer client;
+        ConfrontoAnni c(client);
+        const auto dati = QJsonDocument::fromJson(R"({"oggi": "2031-03-10", "dal": "2029-06-01",
+            "mesi": [{"anno": 2029, "mese": 6, "incasso": 50000}, {"anno": 2030, "mese": 1, "incasso": 100000},
+                     {"anno": 2030, "mese": 3, "incasso": 300000}, {"anno": 2030, "mese": 12, "incasso": 900000},
+                     {"anno": 2031, "mese": 1, "incasso": 110000}, {"anno": 2031, "mese": 3, "incasso": 120000}],
+            "finora": [{"anno": 2030, "incasso": 200000, "mese_finora": 100000}, {"anno": 2031, "incasso": 230000, "mese_finora": 120000}]})").object();
+        c.mostra(dati);
+        // Alla pari: fino al 10 marzo in tutti e due gli anni, non contro il 2030 intero
+        const QString titolo = c.findChild<QLabel*>("confronto_titolo")->text();
+        QVERIFY2(titolo.startsWith("2031: € 2300, +15% rispetto al 2030"), qPrintable(titolo));
+        QVERIFY(c.findChild<QLabel*>("confronto_nota")->text().contains("fino al 10/03"));
+        auto* t = c.findChild<QTableWidget*>("confronto_tabella");
+        QCOMPARE(t->rowCount(), 14);
+        QCOMPARE(t->item(0, 0)->text(), QStringLiteral("Fino al 10/03"));
+        QCOMPARE(t->item(1, 2)->text(), QStringLiteral("13.000"));
+        QCOMPARE(t->item(2, 3)->text(), QStringLiteral("+10%"));
+        QCOMPARE(t->item(4, 3)->text(), QStringLiteral("+20% al 10/03"));
+        QCOMPARE(t->item(13, 3)->text(), QString());   // dicembre non è ancora arrivato
+        QCOMPARE(t->horizontalHeaderItem(4)->text(), QStringLiteral("2029 €"));
+        QVERIFY(!c.findChild<QLabel*>("confronto_nota")->text().contains("Attenzione"));
+        auto conBuco = dati;
+        auto mesi = conBuco["mesi"].toArray();
+        mesi.append(QJsonObject{{"anno", 2030}, {"mese", 2}, {"incasso", 5000}});
+        conBuco["mesi"] = mesi;
+        c.mostra(conBuco);
+        QVERIFY(c.findChild<QLabel*>("confronto_nota")->text().contains("nel 2031 non ci sono vendite in febbraio"));
+        // Guardando un anno passato: anni interi
+        c.impostaAnno(2030);
+        c.mostra(dati);
+        QCOMPARE(c.findChild<QComboBox*>("confronto_con")->currentText(), QStringLiteral("2029"));
+        QCOMPARE(t->rowCount(), 13);
+        c.mostra(QJsonDocument::fromJson(R"({"oggi": null, "dal": null, "mesi": [], "finora": []})").object());
+        QCOMPARE(t->rowCount(), 0);
+    }
+
+    void merce_ferma()
+    {
+        ClientServer client;
+        MerceFerma m(client);
+        const QString dal = QDateTime::currentDateTime().addMonths(-2).toString(Qt::ISODate);
+        m.mostra(QJsonDocument::fromJson(QStringLiteral(R"({"articoli": 3, "valore": 123456, "senza_costo": 1, "storico_dal": "%1",
+            "righe": [{"codice": "77", "descrizione": "Vaso", "giacenza": 2000, "valore": 1000, "prezzo_vendita": 900,
+                       "ultima_vendita": null, "ultimo_carico": null}]})").arg(dal).toUtf8()).object());
+        QCOMPARE(m.findChild<QLabel*>("ferma_riepilogo")->text(), QStringLiteral("3 articoli fermi — € 1.234,56 al costo"));
+        const QString nota = m.findChild<QLabel*>("ferma_nota")->text();
+        QVERIFY2(nota.contains("1 senza costo") && nota.contains("cominciano solo dal") && nota.contains("primi 1"), qPrintable(nota));
+        auto* t = m.findChild<TabellaServer*>("merce_ferma");
+        QCOMPARE(t->tabella()->item(0, 5)->text(), QStringLiteral("mai"));
+        QSignalSpy apri(&m, &MerceFerma::articoloRichiesto);
+        emit t->attivata(t->righe().first().toObject());
+        QCOMPARE(apri.first().first().toString(), QStringLiteral("77"));
+    }
+
+    void guadagno_vendite()
+    {
+        ClientServer client;
+        GuadagnoVendite g(client);
+        g.mostra(QJsonDocument::fromJson(R"({"totale": {"netto": 200000, "costo": 120050, "guadagno": 79950, "senza_costo": 36600},
+            "in_perdita": {"articoli": 1, "importo": 50},
+            "mesi": [{"mese": "2026-01-01", "netto": 100000, "costo": 60000, "guadagno": 40000, "senza_costo": 0},
+                     {"mese": "2026-02-01", "netto": 100000, "costo": 60050, "guadagno": 39950, "senza_costo": 36600}],
+            "reparti": [{"numero_reparto": 1, "descrizione": "CASA", "netto": 200000, "costo": 120050, "guadagno": 79950, "senza_costo": 36600}],
+            "articoli": [{"codice": "7", "descrizione": "Vaso", "quantita": 2000, "netto": 1000, "costo": 400, "guadagno": 600, "margine_bp": 6000}],
+            "scarsi": [{"codice": "8", "descrizione": "Tazza", "quantita": 1000, "netto": 100, "costo": 150, "guadagno": -50, "margine_bp": -5000}]})").object());
+        QCOMPARE(g.findChild<QLabel*>("guadagno_riepilogo")->text(), QStringLiteral("Guadagno € 799,50, il 40,0% del venduto senza IVA"));
+        QVERIFY(g.findChild<QLabel*>("guadagno_nota")->text().contains("366,00 di vendite sono fuori dal conto"));
+        QVERIFY(g.findChild<QLabel*>("guadagno_nota")->text().contains("1 articolo venduto sotto costo, per € 0,50"));
+        auto* articoli = g.findChild<TabellaServer*>("guadagno_articoli");
+        auto* gruppi = g.findChild<TabellaServer*>("guadagno_gruppi");
+        auto* vista = g.findChild<QComboBox*>("guadagno_vista");
+        QCOMPARE(articoli->tabella()->item(0, 6)->text(), QStringLiteral("60,0%"));
+        QSignalSpy apri(&g, &GuadagnoVendite::articoloRichiesto);
+        vista->setCurrentIndex(1);
+        emit articoli->attivata(articoli->righe().first().toObject());
+        QCOMPARE(apri.first().first().toString(), QStringLiteral("8"));
+        vista->setCurrentIndex(2);
+        QVERIFY(articoli->isHidden() && !gruppi->isHidden());
+        QCOMPARE(gruppi->tabella()->item(0, 0)->text(), QStringLiteral("1 — CASA"));
+        vista->setCurrentIndex(3);
+        QCOMPARE(gruppi->tabella()->item(1, 0)->text(), QStringLiteral("Febbraio 2026"));
+        QCOMPARE(g.findChild<GraficoBarre*>("guadagno_grafico")->valori(), (QList<qint64>{40000, 39950}));
+    }
+
+    void andamento_articolo()
+    {
+        ClientServer client;
+        AndamentoArticolo a(client);
+        a.mostra(QJsonDocument::fromJson(R"({"mesi": [{"mese": "2026-01-01", "quantita": 12000}, {"mese": "2026-02-01", "quantita": 500}],
+            "anni": [{"anno": 2026, "quantita": 12500, "totale": 5000, "guadagno": null}],
+            "arrivi": [{"data_ora": "2026-02-03T10:00:00+00:00", "quantita": 24000, "costo_unitario": 120, "fornitore": "Rossi & C"}]})").object());
+        QCOMPARE(a.findChild<QLabel*>("andamento_titolo")->text(), QStringLiteral("Ultimi 12 mesi: <b>12,500</b> venduti"));
+        QCOMPARE(a.findChild<GraficoBarre*>("andamento_grafico")->valori(), (QList<qint64>{1200, 50}));   // pezzi × 100
+        QCOMPARE(a.findChild<QLabel*>("andamento_arrivi")->text(), QStringLiteral("Ultimi arrivi: 03/02/26: 24 a € 1,20 Rossi &amp; C"));
+        const QString anni = a.findChild<QLabel*>("andamento_anni")->text();
+        QVERIFY2(anni.contains("€ 50,00") && anni.contains("—"), qPrintable(anni));   // senza costo: niente guadagno
+        a.mostra({});
+        QVERIFY(a.findChild<QLabel*>("andamento_titolo")->text().startsWith("Nessuna vendita"));
+    }
+
+    void giacenze_sotto_zero()
+    {
+        FintoServer server;
+        QList<QJsonObject> conte;
+        server.gestore = [&](const FintoServer::Richiesta& r) -> FintoServer::Risposta {
+            if (r.percorso.contains("rettifica_inventario")) {
+                conte << QJsonDocument::fromJson(r.corpo).object();
+                return {200, "5000"};
+            }
+            return {200, R"({"access_token": "a", "expires_in": 3600, "refresh_token": "r"})"};
+        };
+        ClientServer client;
+        client.configura(server.url(), "chiave");
+        client.impostaRefreshToken("r");
+        DialogoGiacenze d(client);
+        d.mostra(QJsonDocument::fromJson(R"({"articoli": 3, "righe": [
+            {"id": "a1", "codice": "1", "descrizione": "Pile", "unita": "PZ", "giacenza": -5000, "venduto_anno": 90000, "barcode": []},
+            {"id": "a2", "codice": "2", "descrizione": "Nastro", "unita": "PZ", "giacenza": -1000, "venduto_anno": 50000, "barcode": []},
+            {"id": "a3", "codice": "3", "descrizione": "Corda", "unita": "MT", "giacenza": -2000, "venduto_anno": 0, "barcode": ["8001234567890"]}]})").object());
+        auto* contati = d.findChild<QLineEdit*>("giacenze_contati");
+        auto* articolo = d.findChild<QLabel*>("giacenze_articolo");
+        auto* esito = d.findChild<QLabel*>("giacenze_esito");
+        const auto scrivi = [&](const QString& testo) {
+            contati->setText(testo);
+            QTest::keyClick(contati, Qt::Key_Return);
+        };
+        QCOMPARE(articolo->text(), QStringLiteral("Pile — nel programma -5"));
+        // Vuoto, negativo o mezzo pezzo: non si registra niente
+        for (const auto* t : {"", "-3", "2,5"})
+            scrivi(QString::fromLatin1(t));
+        QTest::qWait(100);
+        QVERIFY(conte.isEmpty());
+        scrivi("0");
+        QTRY_COMPARE(conte.size(), 1);
+        QCOMPARE(conte[0].value("p_articolo_id").toString(), QStringLiteral("a1"));
+        QCOMPARE(conte[0].value("p_quantita_contata").toInteger(-1), 0);
+        QTRY_COMPARE(articolo->text(), QStringLiteral("Nastro — nel programma -1"));
+        QVERIFY(contati->text().isEmpty());
+        QCOMPARE(esito->text(), QStringLiteral("Registrato: Pile, da -5 a 0"));
+        QVERIFY(d.findChild<QLabel*>("giacenze_conteggio")->text().startsWith("2 articoli"));
+        // Il lettore col cursore nei pezzi sceglie l'articolo, non diventa una quantità
+        scrivi("8001234567890");
+        QCOMPARE(articolo->text(), QStringLiteral("Corda — nel programma -2"));
+        QCOMPARE(conte.size(), 1);
+        scrivi("2,5");
+        QTRY_COMPARE(conte.size(), 2);
+        QCOMPARE(conte[1].value("p_quantita_contata").toInteger(), 2500);
+        QTRY_VERIFY(articolo->text().startsWith("Nastro"));
+        // Numero sbagliato: si rifà l'ultima
+        d.findChild<QPushButton*>("giacenze_rifai")->click();
+        QCOMPARE(articolo->text(), QStringLiteral("Corda — nel programma 2,500"));
+        scrivi("3");
+        QTRY_COMPARE(conte.size(), 3);
+        QCOMPARE(conte[2].value("p_articolo_id").toString(), QStringLiteral("a3"));
+        QTRY_VERIFY(articolo->text().startsWith("Nastro"));
+        QVERIFY(d.findChild<QLabel*>("giacenze_conteggio")->text().startsWith("1 articolo"));
+    }
+
+    void cerca_ovunque()
+    {
+        const QDate oggi(2026, 12, 29);
+        QCOMPARE(CercaOvunque::giornoScritto("12/03/2025", oggi), QDate(2025, 3, 12));
+        QCOMPARE(CercaOvunque::giornoScritto("12.3.25", oggi), QDate(2025, 3, 12));
+        QCOMPARE(CercaOvunque::giornoScritto("31/12", oggi), QDate(2025, 12, 31));   // l'ultimo passato
+        QVERIFY(!CercaOvunque::giornoScritto("42-8", oggi).isValid());    // scontrino
+        QVERIFY(!CercaOvunque::giornoScritto("12.50", oggi).isValid());   // importo
+        QVERIFY(!CercaOvunque::giornoScritto("31/02/2025", oggi).isValid());
+
+        FintoServer server;
+        QStringList chieste;
+        server.gestore = [&](const FintoServer::Richiesta& r) -> FintoServer::Risposta {
+            if (r.percorso.contains("cerca_ovunque")) {
+                chieste << QJsonDocument::fromJson(r.corpo).object().value("p_testo").toString();
+                return {200, R"({"articoli": [{"id": "a1", "codice": "2001", "descrizione": "Pasta", "prezzo_vendita": 89, "giacenza": 58000, "attivo": true}],
+                                 "clienti": [{"id": "c1", "nome_completo": "Pastori Ugo"}], "fornitori": [], "fatture": [], "scontrini": []})"};
+            }
+            return {200, R"({"access_token": "a", "expires_in": 3600, "refresh_token": "r"})"};
+        };
+        ClientServer client;
+        client.configura(server.url(), "chiave");
+        client.impostaRefreshToken("r");
+        QWidget finestra;
+        finestra.resize(900, 600);
+        auto* l = new QVBoxLayout(&finestra);
+        auto* cerca = new CercaOvunque(client, &finestra, &finestra);
+        l->addWidget(cerca);
+        l->addStretch();
+        finestra.show();
+        finestra.activateWindow();
+        QSignalSpy scelto(cerca, &CercaOvunque::scelto);
+        auto* casella = cerca->findChild<QLineEdit*>("cerca_ovunque");
+        auto* lista = finestra.findChild<QListWidget*>("cerca_risultati");
+        casella->setFocus();
+        QTest::keyClicks(casella, "past");
+        QTRY_VERIFY(lista->isVisible());
+        QCOMPARE(chieste, QStringList("past"));   // una domanda sola, non una per lettera
+        QCOMPARE(lista->count(), 4);              // due titoli e due risultati
+        QTest::keyClick(casella, Qt::Key_Down);
+        QTest::keyClick(casella, Qt::Key_Return);
+        QCOMPARE(scelto.size(), 1);
+        QCOMPARE(scelto.first()[0].toString(), QStringLiteral("cliente"));
+        QVERIFY(!lista->isVisible() && casella->text().isEmpty());
+        // Lettore di barcode: Invio prima della risposta apre il primo trovato
+        QTest::keyClicks(casella, "8001234567890");
+        QTest::keyClick(casella, Qt::Key_Return);
+        QTRY_COMPARE(scelto.size(), 2);
+        QCOMPARE(scelto.last()[0].toString(), QStringLiteral("articolo"));
+        QTest::keyClicks(casella, "12/03/2025");
+        QTest::keyClick(casella, Qt::Key_Return);
+        QCOMPARE(scelto.last()[0].toString(), QStringLiteral("giorno"));
+        QTest::keyClicks(casella, "pa");
+        QTest::keyClick(casella, Qt::Key_Escape);
+        QVERIFY(casella->text().isEmpty());
+    }
+
+    void accesso_solo_col_tocco()
+    {
+        FintoServer server;
+        QStringList chiesti;
+        server.gestore = [&](const FintoServer::Richiesta& r) -> FintoServer::Risposta {
+            if (r.percorso == QLatin1String("/mdr/presentazione"))
+                return {200, R"({"servizio": "mondo-del-risparmio", "anon_key": "chiave"})"};
+            if (r.percorso == QLatin1String("/auth/v1/token?grant_type=pin")) {
+                const QString nome = QJsonDocument::fromJson(r.corpo).object().value("nome").toString();
+                chiesti << nome + QLatin1Char('/') + QJsonDocument::fromJson(r.corpo).object().value("pin").toString();
+                return {200, QStringLiteral(R"({"access_token": "a", "expires_in": 3600, "refresh_token": "r", "user": {"nome": "%1"}})").arg(nome).toUtf8()};
+            }
+            if (r.percorso.endsWith(QLatin1String("/rpc/ruolo_corrente")))
+                return {200, "\"amministratore\""};
+            if (r.percorso.contains(QLatin1String("/operatori")))
+                return {200, R"([
+                    {"id": "1", "nome": "Anna Maria", "ruolo": "amministratore", "attivo": true, "operatori_pin": {"updated_at": "2026-12-29T10:00:00Z"}},
+                    {"id": "2", "nome": "Luca", "ruolo": "magazziniere", "attivo": true, "operatori_pin": {"updated_at": "2026-12-29T10:00:00Z"}},
+                    {"id": "3", "nome": "Sara", "ruolo": "cassiere", "attivo": true, "operatori_pin": {"updated_at": "2026-12-29T10:00:00Z"}},
+                    {"id": "4", "nome": "Senza", "ruolo": "responsabile", "attivo": true, "operatori_pin": null}])"};
+            return {200, "[]"};
+        };
+        Impostazioni imp;
+        imp.server = server.url().toString();
+        imp.apiKey = QStringLiteral("chiave");
+        const QString file = m_dir.filePath("tocco.ini");
+        const auto premi = [](QWidget& f, const QString& nome) {
+            auto* b = f.findChild<QPushButton*>(nome);
+            QVERIFY2(b && b->isVisible() && b->isEnabled(), qPrintable(nome));
+            QTest::mouseClick(b, Qt::LeftButton);
+        };
+        const auto foto = [](QWidget& f, const QString& nome) {
+            if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+                QTest::qWait(100);
+                f.grab().save(cartella + "/tocco_" + nome + ".png");
+            }
+        };
+        {
+            FinestraGestione f(*m_archivio, imp, file, QStringLiteral("test"));
+            f.resize(1024, 700);   // schermo del POS meno la barra di Windows e il titolo
+            f.show();
+            QVERIFY(!f.findChild<QPushButton*>("accesso_indietro")->isVisible());   // nessun nome a cui tornare
+            for (const auto* l : {"A", "N", "N", "A", "spazio", "M", "A", "R", "I", "A"})
+                premi(f, QStringLiteral("lettera_") + l);
+            QCOMPARE(f.findChild<QLineEdit*>("accesso_nome")->text(), QStringLiteral("Anna Maria"));
+            foto(f, "nome");
+            premi(f, "accesso_avanti");
+            auto* pagina = f.findChild<QWidget*>("pagina_accesso");
+            QVERIFY(pagina->minimumSizeHint().width() <= 1024 && pagina->minimumSizeHint().height() <= 640);
+            for (const auto* c : {"1", "2", "9", "indietro", "3", "4"})
+                premi(f, QStringLiteral("pin_") + c);
+            premi(f, "accesso_entra");
+            QTRY_COMPARE(f.ruolo(), QStringLiteral("amministratore"));
+            QCOMPARE(chiesti, QStringList{"Anna Maria/1234"});
+            // Senza cassieri (non entrano in gestione) né chi non ha un PIN
+            QTRY_COMPARE(QSettings(file, QSettings::IniFormat).value("accesso/nomi").toStringList(), (QStringList{"Anna Maria", "Luca"}));
+        }
+        FinestraGestione f(*m_archivio, Impostazioni::carica(file), file, QStringLiteral("test"));
+        f.resize(1024, 700);
+        f.show();
+        const auto nomi = f.findChildren<QPushButton*>("accesso_persona");
+        QCOMPARE(nomi.size(), 2);
+        QVERIFY(nomi[0]->isChecked() && !nomi[1]->isChecked());   // l'ultimo che è entrato è già scelto
+        foto(f, "pin");
+        QTest::mouseClick(nomi[1], Qt::LeftButton);
+        for (int i = 0; i < 4; ++i)
+            premi(f, "pin_5");
+        premi(f, "accesso_entra");
+        QTRY_COMPARE(chiesti.value(1), QStringLiteral("Luca/5555"));
+    }
+
+    void accesso_mentre_il_server_si_avvia()
+    {
+        FintoServer server;
+        bool acceso = false;
+        server.gestore = [&](const FintoServer::Richiesta& r) -> FintoServer::Risposta {
+            if (r.percorso == QLatin1String("/mdr/presentazione"))
+                return acceso ? FintoServer::Risposta{200, R"({"servizio": "mondo-del-risparmio", "anon_key": "chiave"})"}
+                              : FintoServer::Risposta{502, "{}"};
+            return {404, R"({"message": "Not Found"})"};   // server fino alla 0.4.5: niente accesso con PIN
+        };
+        Impostazioni imp;
+        imp.server = server.url().toString();
+        imp.apiKey = QStringLiteral("chiave");
+        FinestraGestione f(*m_archivio, imp, m_dir.filePath("avvio.ini"), QStringLiteral("test"));
+        f.show();
+        f.attendiServer();
+        auto* stato = f.findChild<QLabel*>("accesso_server");
+        auto* entra = f.findChild<QPushButton*>("accesso_entra");
+        QTRY_VERIFY(stato->text().contains("si sta avviando"));
+        f.findChild<QLineEdit*>("accesso_nome")->setText("mario");
+        f.findChild<QLineEdit*>("accesso_pin")->setText("2468");
+        QVERIFY(!entra->isEnabled());
+        acceso = true;
+        QTRY_VERIFY_WITH_TIMEOUT(entra->isEnabled(), 8000);   // da solo, senza premere niente
+        QVERIFY(!stato->isVisible());
+        entra->click();
+        QTRY_VERIFY(f.findChild<QLabel*>("accesso_esito")->text().contains("versione vecchia"));
     }
 
     void server_locale_assente_non_si_avvia()

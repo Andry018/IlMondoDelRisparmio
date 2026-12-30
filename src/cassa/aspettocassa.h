@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/money.h"
+#include "stile.h"
 
 #include <QColor>
 #include <QKeySequence>
@@ -65,7 +66,10 @@ std::optional<Comando> comando(const QString& chiave);
 
 // Aspetto e disposizione della cassa, per postazione: sezione [aspetto] del file .ini.
 struct AspettoCassa {
-    enum class Tema { Chiaro, Scuro, Contrasto };
+    using Tema = TemaStile;
+    // Linguette: scontrino a sinistra, a destra pagine di tasti e tastierino (SchermataLinguette).
+    // Colonne: i pannelli in tre colonne, da spostare a piacere (ModificaSchermata).
+    enum class Schermata { Linguette, Colonne };
     enum class Testo { Normale = 100, Grande = 115, MoltoGrande = 130 };
 
     static constexpr int numeroColonne = 3;
@@ -74,7 +78,8 @@ struct AspettoCassa {
     static constexpr int massimoTastiRapidi = massimoTastiPerPagina * massimoPagine;
     static QString nomePagina(const TastoRapido& t);   // "Rapidi" se vuota
 
-    Tema tema = Tema::Chiaro;
+    Schermata schermata = Schermata::Linguette;
+    Tema tema = Tema::BluNotte;
     Testo testo = Testo::Normale;
     bool schermoCliente = false;        // schermata per il cliente sul secondo monitor
     int bloccoMinuti = 0;               // senza attività per tanti minuti l'operatore esce (0 = mai)
@@ -93,7 +98,8 @@ struct AspettoCassa {
     // Banconote e monete dei contanti fissi, in ordine (centesimi); quelle che mancano non si vedono
     QList<int> tagliContanti = tagliPredefiniti();
 
-    static QList<TastoRapido> predefiniti();   // gli shopper di SystemApp
+    static QList<TastoRapido> predefiniti();   // lo shopper da 0,10
+    int tastoShopper() const;                  // primo tasto rapido "Shopper..." (-1 = nessuno), per il tasto accanto al tastierino
     static QList<PostoPannello> disposizionePredefinita();
     static QStringList comandiPredefiniti();
     static QList<int> tagliPredefiniti();      // da 100 € a 1 cent
@@ -130,6 +136,5 @@ struct AspettoCassa {
 
 // Tema dell'intera applicazione (palette di Fusion).
 void applicaTema(AspettoCassa::Tema tema);
-QString nomeTema(AspettoCassa::Tema tema);
 
 } // namespace mdr

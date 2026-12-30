@@ -8,7 +8,7 @@ anche nel browser (`infra/palmare`), che serve per le prove e da PC.
 
 | Cartella / file | Contenuto |
 |---|---|
-| `www/app.js` | schermate e flussi (schede in basso, pannelli, tastierino quantità) |
+| `www/app.js` | schermate e flussi (menu a riquadri, pannelli, tastierino quantità) |
 | `www/api.js` | login (GoTrue) e chiamate a PostgREST, rinnovo del token |
 | `www/coda.js` | coda di conte e spunte quando il Wi-Fi manca (RPC idempotenti) |
 | `www/archivio.js` | copia degli articoli nel palmare (IndexedDB) per cercare e contare senza rete |
@@ -16,7 +16,7 @@ anche nel browser (`infra/palmare`), che serve per le prove e da PC.
 | `www/aggiornamenti.js`, `www/versione.js` | aggiornamenti da remoto (release GitHub firmate) |
 | `pubblica.ps1`, `pacchetto.mjs` | pubblicazione di un aggiornamento |
 | `qr_configurazione.ps1` | QR con server, chiave pubblica e token per configurare i palmari |
-| `www/icone.js`, `www/stile.css`, `www/index.html` | aspetto (stile Android/Material) |
+| `www/icone.js`, `www/stile.css`, `www/index.html` | aspetto (tema del negozio, adattivo dal telefono al PC) |
 | `android/` | progetto Android generato da Capacitor (icona, schermata di avvio, permessi) |
 | `capacitor.config.json` | id dell'app, http verso il server del negozio, barre di sistema |
 | `crea_apk.ps1` | costruisce l'APK |
@@ -86,7 +86,7 @@ La pagina con il QR contiene il token: va cancellata dopo aver configurato i pal
 1. Copiare l'APK sul palmare (cavo USB, chiavetta o download) e aprirlo; Android chiede di
    permettere l'installazione da questa origine.
 2. Al primo avvio: **Server** → indirizzo `http://<ip-server>:8000` e chiave pubblica (ANON_KEY dal
-   `.env` di Supabase), poi accesso con l'account dell'operatore.
+   `.env` di Supabase), poi nome e PIN, gli stessi della gestione.
 3. Impostare il lettore del palmare in **modalità tastiera** (keyboard wedge) con **Invio dopo la
    lettura**.
 
@@ -112,7 +112,7 @@ e `test/gateway_prova.py` (serve `www/` e imita il login di Supabase), poi `test
 guida Chrome con uno schermo da palmare: accesso, inventario (lettore, tastierino, ricerca, conta
 senza rete dall'archivio del palmare), prezzi, ricevimento e carico, etichette, profilo, chiusura
 dell'inventario. Alla fine controlla il database e salva gli screenshot. Utenti di prova:
-`magazzino@prova.lan` e `responsabile@prova.lan`, password `prova`.
+`Marco` (PIN 4444) e `Laura` (PIN 2222).
 
 Con i dati veri:
 
@@ -121,7 +121,8 @@ Con i dati veri:
 .\palmare\test\simula_su_supabase.ps1 [-Reparto 5]                                # Supabase vero in WSL
 ```
 
-`simula_su_supabase.ps1` usa il Supabase di prova in WSL (`/opt/mdr-supabase`, vedi
+**Dalla 0.4.7 `simula_su_supabase.ps1` non va più**: il login di Supabase non conosce nome e PIN. Com'era:
+usa il Supabase di prova in WSL (`/opt/mdr-supabase`, vedi
 `infra/supabase/README.md`) con i dati importati da SystemApp: aggiunge la migrazione del palmare
 e gli operatori `magazzino@` / `responsabile@negozio.lan` (password `prova`) se mancano, fa un
 backup dello schema `public`, sceglie articoli veri e simula una fattura del fornitore, poi

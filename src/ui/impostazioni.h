@@ -28,6 +28,7 @@ struct Impostazioni {
     QString rtMatricola;     // ultima matricola letta dal registratore (serve se all'avvio è spento)
     QString rtPagamenti;     // paymentType per ogni pagamento, es. "contanti=1; carta=3" ("/n" = index)
     QString rtAliquote;      // aliquote -> indice IVA dell'RT, es. "2200=1; 1000=2"; vuoto = IVA dal reparto
+    bool rtProva = false;    // modalità prova: documenti NON fiscali al posto degli scontrini (vedi StampanteFiscale)
 
     // Aggiornamento automatico da GitHub Releases (token solo per repository privati).
     QString repositoryAggiornamenti = QStringLiteral("Andry018/IlMondoDelRisparmio");

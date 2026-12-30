@@ -13,25 +13,6 @@ namespace mdr {
 
 namespace {
 
-QString chiave(AspettoCassa::Tema t)
-{
-    switch (t) {
-    case AspettoCassa::Tema::Scuro: return QStringLiteral("scuro");
-    case AspettoCassa::Tema::Contrasto: return QStringLiteral("contrasto");
-    case AspettoCassa::Tema::Chiaro: break;
-    }
-    return QStringLiteral("chiaro");
-}
-
-AspettoCassa::Tema temaDa(const QString& s)
-{
-    if (s == QLatin1String("scuro"))
-        return AspettoCassa::Tema::Scuro;
-    if (s == QLatin1String("contrasto"))
-        return AspettoCassa::Tema::Contrasto;
-    return AspettoCassa::Tema::Chiaro;
-}
-
 AspettoCassa::Testo testoDa(int scala)
 {
     if (scala >= 130)
@@ -101,7 +82,7 @@ const QList<Comando>& tuttiIComandi()
 {
     static const QList<Comando> elenco{
         {QStringLiteral("contanti"), QStringLiteral("Contanti"), QKeySequence(Qt::Key_F5)},
-        {QStringLiteral("carta"), QStringLiteral("Carta"), QKeySequence(Qt::Key_F6)},
+        {QStringLiteral("carta"), QStringLiteral("Carta / Bancomat"), QKeySequence(Qt::Key_F6)},
         {QStringLiteral("bancomat"), QStringLiteral("Bancomat"), QKeySequence(Qt::Key_F7)},
         {QStringLiteral("altri_pagamenti"), QStringLiteral("Altri pagamenti"), QKeySequence()},
         {QStringLiteral("articolo_libero"), QStringLiteral("Articolo libero"), QKeySequence(Qt::Key_F2)},
@@ -139,7 +120,9 @@ QStringList AspettoCassa::comandiPredefiniti()
     // Sullo schermo quelli di ogni scontrino; quantità e storno sono anche sulla riga (✕).
     // Chiusura Z, cassetto, operatore e gli altri comandi stanno nella fila sotto le righe dello
     // scontrino (Cassa…, Apri cassetto, Operatore) e sui tasti F.
-    return {QStringLiteral("contanti"), QStringLiteral("carta"), QStringLiteral("bancomat"),
+    // Un solo tasto per carta e bancomat: lo distingue il POS, per il registratore sono entrambi
+    // pagamento elettronico (codice 3). "Bancomat" resta fra i comandi aggiungibili.
+    return {QStringLiteral("contanti"), QStringLiteral("carta"),
             QStringLiteral("altri_pagamenti"), QStringLiteral("articolo_libero"), QStringLiteral("sconto"),
             QStringLiteral("annulla")};
 }
@@ -322,9 +305,16 @@ void AspettoCassa::normalizza()
 QList<TastoRapido> AspettoCassa::predefiniti()
 {
     return {
-        {QStringLiteral("Shopper 0,05"), QStringLiteral("8000000000001"), QStringLiteral("verde"), Money::fromCents(5)},
         {QStringLiteral("Shopper 0,10"), QStringLiteral("8000000000002"), QStringLiteral("verde"), Money::fromCents(10)},
     };
+}
+
+int AspettoCassa::tastoShopper() const
+{
+    for (int i = 0; i < tastiRapidi.size(); ++i)
+        if (tastiRapidi[i].etichetta.startsWith(QLatin1String("shopper"), Qt::CaseInsensitive))
+            return i;
+    return -1;
 }
 
 AspettoCassa AspettoCassa::carica(const QString& file)
@@ -332,7 +322,8 @@ AspettoCassa AspettoCassa::carica(const QString& file)
     QSettings s(file, QSettings::IniFormat);
     AspettoCassa a;
     s.beginGroup(QStringLiteral("aspetto"));
-    a.tema = temaDa(s.value("tema").toString());
+    a.tema = temaDaChiave(s.value("tema").toString(), a.tema);
+    a.schermata = s.value("schermata").toString() == QLatin1String("colonne") ? Schermata::Colonne : Schermata::Linguette;
     a.testo = testoDa(s.value("testo", 100).toInt());
     if (s.contains("pannelli")) {
         a.pannelli.clear();
@@ -399,6 +390,11 @@ AspettoCassa AspettoCassa::carica(const QString& file)
                 a.tastiRapidi << t;
         }
         s.endArray();
+        // Lo shopper da 0,05 non si vende più: tolto una volta dai tasti già salvati (chi lo rimette lo tiene)
+        if (s.value("versione_tasti", 1).toInt() < 2)
+            a.tastiRapidi.removeIf([](const TastoRapido& t) {
+                return t.codice == QLatin1String("8000000000001") && t.etichetta == QLatin1String("Shopper 0,05");
+            });
     }
     s.endGroup();
     a.normalizza();
@@ -409,7 +405,9 @@ void AspettoCassa::salva(const QString& file) const
 {
     QSettings s(file, QSettings::IniFormat);
     s.beginGroup(QStringLiteral("aspetto"));
-    s.setValue("tema", chiave(tema));
+    s.setValue("tema", chiaveTema(tema));
+    s.setValue("schermata", schermata == Schermata::Colonne ? QStringLiteral("colonne") : QStringLiteral("linguette"));
+    s.setValue("versione_tasti", 2);
     s.setValue("testo", scala());
     // Le chiavi delle versioni precedenti si tolgono: ora vale "pannelli"
     for (const char* vecchia : {"tastierino_a_sinistra", "mostra_tastierino", "mostra_giornale"})
@@ -451,21 +449,10 @@ void AspettoCassa::salva(const QString& file) const
     s.endGroup();
 }
 
-QString nomeTema(AspettoCassa::Tema tema)
-{
-    switch (tema) {
-    case AspettoCassa::Tema::Scuro: return QStringLiteral("Scuro");
-    case AspettoCassa::Tema::Contrasto: return QStringLiteral("Alto contrasto");
-    case AspettoCassa::Tema::Chiaro: break;
-    }
-    return QStringLiteral("Chiaro");
-}
-
 void applicaTema(AspettoCassa::Tema tema)
 {
     // Stesso stile della gestione (src/ui/stile): palette e foglio di stile del tema scelto
-    applicaStile(tema == AspettoCassa::Tema::Scuro       ? TemaStile::Scuro
-                 : tema == AspettoCassa::Tema::Contrasto ? TemaStile::Contrasto
-                                                         : TemaStile::Chiaro);
+    applicaStile(tema);
 }
+
 } // namespace mdr

@@ -1,9 +1,11 @@
 #include "schedaarticolo.h"
 
+#include "andamentoarticolo.h"
 #include "comune.h"
 #include "core/quantita.h"
 #include "tabellaserver.h"
 #include "vistaserver.h"
+#include "stile.h"
 
 #include <QCheckBox>
 #include <QDateTime>
@@ -22,6 +24,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QStyle>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 namespace mdr {
@@ -153,12 +156,24 @@ SchedaArticolo::SchedaArticolo(ClientServer& client, QWidget* parent)
     layout->addWidget(prezzi);
 
     // Magazzino
-    auto* magazzino = new QGroupBox(QStringLiteral("Magazzino"), this);
+    // Magazzino e vendite nello stesso posto: una sotto l'altra non stanno a 700 punti di altezza
+    auto* linguette = new QTabWidget(this);
+    linguette->setObjectName("scheda_linguette");
+    auto* pagina = new QWidget(linguette);
+    auto* lp = new QVBoxLayout(pagina);
+    lp->setContentsMargins(8, 6, 8, 6);
+    auto* magazzino = new QWidget(pagina);
     m_magazzino = new QGridLayout(magazzino);
-    layout->addWidget(magazzino);
-    m_ultimoCarico = new QLabel(this);
+    m_magazzino->setContentsMargins(0, 0, 0, 0);
+    lp->addWidget(magazzino);
+    m_ultimoCarico = new QLabel(pagina);
     m_ultimoCarico->setWordWrap(true);
-    layout->addWidget(m_ultimoCarico);
+    lp->addWidget(m_ultimoCarico);
+    lp->addStretch();
+    linguette->addTab(pagina, QStringLiteral("Magazzino"));
+    m_andamento = new AndamentoArticolo(client, linguette);
+    linguette->addTab(m_andamento, QStringLiteral("Vendite"));
+    layout->addWidget(linguette, 1);
 
     // Spunte e comandi
     auto* spunte = new QHBoxLayout;
@@ -186,9 +201,8 @@ SchedaArticolo::SchedaArticolo(ClientServer& client, QWidget* parent)
     comandi->addStretch();
     comandi->addWidget(m_salva);
     layout->addLayout(comandi);
-    layout->addStretch();
 
-    m_contenuto = {prezzi, magazzino, m_ultimoCarico, m_lotto, m_medico, m_attivo, bMovimenti, bStorico, bEtichetta,
+    m_contenuto = {prezzi, linguette, m_lotto, m_medico, m_attivo, bMovimenti, bStorico, bEtichetta,
                    bAnagrafica, m_salva};
     for (auto* w : std::as_const(m_contenuto))
         w->setEnabled(false);
@@ -211,6 +225,7 @@ SchedaArticolo::SchedaArticolo(ClientServer& client, QWidget* parent)
 void SchedaArticolo::mostra(const QString& articoloId)
 {
     m_id = articoloId;
+    m_andamento->impostaArticolo(articoloId);
     if (articoloId.isEmpty()) {
         m_dati = {};
         m_titolo->setText(QStringLiteral("Selezionare un articolo dall'elenco"));
@@ -323,7 +338,7 @@ void SchedaArticolo::ricalcola()
         m_margine->setText(QStringLiteral("Ricarico effettivo <b>%1</b> · margine <b>%2</b>")
                                .arg(r ? testoPercentuale(*r) : QStringLiteral("—"), m ? testoPercentuale(*m) : QStringLiteral("—")));
     } else {
-        m_margine->setText(QStringLiteral("<span style='color:#c62828'>Costo o prezzo non validi</span>"));
+        m_margine->setText(QStringLiteral("<span style='color:%1'>Costo o prezzo non validi</span>").arg(coloriAttuali().pericolo.name()));
     }
 }
 

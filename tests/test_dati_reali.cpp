@@ -3,7 +3,7 @@
 // Si salta se MDR_PROVA_SERVER non è impostata. Variabili:
 //   MDR_PROVA_SERVER, MDR_PROVA_CHIAVE         indirizzo e chiave anon del server
 //   MDR_PROVA_TERMINALE, MDR_PROVA_TERMINALE_PASSWORD   account della cassa (es. cassa1@negozio.lan)
-//   MDR_PROVA_AMMINISTRATORE, MDR_PROVA_AMMINISTRATORE_PASSWORD   per le schede della gestione
+//   MDR_PROVA_AMMINISTRATORE, MDR_PROVA_AMMINISTRATORE_PIN   per le schede della gestione
 //   MDR_PROVA_OPERATORE        "codice:PIN" di un operatore, per la vendita
 //   MDR_PROVA_VENDITA=1        registra davvero una vendita e una chiusura Z (simulatore RT):
 //                              SOLO su un server di prova, MAI su quello del negozio
@@ -181,7 +181,7 @@ private slots:
         finestra.resize(1024, 768);
         finestra.show();
         QSignalSpy verificato(&finestra, &FinestraGestione::accessoVerificato);
-        finestra.findChild<ClientServer*>()->accedi(env("MDR_PROVA_AMMINISTRATORE"), env("MDR_PROVA_AMMINISTRATORE_PASSWORD"));
+        finestra.findChild<ClientServer*>()->accediConPin(env("MDR_PROVA_AMMINISTRATORE"), env("MDR_PROVA_AMMINISTRATORE_PIN"));
         QTRY_VERIFY_WITH_TIMEOUT(!verificato.isEmpty() && !finestra.ruolo().isEmpty(), 15000);
         QCOMPARE(finestra.ruolo(), QStringLiteral("amministratore"));
 

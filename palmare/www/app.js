@@ -3,7 +3,7 @@
 // Il lettore di codici integrato "scrive" il codice e preme Invio: il campo del lettore è
 // sempre pronto a riceverlo.
 
-import { Server, ErroreServer, emailAccount, indirizzoServer, chiaveDalServer } from "./api.js";
+import { Server, ErroreServer, indirizzoServer, chiaveDalServer } from "./api.js";
 import { Coda } from "./coda.js";
 import { ArchivioArticoli } from "./archivio.js";
 import { icona } from "./icone.js";
@@ -74,7 +74,7 @@ function avviso(testo, tipo = "ok") {
     suono(tipo === "ok" ? "ok" : "errore");
     lampeggiaLettore(tipo);
     const el = $("#avviso");
-    const simbolo = tipo === "ok" ? "ok" : tipo === "attenzione" ? "senzarete" : "attenzione";
+    const simbolo = tipo === "ok" ? "ok" : tipo === "attenzione" ? "info" : "attenzione";
     el.innerHTML = `${icona(simbolo)}<span>${esc(testo)}</span>`;
     el.className = tipo === "ok" ? "" : tipo;
     el.hidden = false;
@@ -95,8 +95,9 @@ function errore(e) {
 function segnaRete(ok) {
     const b = $("#rete");
     b.className = "tasto-icona " + (ok ? "ok" : "ko");
-    b.innerHTML = icona(ok ? "nuvola" : "senzarete");
+    b.innerHTML = icona(ok ? "nuvola" : "nuvola-off");
     b.title = ok ? "Collegato al server" : "Server non raggiungibile";
+    b.setAttribute("aria-label", b.title);
 }
 server.alCambioRete = segnaRete;
 
@@ -132,6 +133,8 @@ function disegna(voce) {
     $("#vista").replaceChildren(vista);
     window.scrollTo(0, 0);
     voce[0](...voce[1]);
+    // Il lettore in basso è fisso: la pagina lascia spazio perché non copra l'ultima riga.
+    document.body.classList.toggle("con-lettore", !!vista.querySelector(".lettore"));
     aggiornaBarra();
 }
 function mostra(fn, ...argomenti) {
@@ -205,24 +208,49 @@ function tornaAlMenu() {
 $("#menu").innerHTML = icona("menu");
 $("#menu").addEventListener("click", tornaAlMenu);
 
+function inizialiOperatore() {
+    // Solo lettere e cifre: "Marco (magazzino)" dà "MM", non "M(".
+    const parole = (stato.nome || "").match(/[\p{L}\p{N}]+/gu) || [];
+    return parole.slice(0, 2).map((p) => p[0]).join("").toUpperCase();
+}
+
+// Nella barra il profilo mostra le iniziali dell'operatore, non una figura anonima.
+function aggiornaAvatar() {
+    const b = $("#profilo");
+    const iniziali = inizialiOperatore();
+    b.innerHTML = iniziali ? `<span class="avatar">${esc(iniziali)}</span>` : icona("utente");
+    b.title = stato.nome ? `${stato.nome}${stato.ruolo ? ` · ${stato.ruolo}` : ""}` : "Profilo";
+    b.setAttribute("aria-label", stato.nome ? `Profilo di ${stato.nome}` : "Profilo");
+}
+
 function entraNellApp() {
     document.body.classList.remove("senza-barra");
     document.body.classList.add("senza-schede");   // niente barra in basso: il menu è la prima schermata
     $("#barra").hidden = false;
     $("#schede").hidden = true;
+    aggiornaAvatar();
     tornaAlMenu();
     sincronizzaArticoli();
 }
 
 function vistaMenu() {
-    titolo("Mondo del Risparmio", [stato.nome, stato.ruolo].filter(Boolean).join(" · "));
+    // "Marco (magazzino)" è il nome breve: nel sottotitolo resta il ruolo, senza ripetere la parentesi.
+    const nomeBreve = (stato.nome || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+    titolo("Mondo del Risparmio", [nomeBreve, stato.ruolo].filter(Boolean).join(" · "));
     const radice = vista;
-    const griglia = html(`<div class="menu">${schedePermesse().map((s) => `
+    const oggi = new Date().toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
+    const griglia = html(`
+        <div class="testata-menu">
+            <span class="occhiello">${esc(oggi)}</span>
+            <h2>Cosa vuoi fare?</h2>
+            <p>Tocca una funzione per iniziare.</p>
+        </div>
+        <div class="menu">${schedePermesse().map((s) => `
         <button class="tessera" data-tab="${s.id}">
             <span class="bollo-icona">${icona(s.icona)}</span>
-            <b>${esc(s.nome)}</b>
-            <small>${esc(s.descrizione)}</small>
+            <span class="testo-tessera"><b>${esc(s.nome)}</b><small>${esc(s.descrizione)}</small></span>
             <span class="contatore" hidden></span>
+            <span class="apri">${icona("avanti")}</span>
         </button>`).join("")}</div>`);
     griglia.querySelectorAll(".tessera").forEach((b) => b.addEventListener("click", () => mostraScheda(b.dataset.tab)));
     radice.appendChild(griglia);
@@ -445,7 +473,7 @@ async function trovaArticolo(testo, { sconosciuto = false } = {}) {
     if (lista.length === 1 || lista[0].trovato_per !== "descrizione") return lista[0];
     return new Promise((risolvi) => {
         const f = apriFoglio(`<h2>Scegli l'articolo</h2><div class="sotto">${lista.length} risultati per "${esc(testo)}"</div>
-            <ul class="elenco" style="margin-top:12px;box-shadow:none;border:1px solid var(--linea)"></ul>`, () => risolvi(null));
+            <ul class="elenco" style="margin-top:12px"></ul>`, () => risolvi(null));
         const ul = f.querySelector("ul");
         for (const a of lista) {
             const li = html(`<li class="riga-elenco toccabile"><div class="testo"><b>${esc(a.descrizione)}</b>
@@ -468,7 +496,7 @@ function vistaConfigurazione() {
     vista.appendChild(html(`
         <div class="accesso">
             ${intestazioneAccesso("Collega il palmare al server del negozio")}
-            <p class="sotto" style="text-align:center">Leggi il <b>QR</b> della gestione (scheda Palmare) con il lettore${fotocameraDisponibile() ? " o la fotocamera" : ""}, oppure scrivi l'indirizzo del server.</p>
+            <p class="sotto">Leggi il <b>QR</b> della gestione (scheda Palmare) con il lettore${fotocameraDisponibile() ? " o la fotocamera" : ""}, oppure scrivi l'indirizzo del server.</p>
             ${fotocameraDisponibile() ? `<button class="tasto contorno largo" id="qr-fotocamera" type="button">${icona("fotocamera")}Leggi il QR con la fotocamera</button>` : ""}
             <form id="imp">
                 <label class="etichetta">Indirizzo del server</label>
@@ -534,40 +562,54 @@ function mostraAccesso() { schermoIntero(vistaAccesso); }
 function vistaAccesso() {
     vista.appendChild(html(`
         <div class="accesso">
-            ${intestazioneAccesso("Accedi con il tuo account operatore")}
+            ${intestazioneAccesso("Scrivi il tuo nome e il PIN")}
             <form id="login" autocomplete="on">
-                <label class="etichetta">Account (es. mario)</label>
-                <input class="campo" name="email" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required>
-                <label class="etichetta">Password</label>
-                <input class="campo" name="password" type="password" autocomplete="current-password" required>
-                <button class="tasto pieno largo" type="submit" style="margin-top:22px">Accedi</button>
+                <label class="etichetta">Nome</label>
+                <input class="campo" name="nome" type="text" autocomplete="username" spellcheck="false" required>
+                <label class="etichetta">PIN</label>
+                <div class="campo-password">
+                    <input class="campo" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="current-password" required>
+                    <button type="button" class="mostra" id="mostra-pin" aria-label="Mostra PIN">${icona("occhio")}</button>
+                </div>
+                <button class="tasto pieno largo" type="submit" style="margin-top:22px">Entra</button>
             </form>
             <button class="tasto contorno largo" id="vai-imp" style="margin-top:10px">${icona("server")}Server</button>
         </div>`));
     $("#vai-imp", vista).addEventListener("click", () => schermoIntero(vistaConfigurazione));
+    const campoPin = $("#login [name=pin]", vista);
+    const mostraPin = $("#mostra-pin", vista);
+    mostraPin.addEventListener("click", () => {
+        const nascosta = campoPin.type === "password";
+        campoPin.type = nascosta ? "text" : "password";
+        mostraPin.innerHTML = icona(nascosta ? "occhio-chiuso" : "occhio");
+        mostraPin.setAttribute("aria-label", nascosta ? "Nascondi PIN" : "Mostra PIN");
+        campoPin.focus();
+    });
     $("#login", vista).addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = new FormData(ev.target);
         const tasto = ev.target.querySelector("button");
         tasto.disabled = true;
         try {
-            await server.accedi(emailAccount(f.get("email")), f.get("password"));
+            await server.accedi(f.get("nome"), f.get("pin"));
             await caricaOperatore();
             if (!stato.ruolo) {
                 server.esci();
                 avviso("Utente non abilitato: chiedi all'amministratore", "errore");
                 return;
             }
-            localStorage.setItem("mdr.email", f.get("email"));
+            localStorage.setItem("mdr.nome", stato.nome || f.get("nome").trim());
+            localStorage.removeItem("mdr.email");
             entraNellApp();
         } catch (e) {
-            avviso(e.stato === 400 ? "Account o password errati" : e.message, "errore");
+            avviso(e.stato === 400 ? "Nome o PIN sbagliati" : e.message, "errore");
         } finally {
             tasto.disabled = false;
         }
     });
-    const email = localStorage.getItem("mdr.email");
-    if (email) { $("#login", vista).email.value = email; $("#login", vista).password.focus(); }
+    // "mdr.email": salvato dalle versioni con la password
+    const nome = localStorage.getItem("mdr.nome") || (localStorage.getItem("mdr.email") || "").replace(/@negozio\.lan$/i, "");
+    if (nome) { $("#login", vista).elements.nome.value = nome; $("#login", vista).elements.pin.focus(); }
 }
 
 async function caricaOperatore() {
@@ -577,6 +619,7 @@ async function caricaOperatore() {
         stato.nome = o?.nome || "";
     } catch { stato.nome = ""; }
     localStorage.setItem("mdr.operatore", JSON.stringify({ ruolo: stato.ruolo, nome: stato.nome }));
+    aggiornaAvatar();
 }
 
 // ---------------------------------------------------------------------------------------
@@ -590,11 +633,11 @@ async function apriProfilo() {
     const apk = await aggiornamenti.apkDaInstallare().catch(() => null);
     const f = apriFoglio(`
         <div class="intestazione">
-            <div class="bollo-icona">${icona("utente")}</div>
+            <div class="bollo-icona avatar-grande">${inizialiOperatore() || icona("utente")}</div>
             <div><h2>${esc(stato.nome || "Operatore")}</h2><div class="sotto">${esc(stato.ruolo || "")}</div></div>
         </div>
         <div class="sezione">Sincronizzazione</div>
-        <ul class="elenco" style="box-shadow:none;border:1px solid var(--linea)">
+        <ul class="elenco">
             <li class="riga-elenco"><div class="testo"><b>Articoli nel palmare</b>
                 <small>${s.articoli} articoli${s.aggiornato ? ` · aggiornati alle ${new Date(s.aggiornato).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}` : ""}</small></div>
                 <button class="tasto-icona" id="sincronizza" aria-label="Aggiorna">${icona("aggiorna")}</button></li>
@@ -607,7 +650,7 @@ async function apriProfilo() {
             <li class="riga-elenco"><div class="testo"><b>Server</b><small>${esc(server.url)}</small></div></li>
         </ul>
         <div class="sezione">App</div>
-        <ul class="elenco" style="box-shadow:none;border:1px solid var(--linea)">
+        <ul class="elenco">
             <li class="riga-elenco"><div class="testo"><b>Versione ${esc(VERSIONE)}</b>
                 <small>${esc(statoAggiornamenti(pronta, apk))}</small></div>
                 ${aggiornamenti.attivo ? `<button class="tasto-icona" id="controlla-agg" aria-label="Controlla aggiornamenti">${icona("aggiorna")}</button>` : ""}</li>
@@ -689,6 +732,7 @@ function vistaPrezzi() {
                         ${a.attivo ? "" : ' · <span class="pastiglia meno">non attivo</span>'}
                         ${a.offline ? ' · <span class="pastiglia piu">dati del palmare</span>' : ""}</div></div>
                 </div>
+                <div class="sopra-prezzo">Prezzo di vendita</div>
                 <div class="prezzo">${euro(a.prezzo_vendita)}${a.unita === "PZ" ? "" : ` <small>/ ${esc(unita)}</small>`}</div>
                 <div class="griglia-dati">
                     <div class="dato ${sottoScorta ? "allarme" : ""}"><span>Giacenza</span><b>${a.giacenza === null ? "—" : quantita(a.giacenza, a.unita)}</b></div>
@@ -738,7 +782,7 @@ async function vistaInventario() {
         return;
     }
 
-    titolo("Inventario", inv.descrizione);
+    titolo("Inventario", inv.descrizione || "In corso");
     const unoPerLettura = localStorage.getItem("mdr.unoPerLettura") === "1";
     vista.appendChild(html(`
         <div class="scheda">

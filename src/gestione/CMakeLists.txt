@@ -2,9 +2,16 @@
 add_library(mdr_gestione STATIC
     vistaarticoli.h      vistaarticoli.cpp
     finestragestione.h   finestragestione.cpp
+    paginaaccesso.h      paginaaccesso.cpp
     tabellaserver.h      tabellaserver.cpp
     vistaserver.h        vistaserver.cpp
     vistareport.h        vistareport.cpp
+    confrontoanni.h      confrontoanni.cpp
+    merceferma.h         merceferma.cpp
+    guadagnovendite.h    guadagnovendite.cpp
+    andamentoarticolo.h  andamentoarticolo.cpp
+    dialogogiacenze.h    dialogogiacenze.cpp
+    cercaovunque.h       cercaovunque.cpp
     vistacontrolli.h     vistacontrolli.cpp
     vistamagazzino.h     vistamagazzino.cpp
     vistaarticoliserver.h vistaarticoliserver.cpp
@@ -28,6 +35,11 @@ add_library(mdr_gestione STATIC
     serverlocale.h       serverlocale.cpp
     dialoginventari.h    dialoginventari.cpp
     vistapromozioni.h    vistapromozioni.cpp
+    openapi.h            openapi.cpp
+    dialogoaruba.h       dialogoaruba.cpp
+    dialogoopenapi.h     dialogoopenapi.cpp
+    archiviofatture.h    archiviofatture.cpp
+    dialogoarchiviofatture.h dialogoarchiviofatture.cpp
 )
 target_include_directories(mdr_gestione PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Qt6 REQUIRED COMPONENTS PrintSupport)   # etichette prezzi

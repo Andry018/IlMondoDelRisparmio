@@ -3,6 +3,7 @@
 #include "comune.h"
 #include "filetabella.h"
 #include "vistaserver.h"
+#include "stile.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -163,7 +164,7 @@ void DialogoOrdine::mostra(const QJsonArray& righe)
         m_tabella->setItem(i, Descrizione, cella(a.value("descrizione").toString()));
         auto* giacenza = cella(q("giacenza"), true);
         if (a.value("giacenza").toInteger() < 0)
-            giacenza->setForeground(QBrush(QColor(0xc6, 0x28, 0x28)));
+            giacenza->setForeground(QBrush(coloriAttuali().pericolo));
         m_tabella->setItem(i, Giacenza, giacenza);
         m_tabella->setItem(i, Venduti, cella(q("venduto"), true));
         m_tabella->setItem(i, AlGiorno, cella(q("media_giorno"), true));
@@ -200,7 +201,7 @@ void DialogoOrdine::ricalcolaTotale()
     QSet<QString> fornitori;
     for (int i = 0; i < m_tabella->rowCount(); ++i) {
         const auto q = quantitaRiga(i);
-        m_tabella->item(i, DaOrdinare)->setForeground(q ? palette().text() : QBrush(Qt::red));
+        m_tabella->item(i, DaOrdinare)->setForeground(q ? palette().text() : QBrush(coloriAttuali().pericolo));
         const auto costo = Money::fromCents(m_righe[i].toObject().value("costo_ultimo").toInteger());
         const Money valore = q ? costo * *q : Money();
         m_tabella->item(i, Valore)->setText(q && *q > Quantita() ? valore.toString() : QString());

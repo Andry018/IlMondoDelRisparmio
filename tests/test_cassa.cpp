@@ -1,4 +1,6 @@
 #include "dialogocontanti.h"
+#include "dialogocassa.h"
+#include "dialogofattura.h"
 #include "dialogooperatore.h"
 #include "dimostrativi.h"
 #include "italiano.h"
@@ -14,6 +16,8 @@
 #include "primainstallazione.h"
 #include "schermocliente.h"
 #include "vistaaspetto.h"
+#include "schermatalinguette.h"
+#include "stile.h"
 #include "vistacassa.h"
 #include "vistavendite.h"
 
@@ -35,6 +39,8 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QScrollBar>
+#include <QTextEdit>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -52,6 +58,14 @@ class TestCassa : public QObject {
     std::unique_ptr<FinestraCassa> m_finestra;
 
     VistaCassa* cassa() { return m_finestra->cassa(); }
+
+    // La schermata a colonne, quella che si personalizza trascinando
+    static AspettoCassa colonne()
+    {
+        AspettoCassa a;
+        a.schermata = AspettoCassa::Schermata::Colonne;
+        return a;
+    }
 
     void clic(const QString& nome)
     {
@@ -327,6 +341,146 @@ private slots:
         QVERIFY2(testo.contains(QRegularExpression("DOC \\d{4}-\\d{4}  .*1,89")), qPrintable(testo));
     }
 
+    // Schermata a linguette: riquadro, scontrino, pagine e tasti accanto al tastierino
+    void schermata_a_linguette()
+    {
+        const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        auto foto = [&](const QString& nome) {
+            if (cartella.isEmpty())
+                return;
+            QTest::qWait(60);
+            m_finestra->grab().save(cartella + "/linguette_" + nome + ".png");
+        };
+        m_finestra->resize(1024, 768);
+        auto* l = cassa()->linguette();
+        QVERIFY(cassa()->aLinguette() && l->isVisible());
+        QVERIFY(!cassa()->colonnaSchermo(0)->isVisible());
+        QCOMPARE(l->pagina(), QStringLiteral("pagamenti"));
+        for (const char* k : {"codice", "righe", "scontrino_1", "tasto_7", "l_contanti", "l_shopper", "l_banconota_2000"})
+            QVERIFY2(cassa()->findChild<QWidget*>(k)->isVisible(), k);
+        foto("vuota");
+
+        // Shopper accanto al tastierino, quantità battuta prima
+        clic("tasto_2");
+        clic("l_shopper");
+        cassa()->leggi("3*1002");
+        cassa()->leggi("1001");
+        cassa()->leggi("2001");
+        QCOMPARE(cassa()->carrello().righe().first().descrizione, QStringLiteral("SHOPPER 0.10"));
+        QCOMPARE(testo("riquadro_titolo"), QStringLiteral("DA PAGARE"));
+        QCOMPARE(testo("riquadro_pezzi"), QString::number(SchermataLinguette::pezzi(cassa()->carrello())));
+        const Money totale = cassa()->carrello().totale();
+        QCOMPARE(testo("riquadro_totale_scontrino"), totale.toString());
+        QVERIFY(testo("conto_scontrino").contains(totale.toString()));
+        // Quantità sotto la descrizione, come sulla carta
+        auto* righe = cassa()->findChild<QTableWidget*>("righe");
+        QVERIFY2(righe->item(1, 0)->text().contains("3 x 2,49"), qPrintable(righe->item(1, 0)->text()));
+        QVERIFY(righe->isColumnHidden(2));
+        // Carattere a larghezza fissa come lo scontrino stampato, coi colori dello stile scelto (niente fondo bianco)
+        for (QWidget* w : {static_cast<QWidget*>(righe), cassa()->findChild<QWidget*>("conto_scontrino"),
+                           cassa()->findChild<QWidget*>("scontrino_emesso")}) {
+            const QFontMetrics fm(w->font());
+            QVERIFY2(fm.horizontalAdvance("iiii") == fm.horizontalAdvance("MMMM"), qPrintable(w->objectName()));
+        }
+        foto("scontrino");
+
+        // Ogni linguetta apre la sua pagina
+        for (const QString k : {"contanti", "reparti", "scontrino", "cassa", "fattura", "sistema", "pagamenti"}) {
+            clic("linguetta_" + k);
+            QCOMPARE(l->pagina(), k);
+            foto("pagina_" + k);
+        }
+        QVERIFY(!cassa()->findChild<QWidget*>("giornale")->isVisible());
+
+        // Acconto con 5 euro, poi il resto con 100: resto in grande e scontrino emesso in vista
+        clic("l_banconota_500");
+        QVERIFY2(testo("riquadro_titolo").contains("RESTA"), qPrintable(testo("riquadro_titolo")));
+        foto("acconto");
+        clic("l_banconota_10000");
+        QVERIFY(cassa()->carrello().vuoto());
+        const Money resto = Money::fromCents(10500) - totale;
+        QCOMPARE(testo("riquadro_titolo"), QStringLiteral("RESTO"));
+        QVERIFY(testo("riquadro_importo").contains(resto.toString()));
+        QCOMPARE(testo("riquadro_totale_scontrino"), totale.toString());
+        auto* emesso = cassa()->findChild<QTextEdit*>("scontrino_emesso");
+        QVERIFY(emesso->isVisible());
+        for (const QString s : {QString("TOTALE COMPLESSIVO"), QString("DI CUI IVA"), QString("22%"), QString("CARTA IGIENICA"), resto.toString(), QString("RESTO"), QString("N. PEZZI"), QString("DOC. ")})
+            QVERIFY2(emesso->toPlainText().contains(s), qPrintable(s));
+        // Ogni riga dello scontrino emesso è larga uguale: i prezzi sono incolonnati
+        const auto stampate = emesso->toPlainText().split('\n');
+        const auto trattini = stampate.value(1);
+        QVERIFY2(trattini.size() >= 24 && trattini.count('-') == trattini.size(), qPrintable(trattini));
+        for (const auto& r : stampate)
+            QVERIFY2(r.size() <= trattini.size(), qPrintable(r));
+        foto("resto");
+        QTRY_COMPARE(emesso->verticalScrollBar()->maximum(), 0);   // spesa corta: tutta in vista
+
+        // Banconota senza scontrino: niente
+        clic("l_banconota_2000");
+        QVERIFY(testo("messaggio").contains("Nessuno scontrino"));
+        // Il prossimo articolo toglie quello di prima; con la carta si vede il tipo di pagamento
+        cassa()->leggi("1001");
+        QVERIFY(!emesso->isVisible());
+        clic("l_carta");
+        QCOMPARE(testo("riquadro_titolo"), nomePagamento(TipoPagamento::Carta).toUpper());
+        // Importo battuto + Contanti: niente finestra
+        cassa()->leggi("1001");
+        cassa()->findChild<QLineEdit*>("codice")->setText("500");
+        clic("l_contanti");
+        QVERIFY(cassa()->carrello().vuoto());
+        QCOMPARE(testo("riquadro_titolo"), QStringLiteral("RESTO"));
+        // Pagina Contanti: incassa quanto toccato, o l'esatto
+        cassa()->leggi("1001");
+        clic("contanti_incassa");
+        QVERIFY(cassa()->carrello().vuoto());
+        // La personalizzazione a trascinamento è solo della schermata a colonne
+        m_finestra->personalizza();
+        QVERIFY(!cassa()->inModifica());
+
+        // Con tutti gli stili e il testo molto grande sta ancora nello schermo del POS
+        for (int i = 0; i < 3; ++i)
+            cassa()->leggi(QStringLiteral("%1*100%1").arg(i + 1));
+        for (const auto t : tuttiITemi()) {
+            AspettoCassa a;
+            a.tema = t;
+            if (t == TemaStile::Contrasto)
+                a.testo = AspettoCassa::Testo::MoltoGrande;
+            applicaTema(t);
+            cassa()->applicaAspetto(a);
+            foto("tema_" + chiaveTema(t));
+            const QSize serve = l->minimumSizeHint();
+            QVERIFY2(serve.width() <= 1010 && serve.height() <= 700,
+                     qPrintable(QStringLiteral("%1: %2x%3").arg(nomeTema(t)).arg(serve.width()).arg(serve.height())));
+        }
+        // A colonne e ritorno: ogni pezzo al suo posto
+        AspettoCassa a;
+        a.schermata = AspettoCassa::Schermata::Colonne;
+        cassa()->applicaAspetto(a);
+        QVERIFY(!l->isVisible());
+        for (const char* k : {"codice", "righe", "scontrino_1", "tasto_7", "contanti", "barra_cassa", "giornale"})
+            QVERIFY2(cassa()->findChild<QWidget*>(k)->isVisible(), k);
+        QVERIFY(cassa()->pannello(Pannello::Scontrino)->isAncestorOf(cassa()->findChild<QWidget*>("codice")));
+        foto("colonne");
+        cassa()->applicaAspetto(AspettoCassa{});
+        QVERIFY(l->isAncestorOf(cassa()->findChild<QWidget*>("righe")));
+        foto("ritorno");
+    }
+
+    // Lo shopper da 0,05 sparisce anche da chi aveva già salvato i tasti; rimesso a mano, resta
+    void shopper_da_cinque_centesimi_tolto()
+    {
+        QCOMPARE(AspettoCassa::predefiniti().size(), 1);
+        const QString file = m_dir.filePath("shopper-vecchi.ini");
+        AspettoCassa a;
+        const TastoRapido cinque{QStringLiteral("Shopper 0,05"), QStringLiteral("8000000000001"), QStringLiteral("verde"), Money::fromCents(5)};
+        a.tastiRapidi.prepend(cinque);
+        a.salva(file);
+        QCOMPARE(AspettoCassa::carica(file).tastiRapidi.size(), 2);
+        QSettings(file, QSettings::IniFormat).remove("aspetto/versione_tasti");
+        QCOMPARE(AspettoCassa::carica(file).tastiRapidi, AspettoCassa::predefiniti());
+        QCOMPARE(AspettoCassa{}.tastoShopper(), 0);
+    }
+
     // MDR_SCREENSHOT=cartella: immagini a 1024x768, come sul POS Custom Silk 15".
     void schermate_pos()
     {
@@ -387,7 +541,7 @@ private slots:
 
         // Varianti dell'aspetto: scuro con i tasti a sinistra e testo grande; alto contrasto senza tastierino
         schede->setCurrentIndex(0);
-        AspettoCassa a;
+        AspettoCassa a = colonne();
         a.tema = AspettoCassa::Tema::Scuro;
         a.testo = AspettoCassa::Testo::Grande;
         a.specchia();
@@ -411,7 +565,7 @@ private slots:
         QTest::qWait(50);
         m_finestra->grab().save(cartella + "/pos_aspetto_contrasto.png");
         // Contanti fissi al posto del tastierino, durante un pagamento
-        a = AspettoCassa{};
+        a = colonne();
         a.mostra(Pannello::Tastierino, false);
         a.mostra(Pannello::Contanti, true);
         applicaTema(a.tema);
@@ -423,7 +577,7 @@ private slots:
         cassa()->paga(TipoPagamento::Contanti);
         QTest::qWait(50);
         m_finestra->grab().save(cartella + "/pos_contanti_fissi_resto.png");
-        cassa()->applicaAspetto(AspettoCassa{});
+        cassa()->applicaAspetto(colonne());
         m_finestra->personalizza();
         QTest::qWait(50);
         m_finestra->grab().save(cartella + "/pos_personalizza.png");   // la cassa con lo strato di modifica
@@ -440,7 +594,7 @@ private slots:
         }
         m_finestra->finestraPersonalizza()->grab().save(cartella + "/pos_personalizza_altre.png");
         m_finestra->finestraPersonalizza()->reject();
-        cassa()->applicaAspetto(AspettoCassa{});
+        cassa()->applicaAspetto(colonne());
         applicaTema(AspettoCassa::Tema::Chiaro);
 
         // Schermata cliente (monitor da 10" 1024x600)
@@ -506,6 +660,7 @@ private slots:
 
     void storno_dalla_riga_e_altri_comandi()
     {
+        cassa()->applicaAspetto(colonne());
         // ✕ sulla riga: storna proprio quella, dopo il tocco
         cassa()->leggi("1001");
         cassa()->leggi("1002");
@@ -532,11 +687,12 @@ private slots:
         };
         cassa()->findChild<QTableWidget*>("righe")->selectRow(0);
         clic("barra_cassa");
-        QCOMPARE(nellaPagina, (QStringList{"quantita", "storna", "chiusura_z", "cassetto", "operatore"}));
+        QCOMPARE(nellaPagina, (QStringList{"bancomat", "quantita", "storna", "chiusura_z", "cassetto", "operatore",
+                                           "fondo_cassa", "prelievo", "rapporto_cassa", "lotteria"}));
         QCOMPARE(cassa()->carrello().righe().size(), 1);   // stornata la riga scelta
 
         // Chiusura Z sullo schermo per scelta: nella pagina Cassa resta lo stesso
-        AspettoCassa a;
+        AspettoCassa a = colonne();
         a.comandi << QStringLiteral("chiusura_z");
         cassa()->applicaAspetto(a);
         nellaPagina.clear();
@@ -560,6 +716,7 @@ private slots:
 
     void scontrino_vuoto_pezzi_e_colori()
     {
+        cassa()->applicaAspetto(colonne());
         auto* vuoto = cassa()->findChild<QLabel*>("scontrino_vuoto");
         QVERIFY(vuoto->isVisible());
         cassa()->leggi("2*1002");
@@ -568,7 +725,7 @@ private slots:
         QVERIFY2(testo("residuo").contains("3 pezzi"), qPrintable(testo("residuo")));
         // Pagamenti colorati, annulla in rosso, ristampa nella fila sotto le righe
         QVERIFY(cassa()->findChild<QPushButton*>("carta")->styleSheet().contains("#1565c0"));
-        QVERIFY(cassa()->findChild<QPushButton*>("annulla")->styleSheet().contains("#c62828"));
+        QVERIFY(cassa()->findChild<QPushButton*>("annulla")->styleSheet().contains(coloriAttuali().pericolo.name()));
         QVERIFY(cassa()->findChild<QPushButton*>("ristampa")->isVisible());
         QCOMPARE(cassa()->findChild<QPushButton*>("ristampa")->y(), cassa()->findChild<QPushButton*>("barra_cassa")->y());
         // Ogni comando ha la sua icona, anche i tasti della fila e della riga in alto
@@ -654,7 +811,7 @@ private slots:
 
     void tasti_rapidi_a_pagine()
     {
-        AspettoCassa a;
+        AspettoCassa a = colonne();
         a.tastiRapidi = {{QStringLiteral("Busta"), QStringLiteral("9999"), QStringLiteral("rosso"), Money::fromCents(20), {}},
                          {QStringLiteral("Latte"), QStringLiteral("3001"), QStringLiteral("blu"), std::nullopt, QStringLiteral("Frigo")},
                          {QStringLiteral("Pane"), QStringLiteral("3002"), QStringLiteral("marrone"), std::nullopt, QStringLiteral("frigo")},
@@ -708,7 +865,7 @@ private slots:
     void contanti_fissi()
     {
         // Pannello dei contanti sempre sullo schermo: niente finestra, il tasto Contanti incassa
-        AspettoCassa a;
+        AspettoCassa a = colonne();
         a.mostra(Pannello::Contanti, true);
         cassa()->applicaAspetto(a);
         QVERIFY(cassa()->pannello(Pannello::Contanti)->isVisible());
@@ -742,7 +899,7 @@ private slots:
 
     void comandi_scelti_e_tasti_f()
     {
-        AspettoCassa a;
+        AspettoCassa a = colonne();
         a.comandi = {QStringLiteral("carta"), QStringLiteral("contanti")};
         a.colonneComandi = 2;
         a.colonneTasti = 3;
@@ -822,6 +979,7 @@ private slots:
 
     void personalizza_trascinando()
     {
+        cassa()->applicaAspetto(colonne());
         using T = ModificaSchermata::Tipo;
         auto attendi = [] { QTest::qWait(30); };   // i layout si sistemano al giro dopo
         const auto prima = cassa()->aspetto();
@@ -872,11 +1030,11 @@ private slots:
         QCOMPARE(cassa()->aspetto().colonna(Pannello::Tastierino), 2);
         QVERIFY(cassa()->pannello(Pannello::Tastierino)->isVisible());
 
-        // Comandi: Bancomat davanti a Contanti; Chiusura Z dalla barra dopo Contanti
-        s->trascina(s->rettangolo(T::Comando, QStringLiteral("bancomat")).center(),
+        // Comandi: Carta davanti a Contanti; Chiusura Z dalla barra dopo Contanti
+        s->trascina(s->rettangolo(T::Comando, QStringLiteral("carta")).center(),
                     s->rettangolo(T::Comando, QStringLiteral("contanti")).topLeft() + QPoint(6, 3));
         attendi();
-        QCOMPARE(cassa()->aspetto().comandi.first(), QStringLiteral("bancomat"));
+        QCOMPARE(cassa()->aspetto().comandi.first(), QStringLiteral("carta"));
         const QRect z = s->rettangolo(T::Comando, QStringLiteral("chiusura_z"), true);
         QVERIFY(!z.isEmpty());
         s->trascina(z.center(), s->rettangolo(T::Comando, QStringLiteral("contanti")).center() + QPoint(0, 3));
@@ -1023,6 +1181,7 @@ private slots:
 
     void finestra_contanti_con_i_tagli_scelti()
     {
+        cassa()->applicaAspetto(colonne());
         // Senza scelta: tutte le banconote e le monete
         DialogoContanti tutti(Money::fromCents(500));
         QVERIFY(tutti.findChild<QPushButton*>("taglio_1"));
@@ -1050,6 +1209,7 @@ private slots:
 
     void personalizza_salva_e_altre_impostazioni()
     {
+        cassa()->applicaAspetto(colonne());
         using T = ModificaSchermata::Tipo;
         m_finestra->personalizza();
         auto* s = cassa()->strato();
@@ -1152,7 +1312,7 @@ private slots:
 
     void aspetto_applicato_alla_cassa()
     {
-        AspettoCassa a;
+        AspettoCassa a = colonne();
         a.specchia();
         a.mostra(Pannello::Tastierino, false);
         a.reparti = {2, 3};
@@ -1279,32 +1439,32 @@ private slots:
     void shopper()
     {
         // Tasto: l'articolo shopper del catalogo.
-        clic("rapido_1");
+        clic("rapido_0");
         QCOMPARE(cassa()->carrello().righe().size(), 1);
         QCOMPARE(cassa()->carrello().righe()[0].descrizione, QStringLiteral("SHOPPER 0.10"));
         QCOMPARE(cassa()->carrello().totale().cents(), 10);
         // "3" sul tastierino e poi il tasto: 3 sacchetti.
         clic("tasto_3");
         clic("rapido_0");
-        QCOMPARE(cassa()->carrello().righe()[1].quantita, Quantita::pezzi(3));
-        QCOMPARE(cassa()->carrello().totale().cents(), 25);
+        QCOMPARE(cassa()->carrello().righe()[0].quantita, Quantita::pezzi(4));
+        QCOMPARE(cassa()->carrello().totale().cents(), 40);
         // Testo che non è un numero: non vende e lo dice.
         cassa()->findChild<QLineEdit*>("codice")->setText("abc");
         clic("rapido_0");
-        QCOMPARE(cassa()->carrello().righe().size(), 2);
+        QCOMPARE(cassa()->carrello().righe().size(), 1);
         QVERIFY(testo("messaggio").contains("numero di pezzi"));
 
-        // Articolo non più in vendita: articolo libero "SHOPPER" a 0,05 sul reparto al 22%.
-        auto a = m_archivio->cerca("8000000000001");
+        // Articolo non più in vendita: articolo libero "SHOPPER" a 0,10 sul reparto al 22%.
+        auto a = m_archivio->cerca("8000000000002");
         QVERIFY(a);
         a->attivo = false;
         QVERIFY(m_archivio->salvaArticolo(*a));
         cassa()->findChild<QLineEdit*>("codice")->setText("2");
         clic("rapido_0");
         const auto& r = cassa()->carrello().righe().last();
-        QCOMPARE(r.descrizione, QStringLiteral("SHOPPER 0,05"));
+        QCOMPARE(r.descrizione, QStringLiteral("SHOPPER 0,10"));
         QCOMPARE(r.iva.basisPoints, 2200);
-        QCOMPARE(r.prezzoUnitario.cents(), 5);
+        QCOMPARE(r.prezzoUnitario.cents(), 10);
         QCOMPARE(r.quantita, Quantita::pezzi(2));
     }
 
@@ -1324,7 +1484,7 @@ private slots:
 
     void operatore_richiesto_se_configurato()
     {
-        // Operatori arrivati dal server (v_operatori_cassa): da qui si vende solo con codice e PIN.
+        // Operatori arrivati dal server (v_operatori_cassa): da qui si vende solo con nome e PIN.
         const auto hash = QString::fromLatin1(QCryptographicHash::hash("s3333", QCryptographicHash::Sha256).toHex());
         QVERIFY(m_archivio->applicaOperatoreSync(QJsonObject{
             {"id", "00000000-0000-0000-0000-0000000000a3"}, {"codice", "3"}, {"nome", "Sara"}, {"ruolo", "cassiere"},
@@ -1332,25 +1492,44 @@ private slots:
         QVERIFY(m_archivio->applicaOperatoreSync(QJsonObject{
             {"id", "00000000-0000-0000-0000-0000000000a9"}, {"codice", "9"}, {"nome", "Ex"}, {"ruolo", "cassiere"},
             {"attivo", false}, {"pin_sale", "s"}, {"pin_hash", hash}, {"updated_at", "2026-10-09T10:00:00+00:00"}}));
-        QCOMPARE(m_archivio->contaOperatori(), 1);
+        QVERIFY(m_archivio->applicaOperatoreSync(QJsonObject{   // utenti nuovi: senza codice
+            {"id", "00000000-0000-0000-0000-0000000000a4"}, {"nome", "Bruno & Co"}, {"ruolo", "cassiere"},
+            {"attivo", true}, {"pin_sale", "s"}, {"pin_hash", hash}, {"updated_at", "2026-10-09T10:00:00+00:00"}}));
+        QVERIFY(m_archivio->applicaOperatoreSync(QJsonObject{
+            {"id", "00000000-0000-0000-0000-0000000000a5"}, {"nome", "Senza pin"}, {"ruolo", "cassiere"},
+            {"attivo", true}, {"updated_at", "2026-10-09T10:00:00+00:00"}}));
+        QCOMPARE(m_archivio->contaOperatori(), 3);
+        QCOMPARE(m_archivio->operatoriAttivi().first().nome, QStringLiteral("Bruno & Co"));
 
         // Annullata la richiesta: niente riga.
         QTimer::singleShot(0, this, [] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
             QVERIFY(d);
-            QVERIFY(!d->prova("9", "3333"));   // operatore disattivato
+            QVERIFY(!d->prova("Ex", "3333"));    // operatore disattivato o eliminato
+            QCOMPARE(d->findChildren<QPushButton*>("nome_operatore").size(), 2);   // non c'è nemmeno chi è senza PIN
+            QVERIFY(!d->prova("Sara", "0000"));
+            QCOMPARE(d->findChild<QLabel*>("errore_operatore")->text(), QStringLiteral("PIN sbagliato"));
             d->reject();
         });
         cassa()->leggi("1001");
         QVERIFY(cassa()->carrello().vuoto());
-        QVERIFY(testo("messaggio").contains("codice e PIN"));
+        QVERIFY(testo("messaggio").contains("nome e PIN"));
 
-        // Codice e PIN giusti: si vende e lo scontrino porta l'operatore.
+        // Si tocca il nome e si scrive il PIN: si vende e lo scontrino porta l'operatore.
         QTimer::singleShot(0, this, [] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
             QVERIFY(d);
-            QVERIFY(d->prova("3", "3333"));
-            d->accept();
+            const auto nomi = d->findChildren<QPushButton*>("nome_operatore");
+            auto* entra = d->findChild<QPushButton*>("entra");
+            entra->click();   // nessun nome scelto
+            QVERIFY(d->findChild<QLabel*>("errore_operatore")->text().contains("nome"));
+            const auto sara = std::find_if(nomi.cbegin(), nomi.cend(), [](auto* b) { return b->text() == QLatin1String("Sara"); });
+            QVERIFY(sara != nomi.cend());
+            (*sara)->click();
+            QTest::keyClicks(d->findChild<QLineEdit*>("pin_operatore"), "3333");
+            QVERIFY(d->width() <= 1024 && d->height() <= 720);
+            entra->click();
+            QCOMPARE(d->result(), int(QDialog::Accepted));
         });
         cassa()->leggi("1001");
         QCOMPARE(cassa()->carrello().righe().size(), 1);
@@ -1451,6 +1630,278 @@ private slots:
         for (int i = 0; i < tabella->rowCount(); ++i)
             visibili += !tabella->isRowHidden(i);
         QCOMPARE(visibili, 1);
+    }
+
+    void fondo_prelievo_e_rapporto()
+    {
+        const QString cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        m_finestra->resize(1024, 768);
+        auto foto = [&](QDialog& d, const char* nome) {
+            d.show();
+            QTest::qWait(30);
+            [&] { QVERIFY2(d.width() <= 1010 && d.height() <= 730, qPrintable(QStringLiteral("%1: %2x%3").arg(nome).arg(d.width()).arg(d.height()))); }();
+            if (!cartella.isEmpty())
+                d.grab().save(cartella + QLatin1Char('/') + QLatin1String(nome) + ".png");
+        };
+        clic("linguetta_cassa");
+        // Fondo di 150: una banconota da 100 e "5000" sul tastierino non si sommano, si scrive tutto
+        cassa()->esegui = [&](QDialog& d) {
+            [&] { QVERIFY(!d.findChild<QPushButton*>("movimento_ok")->isEnabled()); }();
+            d.findChild<QPushButton*>("movimento_piu_100")->click();
+            d.findChild<QPushButton*>("movimento_piu_50")->click();
+            foto(d, "cassa_fondo");
+            [&] { QVERIFY(d.findChild<QLabel*>("movimento_importo")->text().contains("150,00")); }();
+            d.findChild<QPushButton*>("movimento_ok")->click();
+            return d.result();
+        };
+        clic("l_fondo_cassa");
+        QVERIFY2(testo("messaggio").contains("150,00"), qPrintable(testo("messaggio")));
+        cassa()->leggi("1001");
+        cassa()->paga(TipoPagamento::Contanti, Money::fromCents(1000));   // 1,89 col resto
+
+        cassa()->esegui = [&](QDialog& d) {
+            auto* cifre = d.findChild<QLineEdit*>("movimento_cifre");
+            cifre->setText("99999");
+            foto(d, "cassa_prelievo_troppo");
+            [&] { QVERIFY(!d.findChild<QPushButton*>("movimento_ok")->isEnabled()); }();
+            cifre->setText("5000");
+            d.findChild<QLineEdit*>("movimento_motivo")->setText("versamento in banca");
+            d.findChild<QPushButton*>("movimento_ok")->click();
+            return d.result();
+        };
+        clic("l_prelievo");
+        QCOMPARE(m_op->riepilogo().contantiCassetto().cents(), 10189);
+
+        cassa()->esegui = [&](QDialog& d) {
+            auto* differenza = d.findChild<QLabel*>("rapporto_differenza");
+            d.findChild<QLineEdit*>("rapporto_contati")->setText("10000");
+            [&] { QVERIFY2(differenza->text().contains("mancano") && differenza->text().contains("1,89"), qPrintable(differenza->text())); }();
+            foto(d, "cassa_rapporto");
+            d.findChild<QPushButton*>("rapporto_stampa")->click();
+            d.findChild<QLineEdit*>("rapporto_contati")->setText("10189");
+            [&] { QVERIFY(differenza->text().contains("torna")); }();
+            const QString t = d.findChild<QTextEdit*>("rapporto_testo")->toPlainText();
+            [&] { QVERIFY2(t.contains("101,89") && t.contains("versamento in banca"), qPrintable(t)); }();
+            [&] { QVERIFY(!d.findChild<QPushButton*>("rapporto_turno")->isEnabled()); }();   // nessuna Z prima
+            return int(QDialog::Rejected);
+        };
+        clic("l_rapporto_cassa");
+        const auto stampate = m_rt->giornale();
+        QVERIFY(stampate.contains("RAPPORTO DI CASSA") && stampate.contains("NON FISCALE"));
+        for (int i = stampate.indexOf("RAPPORTO DI CASSA"); i < stampate.size(); ++i)
+            QVERIFY2(stampate[i].size() <= 32, qPrintable(stampate[i]));
+        QVERIFY2(stampate.join('\n').contains(QRegularExpression("DIFFERENZA +-1,89")), qPrintable(stampate.join('\n')));
+
+        // Dopo la Z si riparte da zero, e il turno chiuso si rivede
+        QVERIFY(m_op->chiusura().ok);
+        cassa()->esegui = [&](QDialog& d) {
+            auto* t = d.findChild<QTextEdit*>("rapporto_testo");
+            [&] { QVERIFY(!t->toPlainText().contains("101,89")); }();
+            d.findChild<QPushButton*>("rapporto_turno")->click();
+            [&] { QVERIFY(t->toPlainText().contains("101,89")); }();
+            return int(QDialog::Rejected);
+        };
+        clic("l_rapporto_cassa");
+        cassa()->esegui = [](QDialog& d) { return d.exec(); };
+    }
+
+    void codice_lotteria()
+    {
+        const QString cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        m_finestra->resize(1024, 768);
+        // Senza articoli non si chiede
+        clic("linguetta_scontrino");
+        clic("l_lotteria");
+        QVERIFY(testo("messaggio").contains("prima gli articoli"));
+
+        cassa()->leggi("1001");
+        cassa()->esegui = [&](QDialog& d) {
+            auto* codice = d.findChild<QLineEdit*>("lotteria_codice");
+            auto* ok = d.findChild<QPushButton*>("lotteria_ok");
+            codice->setText("ABC");
+            ok->click();
+            [&] { QVERIFY(d.findChild<QLabel*>("lotteria_errore")->text().contains("8 fra lettere")); }();
+            codice->clear();
+            for (const char* k : {"lettera_A", "lettera_B"})
+                d.findChild<QPushButton*>(k)->click();
+            for (const char* k : {"pin_1", "pin_2", "pin_3", "pin_4", "pin_5", "pin_6"})
+                d.findChild<QPushButton*>(k)->click();
+            [&] { QCOMPARE(codice->text(), QStringLiteral("AB123456")); }();
+            d.show();
+            QTest::qWait(30);
+            [&] { QVERIFY2(d.width() <= 1010 && d.height() <= 730, qPrintable(QStringLiteral("%1x%2").arg(d.width()).arg(d.height()))); }();
+            if (!cartella.isEmpty())
+                d.grab().save(cartella + "/cassa_lotteria.png");
+            ok->click();
+            return d.result();
+        };
+        clic("l_lotteria");
+        cassa()->esegui = [](QDialog& d) { return d.exec(); };
+        QCOMPARE(cassa()->carrello().codiceLotteria(), QStringLiteral("AB123456"));
+        QVERIFY(testo("conto_scontrino").contains("AB123456"));
+        // Il codice fiscale lo toglie, e viceversa
+        QVERIFY(cassa()->impostaCodiceFiscale("RSSMRA80A01H501U"));
+        QVERIFY(cassa()->carrello().codiceLotteria().isEmpty());
+        cassa()->leggi("zz98yy76");   // letto col lettore
+        QCOMPARE(cassa()->carrello().codiceLotteria(), QStringLiteral("ZZ98YY76"));
+        QVERIFY(cassa()->carrello().codiceFiscale().isEmpty());
+        cassa()->paga(TipoPagamento::Carta);
+        QVERIFY2(m_rt->giornale().last().contains("LOTTERIA ZZ98YY76"), qPrintable(m_rt->giornale().last()));
+        QVERIFY(cassa()->findChild<QTextEdit*>("scontrino_emesso")->toPlainText().contains("ZZ98YY76"));
+        QVERIFY(cassa()->carrello().codiceLotteria().isEmpty());   // il cliente dopo riparte da zero
+
+        // In contanti lo scontrino esce senza, e la cassa lo dice
+        cassa()->leggi("1001");
+        QVERIFY(cassa()->impostaCodiceLotteria("ZZ98YY76"));
+        cassa()->paga(TipoPagamento::Contanti, Money::fromCents(189));
+        QVERIFY(!m_rt->giornale().last().contains("LOTTERIA"));
+        QVERIFY2(testo("messaggio").contains("senza lotteria"), qPrintable(testo("messaggio")));
+        QVERIFY(!cassa()->findChild<QTextEdit*>("scontrino_emesso")->toPlainText().contains("ZZ98YY76"));
+        // Sotto 1 euro nemmeno con la carta
+        cassa()->leggi("1003");
+        QVERIFY(cassa()->impostaCodiceLotteria("ZZ98YY76"));
+        cassa()->paga(TipoPagamento::Carta);
+        QVERIFY(!m_rt->giornale().last().contains("LOTTERIA"));
+        // Un codice di 8 caratteri a scontrino vuoto resta "articolo non trovato"
+        cassa()->leggi("ZZ98YY76");
+        QVERIFY(testo("messaggio").contains("non trovato"));
+    }
+
+    void fattura_dalla_cassa()
+    {
+        // Controlli sui dati del cliente nuovo, prima di chiamare il server
+        QJsonObject c{{"nazione", "IT"}};
+        QVERIFY(DialogoFattura::controllaNuovo(c).contains("ragione sociale"));
+        c = {{"nazione", "IT"}, {"ragione_sociale", "Bar Prova"}, {"partita_iva", "01234567890"}, {"indirizzo", "Via Roma 1"},
+             {"cap", "80100"}, {"comune", "Napoli"}, {"provincia", "NA"}};
+        QVERIFY2(DialogoFattura::controllaNuovo(c).contains("partita IVA"), "cifra di controllo sbagliata");
+        c["partita_iva"] = "01234567897";
+        QCOMPARE(DialogoFattura::controllaNuovo(c), QString());
+        c["cap"] = "801";
+        QVERIFY(DialogoFattura::controllaNuovo(c).contains("CAP"));
+        // Solo il cognome non basta (come sul server)
+        QVERIFY(!DialogoFattura::datiMancanti({{"cognome", "Rossi"}, {"codice_fiscale", "x"}, {"indirizzo", "x"}, {"comune", "x"}, {"cap", "80100"}}).isEmpty());
+
+        cassa()->leggi("1001");
+        cassa()->paga(TipoPagamento::Contanti, Money::fromCents(189));
+        cassa()->leggi("1003");
+        cassa()->paga(TipoPagamento::Carta);
+        m_finestra->resize(1024, 768);
+        QString titolo;
+        m_finestra->eseguiFattura = [&](QDialog& d) {
+            titolo = d.findChild<QLabel*>("fattura_titolo")->text();
+            // Senza server lo dice subito e non si può emettere
+            [&] { QVERIFY(d.findChild<QLabel*>("fattura_messaggio")->text().contains("server")); }();
+            [&] { QVERIFY(!d.findChild<QPushButton*>("fattura_emetti")->isEnabled()); }();
+            d.show();
+            [&] { QVERIFY2(d.width() <= 1024 && d.height() <= 740, qPrintable(QStringLiteral("%1x%2").arg(d.width()).arg(d.height()))); }();
+            // La tastiera sullo schermo scrive nel campo scelto
+            d.findChild<QPushButton*>("fattura_tasto_B")->click();
+            d.findChild<QPushButton*>("fattura_tasto_A")->click();
+            [&] { QCOMPARE(d.findChild<QLineEdit*>("fattura_cerca")->text(), QStringLiteral("BA")); }();
+            return int(QDialog::Rejected);
+        };
+        clic("linguetta_fattura");
+        clic("l_fattura_ultimo");
+        QVERIFY2(titolo.contains("0001-0002") && titolo.contains("0,99"), qPrintable(titolo));
+
+        // Un altro scontrino: si sceglie in Vendite
+        clic("l_fattura_altro");
+        auto* vendite = m_finestra->vendite();
+        QCOMPARE(m_finestra->findChild<QTabWidget*>()->currentWidget(), vendite);
+        QVERIFY(vendite->findChild<QWidget*>("reso_guida")->isVisible());
+        vendite->findChild<QLineEdit*>("vendite_cerca")->setText("1");
+        vendite->findChild<QPushButton*>("vendite_fattura")->click();
+        QVERIFY2(titolo.contains("0001-0001"), qPrintable(titolo));
+        QVERIFY(m_finestra->minimumSizeHint().width() <= 1024);
+    }
+
+    // Tasto Reso nella pagina Pagamenti: apre Vendite con le istruzioni, dopo il reso si torna alla cassa
+    void reso_dal_tasto_della_cassa()
+    {
+        // Satispay non è fra i pagamenti
+        QVERIFY(!cassa()->findChild<QPushButton*>("l_satispay"));
+        cassa()->leggi("2*1001");
+        cassa()->paga(TipoPagamento::Contanti, Money::fromCents(378));
+        cassa()->leggi("1003");   // uno scontrino a metà resta com'è
+        auto* schede = m_finestra->findChild<QTabWidget*>();
+        auto* vendite = m_finestra->vendite();
+        auto* guida = vendite->findChild<QWidget*>("reso_guida");
+        QVERIFY(guida->isHidden());
+        m_finestra->resize(1024, 768);
+
+        clic("l_reso");
+        QCOMPARE(schede->currentWidget(), vendite);
+        QVERIFY(guida->isVisible());
+        QVERIFY(vendite->findChild<QTableWidget*>("vendite")->selectedItems().isEmpty());
+        QVERIFY(m_finestra->minimumSizeHint().width() <= 1024);
+        // "Torna alla cassa" senza rendere nulla
+        vendite->findChild<QPushButton*>("reso_torna")->click();
+        QCOMPARE(schede->currentWidget(), cassa());
+        QVERIFY(guida->isHidden());
+
+        clic("l_reso");
+        vendite->findChild<QLineEdit*>("vendite_cerca")->setText("1001");
+        if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+            QTest::qWait(60);
+            m_finestra->grab().save(cartella + "/pos_reso_guida.png");
+        }
+        vendite->esegui = [](QDialog& d) {
+            if (!d.findChild<QTableWidget*>("reso_righe"))
+                return int(QMessageBox::Ok);
+            auto* rimborso = d.findChild<QComboBox*>("reso_rimborso");
+            [&] { QCOMPARE(rimborso->findText(nomePagamento(TipoPagamento::Satispay)), -1); }();
+            d.findChild<QPushButton*>("reso_piu_0")->click();
+            return int(QDialog::Accepted);
+        };
+        vendite->reso();
+        QCOMPARE(m_archivio->vendite(QDate::currentDate()).first().tipo, QStringLiteral("reso"));
+        QCOMPARE(schede->currentWidget(), cassa());
+        QVERIFY(guida->isHidden());
+        QCOMPARE(cassa()->carrello().righe().size(), 1);
+        // Aprendo Vendite dalla scheda le istruzioni non ci sono
+        schede->setCurrentWidget(vendite);
+        QVERIFY(guida->isHidden());
+    }
+
+    // Scontrino di prima della Z annullato dopo: toglie dalla giornata nuova, quella chiusa resta com'era
+    void annullo_dopo_la_chiusura()
+    {
+        cassa()->leggi("2*1002");
+        cassa()->paga(TipoPagamento::Carta);
+        QVERIFY(m_op->chiusura().ok);
+        cassa()->leggi("1001");
+        cassa()->paga(TipoPagamento::Contanti, Money::fromCents(189));
+        const auto vecchia = m_archivio->venditeAzzeramento(m_rt->matricola(), 1).first();
+        QVERIFY(m_op->annulla(vecchia.id).ok);
+        QCOMPARE(m_op->riepilogo(1).netto().cents(), 498);
+        const auto r = m_op->riepilogo();
+        QCOMPARE(r.annulliDiPrima, 1);
+        QCOMPARE(r.netto().cents(), 189 - 498);
+        QCOMPARE(r.perPagamento[TipoPagamento::Carta].cents(), -498);
+        QCOMPARE(r.contantiCassetto().cents(), 189);
+        QCOMPARE(m_archivio->codaDaInviare().last().corpo.value("p_rt_azzeramento").toInt(), 2);
+        const auto z = m_op->chiusura();
+        QCOMPARE(z.fiscale.totali.totale.cents(), 189 - 498);
+        QCOMPARE(z.payload.value("totale_annulli").toInteger(), 498);
+    }
+
+    // Sconto che non si divide in parti uguali: i resi parziali insieme fanno il pagato, al centesimo
+    void resi_parziali_con_sconto()
+    {
+        RigaCarrello riga;
+        riga.quantita = Quantita::pezzi(3);
+        riga.prezzoUnitario = Money::fromCents(189);
+        riga.sconto = Money::fromCents(100);
+        riga.scontoPromo = Money::fromCents(100);
+        Money reso;
+        for (int i = 0; i < 3; ++i) {
+            const auto r = OperazioniCassa::rigaReso(riga, Quantita::pezzi(1), Quantita::pezzi(i));
+            QCOMPARE(r.sconto, r.scontoPromo);
+            reso += r.totale();
+        }
+        QCOMPARE(reso, riga.totale());
+        QCOMPARE(OperazioniCassa::rigaReso(riga, Quantita::pezzi(3)).totale(), riga.totale());
     }
 
     void giornale_vendite_reso_e_annullo()
@@ -1690,7 +2141,7 @@ private slots:
         QCOMPARE(https.rtPassword, QStringLiteral("STMTE000123"));
         {
             QSettings ini(m_dir.filePath("mdr-cassa.ini"), QSettings::IniFormat);
-            QCOMPARE(ini.value("rt/user").toString(), QStringLiteral("STMTE000123"));
+            QCOMPARE(ini.value("rt/utente").toString(), QStringLiteral("STMTE000123"));
             QCOMPARE(ini.value("rt/password").toString(), QStringLiteral("STMTE000123"));
             // Pagamenti: salvati coi codici di SystemApp, e alla riapertura restano quelli
             // (fino al 17/12/2026 una "migrazione" li rimetteva a 0/2 a ogni avvio)
@@ -1714,7 +2165,6 @@ private slots:
         auto* cartaRt = static_cast<QComboBox*>(pagamenti->cellWidget(1, 1));
         QCOMPARE(cartaRt->currentText(), QStringLiteral("3 – Carta di credito"));
         cartaRt->setCurrentIndex(cartaRt->findData(8));   // carta -> riga 8, pagamento digitale
-        static_cast<QSpinBox*>(pagamenti->cellWidget(1, 2))->setValue(1);   // con index 1
         int riga22 = -1;
         for (int i = 0; i < aliquote->rowCount(); ++i)
             if (aliquote->item(i, 0)->data(Qt::UserRole).toString() == QLatin1String("2200"))
@@ -1725,7 +2175,7 @@ private slots:
         clic("salva_registratore");
         {
             QSettings ini(m_dir.filePath("mdr-cassa.ini"), QSettings::IniFormat);
-            QVERIFY2(ini.value("rt/pagamenti").toString().contains(QStringLiteral("carta=8/1")),
+            QVERIFY2(ini.value("rt/pagamenti").toString().contains(QStringLiteral("carta=8;")),
                      qPrintable(ini.value("rt/pagamenti").toString()));
             QCOMPARE(ini.value("rt/aliquote").toString(), QStringLiteral("2200=1"));
         }

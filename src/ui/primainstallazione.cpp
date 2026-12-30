@@ -1,11 +1,14 @@
 #include "primainstallazione.h"
 
+#include "collegamentocassa.h"
 #include "comune.h"
 #include "fiscal/customxml.h"
-#include "locale/clientserver.h"
 #include "locale/ricercaserver.h"
+#include "tastierino.h"
+#include "stile.h"
 
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFile>
 #include <QFileDialog>
@@ -60,22 +63,6 @@ bool indirizzoRtValido(const QString& indirizzo)
     return true;
 }
 
-// "192.168.1.10" → "http://192.168.1.10:8000": la porta del server del negozio è 8000.
-QString completaIndirizzo(QString testo)
-{
-    testo = testo.trimmed();
-    while (testo.endsWith(QLatin1Char('/')))
-        testo.chop(1);
-    if (testo.isEmpty())
-        return testo;
-    if (!testo.contains(QStringLiteral("://")))
-        testo.prepend(QStringLiteral("http://"));
-    QUrl url(testo);
-    if (url.isValid() && url.port() == -1 && url.path().isEmpty() && url.scheme() == QLatin1String("http"))
-        url.setPort(8000);
-    return url.toString();
-}
-
 EsitoProvaRt provaRtVero(const QString& indirizzo)
 {
     StampanteCustomXml rt(std::make_unique<TrasportoHttpCustom>(indirizzo), ConfigurazioneCustom::predefinita());
@@ -90,7 +77,7 @@ EsitoProvaRt provaRtVero(const QString& indirizzo)
 void imposta(QLabel* etichetta, const QString& testo, bool errore)
 {
     etichetta->setText(testo);
-    etichetta->setStyleSheet(errore ? QStringLiteral("color: #b91c1c;") : QString());
+    etichetta->setStyleSheet(errore ? QStringLiteral("color: %1;").arg(coloriAttuali().pericolo.name()) : QString());
 }
 
 PaginaGuidata* pagina(QWizard* w, int id) { return static_cast<PaginaGuidata*>(w->page(id)); }
@@ -127,7 +114,7 @@ PrimaInstallazione::PrimaInstallazione(Postazione postazione, Impostazioni impos
     , m_imp(std::move(impostazioni))
     , m_provaRt(provaRtVero)
     , m_rete(new QNetworkAccessManager(this))
-    , m_client(new ClientServer(this))
+    , m_collegamento(new CollegamentoCassa(this))
     , m_ricerca(new RicercaServer(this))
 {
     const bool cassa = postazione == Postazione::Cassa;
@@ -155,10 +142,10 @@ PrimaInstallazione::PrimaInstallazione(Postazione postazione, Impostazioni impos
     m_modo->addButton(prova, 1);
     negozio->setChecked(true);
     lb->addWidget(negozio);
-    lb->addWidget(nota(cassa ? QStringLiteral("Il server acceso nella rete del negozio si trova da solo. Servirà "
-                                              "l'account della cassa (es. cassa1), creato dalla gestione in Operatori.")
-                             : QStringLiteral("Il server acceso nella rete del negozio si trova da solo. Servirà il "
-                                              "proprio account (es. mario) con la sua password."),
+    lb->addWidget(nota(cassa ? QStringLiteral("Il server acceso nella rete del negozio si trova da solo. Poi si "
+                                              "scrivono, una volta sola, nome e PIN di un amministratore.")
+                             : QStringLiteral("Il server acceso nella rete del negozio si trova da solo. Poi, a ogni "
+                                              "apertura, si entra con il proprio nome e il PIN."),
                        benvenuto));
     lb->addSpacing(12);
     lb->addWidget(prova);
@@ -215,7 +202,7 @@ PrimaInstallazione::PrimaInstallazione(Postazione postazione, Impostazioni impos
                                        .arg(trovati.first().indirizzo, altri.join(QStringLiteral(", "))), false);
     });
     connect(m_ricerca, &RicercaServer::presentazione, this, [this](const QUrl& indirizzo, const QString& chiave, const QString& errore) {
-        if (completaIndirizzo(m_server->text()) != indirizzo.toString(QUrl::StripTrailingSlash))
+        if (RicercaServer::completaIndirizzo(m_server->text()) != indirizzo.toString(QUrl::StripTrailingSlash))
             return;   // l'indirizzo è cambiato intanto
         if (chiave.isEmpty()) {
             imposta(m_statoServer, QStringLiteral("Il server non ha dato la chiave (%1): copiarla da chiavi.txt sul PC "
@@ -250,60 +237,80 @@ PrimaInstallazione::PrimaInstallazione(Postazione postazione, Impostazioni impos
     for (auto* campo : {m_server, m_chiave})
         connect(campo, &QLineEdit::textEdited, this, [this] {
             // Cambiato dopo la prova: va riprovato
-            m_collegato = completaIndirizzo(m_server->text()) == m_serverProvato && m_chiave->text().trimmed() == m_chiaveProvata
+            m_collegato = RicercaServer::completaIndirizzo(m_server->text()) == m_serverProvato && m_chiave->text().trimmed() == m_chiaveProvata
                           && !m_serverProvato.isEmpty();
             pagina(this, Server)->cambiata();
         });
     connect(m_server, &QLineEdit::returnPressed, this, &PrimaInstallazione::provaServer);
     connect(m_chiave, &QLineEdit::returnPressed, this, &PrimaInstallazione::provaServer);
 
-    // 3. Accesso
-    auto* accesso = new PaginaGuidata(QStringLiteral("Accesso"),
-                                      cassa ? QStringLiteral("L'account della cassa (es. cassa1) e la sua password. Le "
-                                                             "cassiere poi entrano col loro PIN: questo serve solo al PC.")
-                                            : QStringLiteral("Il proprio account (es. mario) e la password. Gli account si "
-                                                             "creano dalla gestione, nella scheda Operatori."),
-                                      [this] { return autenticato(); });
-    auto* la = new QVBoxLayout(accesso);
-    auto* formAccesso = new QFormLayout;
-    m_email = new QLineEdit(m_imp.email, accesso);
-    m_email->setObjectName("guida_email");
-    m_email->setPlaceholderText(cassa ? QStringLiteral("es. cassa1") : QStringLiteral("es. mario"));
-    m_email->setToolTip(QStringLiteral("Nome breve (diventa nome@negozio.lan) oppure l'email completa"));
-    m_password = new QLineEdit(accesso);
-    m_password->setObjectName("guida_password");
-    m_password->setEchoMode(QLineEdit::Password);
-    formAccesso->addRow(QStringLiteral("Account"), m_email);
-    formAccesso->addRow(QStringLiteral("Password"), m_password);
-    la->addLayout(formAccesso);
-    auto* tastiAccesso = new QHBoxLayout;
-    auto* entra = new QPushButton(QStringLiteral("Accedi"), accesso);
-    entra->setObjectName("guida_accedi");
-    tastiAccesso->addStretch();
-    tastiAccesso->addWidget(entra);
-    la->addLayout(tastiAccesso);
-    m_statoAccesso = new QLabel(accesso);
-    m_statoAccesso->setObjectName("guida_stato_accesso");
-    m_statoAccesso->setWordWrap(true);
-    la->addWidget(m_statoAccesso);
-    la->addStretch();
-    setPage(Accesso, accesso);
-    connect(entra, &QPushButton::clicked, this, &PrimaInstallazione::accedi);
-    connect(m_password, &QLineEdit::returnPressed, this, &PrimaInstallazione::accedi);
-    connect(m_client, &ClientServer::accessoRiuscito, this, [this](const QString& email) {
-        m_imp.email = email;
-        imposta(m_statoAccesso, QStringLiteral("Accesso riuscito come %1.").arg(email), false);
-        pagina(this, Accesso)->cambiata();
-    });
-    connect(m_client, &ClientServer::accessoFallito, this, [this](const QString& errore) {
-        m_imp.refreshToken.clear();
-        imposta(m_statoAccesso, QStringLiteral("Accesso non riuscito: %1").arg(errore), true);
-        pagina(this, Accesso)->cambiata();
-    });
-    connect(m_client, &ClientServer::refreshTokenCambiato, this, [this](const QString& token) {
-        m_imp.refreshToken = token;
-        pagina(this, Accesso)->cambiata();
-    });
+    // 3. Amministratore (solo cassa): "Avanti" controlla nome e PIN
+    if (cassa) {
+        auto* accesso = new PaginaGuidata(QStringLiteral("Chi sta installando?"),
+                                          QStringLiteral("Nome e PIN di un amministratore, gli stessi della gestione. Serve una "
+                                                         "volta sola: poi la cassa resta collegata da sola."),
+                                          [this] {
+                                              return m_collegamento->pronto()
+                                                  || (!m_nome->text().trimmed().isEmpty() && !m_pin->text().isEmpty());
+                                          });
+        auto* la = new QVBoxLayout(accesso);
+        auto* formAccesso = new QFormLayout;
+        m_nome = new QLineEdit(accesso);
+        m_nome->setObjectName("guida_nome");
+        m_nome->setPlaceholderText(QStringLiteral("es. Mario"));
+        m_pin = new QLineEdit(accesso);
+        m_pin->setObjectName("guida_pin");
+        m_pin->setEchoMode(QLineEdit::Password);
+        m_pin->setInputMethodHints(Qt::ImhDigitsOnly);
+        m_pin->setMaxLength(8);
+        m_pin->setPlaceholderText(QStringLiteral("da 4 a 8 cifre"));
+        formAccesso->addRow(QStringLiteral("Nome"), m_nome);
+        formAccesso->addRow(QStringLiteral("PIN"), m_pin);
+        la->addLayout(formAccesso);
+        la->addWidget(new Tastierino({m_pin}, accesso, 44));
+        m_statoAccesso = new QLabel(accesso);
+        m_statoAccesso->setObjectName("guida_stato_accesso");
+        m_statoAccesso->setWordWrap(true);
+        la->addWidget(m_statoAccesso);
+        la->addStretch();
+        setPage(Accesso, accesso);
+        for (auto* campo : {m_nome, m_pin})
+            connect(campo, &QLineEdit::textChanged, accesso, &PaginaGuidata::cambiata);
+        connect(m_collegamento, &CollegamentoCassa::entrato, this, [this] {
+            imposta(m_statoAccesso, {}, false);
+            m_pin->clear();   // già controllato: tornando indietro non si ripete
+            m_terminale->setText(m_collegamento->proposta());
+            if (currentId() == Accesso)
+                next();
+        });
+        connect(m_collegamento, &CollegamentoCassa::errore, this, [this](const QString& errore) {
+            if (currentId() == Cassa) {
+                imposta(m_statoRt, QStringLiteral("Cassa non collegata: %1").arg(errore), true);
+                return;
+            }
+            m_pin->clear();
+            m_pin->setFocus();
+            imposta(m_statoAccesso, errore, true);
+        });
+        connect(m_collegamento, &CollegamentoCassa::daSostituire, this, [this](const QString& codice) {
+            m_sostituisci->show();
+            imposta(m_statoRt, QStringLiteral("%1 è già collegata a un PC. Se è cambiato il PC mettere la spunta e premere di "
+                                              "nuovo Avanti: quello di prima non potrà più collegarsi. Se invece è una cassa in "
+                                              "più, scrivere un altro codice (es. %2).")
+                                   .arg(codice, CollegamentoCassa::prossimaCassa(m_collegamento->casse())),
+                    true);
+        });
+        connect(m_collegamento, &CollegamentoCassa::collegata, this,
+                [this](const QString& codice, const QString& account, const QString& refreshToken) {
+            m_cassaCollegata = codice;
+            m_imp.email = account;
+            m_imp.refreshToken = refreshToken;
+            m_sostituisci->hide();
+            imposta(m_statoRt, {}, false);
+            if (currentId() == Cassa && codice == codiceCassa())
+                next();
+        });
+    }
 
     // 4. Cassa: codice e registratore
     if (cassa) {
@@ -327,6 +334,14 @@ PrimaInstallazione::PrimaInstallazione(Postazione postazione, Impostazioni impos
         f->addRow(QStringLiteral("Registratore"), m_rtConnessione);
         f->addRow(QStringLiteral("Indirizzo IP"), m_rtIndirizzo);
         lc->addLayout(f);
+        m_sostituisci = new QCheckBox(QStringLiteral("Questo PC prende il posto di quello di prima"), p);
+        m_sostituisci->setObjectName("guida_sostituisci");
+        m_sostituisci->hide();
+        lc->addWidget(m_sostituisci);
+        connect(m_terminale, &QLineEdit::textEdited, this, [this] {   // un'altra cassa: la spunta va ridata
+            m_sostituisci->setChecked(false);
+            m_sostituisci->hide();
+        });
         auto* tasti = new QHBoxLayout;
         auto* provaRt = new QPushButton(QStringLiteral("Prova registratore"), p);
         provaRt->setObjectName("guida_prova_rt");
@@ -366,7 +381,7 @@ PrimaInstallazione::PrimaInstallazione(Postazione postazione, Impostazioni impos
 
     connect(this, &QWizard::currentIdChanged, this, [this](int id) {
         if (id == Accesso)
-            m_client->configura(QUrl(m_serverProvato), m_chiaveProvata);
+            m_collegamento->configura(QUrl(m_serverProvato), m_chiaveProvata);
         if (id == Fine)
             preparaFine();
     });
@@ -382,18 +397,25 @@ int PrimaInstallazione::nextId() const
     const bool cassa = m_postazione == Postazione::Cassa;
     switch (currentId()) {
     case Benvenuto: return soloProva() ? (cassa ? Cassa : Fine) : Server;
-    case Server: return Accesso;
-    case Accesso: return cassa ? Cassa : Fine;
+    case Server: return cassa ? Accesso : Fine;
+    case Accesso: return Cassa;
     case Cassa: return Fine;
     default: return -1;
     }
 }
 
+bool PrimaInstallazione::amministratoreEntrato() const { return m_collegamento->pronto(); }
+
+QString PrimaInstallazione::codiceCassa() const { return m_terminale->text().trimmed().toUpper(); }
+
+bool PrimaInstallazione::cassaCollegata() const
+{
+    return !m_imp.refreshToken.isEmpty() && !m_cassaCollegata.isEmpty() && m_cassaCollegata == codiceCassa();
+}
+
 QString PrimaInstallazione::controllaCassa() const
 {
-    static const QRegularExpression codice(QStringLiteral("^[A-Z0-9_-]{1,20}$"));
-    const QString t = m_terminale->text().trimmed().toUpper();
-    if (!codice.match(t).hasMatch())
+    if (!CollegamentoCassa::codiceValido(codiceCassa()))
         return QStringLiteral("Codice della cassa: lettere, numeri, - e _ (es. CASSA1).");
     if (m_rtConnessione->currentData().toInt() == int(ConnessioneRt::Rete) && !indirizzoRtValido(m_rtIndirizzo->text().trimmed()))
         return QStringLiteral("Indirizzo IP del registratore non valido, es. 192.168.1.50.");
@@ -402,9 +424,23 @@ QString PrimaInstallazione::controllaCassa() const
 
 bool PrimaInstallazione::validateCurrentPage()
 {
+    if (currentId() == Accesso) {
+        // Con la risposta del server si va avanti da soli (CollegamentoCassa::entrato)
+        if (!m_collegamento->pronto() || !m_pin->text().isEmpty()) {
+            if (m_nome->text().trimmed().isEmpty() || m_pin->text().isEmpty())
+                return false;
+            entra();
+            return false;
+        }
+    }
     if (currentId() == Cassa) {
         if (const QString errore = controllaCassa(); !errore.isEmpty()) {
             imposta(m_statoRt, errore, true);
+            return false;
+        }
+        if (!soloProva() && !cassaCollegata()) {   // idem: avanti da soli con CollegamentoCassa::collegata
+            imposta(m_statoRt, QStringLiteral("Collegamento della cassa in corso…"), false);
+            m_collegamento->collega(codiceCassa(), m_sostituisci->isChecked());
             return false;
         }
     }
@@ -431,7 +467,7 @@ void PrimaInstallazione::caricaChiavi(const QString& file)
 
 void PrimaInstallazione::provaServer()
 {
-    const QString indirizzo = completaIndirizzo(m_server->text());
+    const QString indirizzo = RicercaServer::completaIndirizzo(m_server->text());
     const QString chiave = m_chiave->text().trimmed();
     const QUrl url(indirizzo, QUrl::StrictMode);
     m_collegato = false;
@@ -488,20 +524,16 @@ void PrimaInstallazione::cercaServer()
     pagina(this, Server)->cambiata();
     imposta(m_statoServer, QStringLiteral("Cerco il server nella rete del negozio…"), false);
     // Porta di un indirizzo già scritto (es. :8100), altrimenti quella solita
-    const QUrl scritto(completaIndirizzo(m_server->text()));
+    const QUrl scritto(RicercaServer::completaIndirizzo(m_server->text()));
     m_ricerca->cerca(quint16(scritto.port(RicercaServer::portaPredefinita)));
 }
 
-void PrimaInstallazione::accedi()
+void PrimaInstallazione::entra()
 {
-    if (m_email->text().trimmed().isEmpty() || m_password->text().isEmpty()) {
-        imposta(m_statoAccesso, QStringLiteral("Scrivere account e password."), true);
+    if (m_collegamento->inCorso())
         return;
-    }
-    m_imp.refreshToken.clear();
-    pagina(this, Accesso)->cambiata();
-    imposta(m_statoAccesso, QStringLiteral("Accesso in corso…"), false);
-    m_client->accedi(m_email->text().trimmed(), m_password->text());
+    imposta(m_statoAccesso, QStringLiteral("Controllo in corso…"), false);
+    m_collegamento->entra(m_nome->text(), m_pin->text());
 }
 
 void PrimaInstallazione::provaRegistratore()
@@ -559,10 +591,12 @@ void PrimaInstallazione::preparaFine()
                                 "restano su questo PC.");
     } else {
         righe << QStringLiteral("<b>Server</b>: %1").arg(imp.server.toHtmlEscaped());
-        righe << QStringLiteral("<b>Account</b>: %1").arg(imp.email.toHtmlEscaped());
+        if (!m_terminale)
+            righe << (QStringLiteral("<b>Accesso</b>: adesso e a ogni apertura si scrivono nome e PIN"));
     }
     if (m_terminale) {
-        righe << QStringLiteral("<b>Cassa</b>: %1").arg(imp.terminale.toHtmlEscaped());
+        righe << QStringLiteral("<b>Cassa</b>: %1%2").arg(imp.terminale.toHtmlEscaped(),
+                                                              soloProva() ? QString() : QStringLiteral(", collegata al server"));
         if (imp.rtConnessione == ConnessioneRt::Rete) {
             const bool provato = m_rtProvato == imp.rtIndirizzo;
             righe << QStringLiteral("<b>Registratore</b>: in rete, %1 — %2")
@@ -576,8 +610,8 @@ void PrimaInstallazione::preparaFine()
     }
     QString dopo = m_terminale ? QStringLiteral("Dopo: in Impostazioni si controllano i codici dei pagamenti e delle aliquote "
                                                 "programmati sul registratore.")
-                               : QStringLiteral("Dopo: gli account delle casse e delle persone si creano nella scheda "
-                                                "Operatori; per i dati di SystemApp c'è la lista del passaggio "
+                               : QStringLiteral("Dopo: gli utenti si creano nella scheda Operatori, con nome, PIN "
+                                                "e ruolo; le casse si collegano dal loro PC; per i dati di SystemApp c'è la lista del passaggio "
                                                 "(docs/PASSAGGIO.md).");
     m_riepilogo->setText(righe.join(QStringLiteral("<br><br>")) + QStringLiteral("<br><br><span style=\"color:#57606a\">%1</span>").arg(dopo));
 }

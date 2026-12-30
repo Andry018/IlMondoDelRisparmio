@@ -83,6 +83,10 @@ void ClientServer::invia(const QByteArray& metodo, const QString& percorso, cons
         RispostaServer r;
         r.stato = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         r.corpo = reply->readAll();
+        const QByteArray intervallo = reply->rawHeader("Content-Range");
+        bool numero = false;
+        if (const int n = intervallo.mid(intervallo.lastIndexOf('/') + 1).toInt(&numero); numero)
+            r.conteggio = n;
         if (!r.ok())
             r.errore = testoErrore(r.corpo, r.stato == 0 ? reply->errorString() : QStringLiteral("HTTP %1").arg(r.stato),
                                    &r.codice);
@@ -103,31 +107,49 @@ void ClientServer::salvaToken(const QByteArray& corpo)
     }
 }
 
-QString ClientServer::emailAccount(const QString& nome)
+QString ClientServer::nomeAccount(const QString& account)
 {
-    // Un'email completa resta com'è: gli account già creati devono entrare come prima
-    const QString n = nome.trimmed();
-    if (n.isEmpty() || n.contains(QLatin1Char('@')))
-        return n;
-    return n.toLower() + QLatin1Char('@') + QLatin1String(dominioAccount);
+    const QString dominio = QStringLiteral("@negozio.lan");
+    return account.endsWith(dominio, Qt::CaseInsensitive) ? account.chopped(dominio.size()) : account;
 }
 
-void ClientServer::accedi(const QString& nome, const QString& password)
+void ClientServer::accedi(const QString& account, const QString& password)
 {
-    const QString email = emailAccount(nome);
     if (!configurato()) {
         emit accessoFallito(QStringLiteral("Server non configurato"));
         return;
     }
     invia("POST", QStringLiteral("/auth/v1/token?grant_type=password"),
-          corpoJson({{"email", email}, {"password", password}}), false, {},
-          [this, email](const RispostaServer& r) {
+          corpoJson({{"email", account}, {"password", password}}), false, {},
+          [this, account](const RispostaServer& r) {
               if (r.stato != 200) {
                   emit accessoFallito(r.errore);
                   return;
               }
               salvaToken(r.corpo);
-              emit accessoRiuscito(email);
+              emit accessoRiuscito(account);
+          });
+}
+
+void ClientServer::accediConPin(const QString& nome, const QString& pin)
+{
+    if (!configurato()) {
+        emit accessoFallito(QStringLiteral("Server non configurato"));
+        return;
+    }
+    invia("POST", QStringLiteral("/auth/v1/token?grant_type=pin"), corpoJson({{"nome", nome.trimmed()}, {"pin", pin}}), false, {},
+          [this, nome](const RispostaServer& r) {
+              if (r.stato != 200) {
+                  emit accessoFallito(r.stato == 0     ? QStringLiteral("Il server non risponde: %1").arg(r.errore)
+                                      : r.stato == 404 ? QStringLiteral("Il server è di una versione vecchia, senza accesso con PIN: "
+                                                                        "eseguire il programma di installazione sul PC del server")
+                                                       : r.errore);
+                  return;
+              }
+              salvaToken(r.corpo);
+              // Il nome come è scritto in Operatori ("Mario"), non come è stato digitato ("mario")
+              const QString vero = QJsonDocument::fromJson(r.corpo).object().value("user").toObject().value("nome").toString();
+              emit accessoRiuscito(vero.isEmpty() ? nome.trimmed() : vero);
           });
 }
 
@@ -205,6 +227,12 @@ void ClientServer::richiesta(const QByteArray& metodo, const QString& percorso, 
 void ClientServer::leggi(const QString& risorsaConFiltri, Esito fatto)
 {
     richiesta("GET", QStringLiteral("/rest/v1/") + risorsaConFiltri, {}, std::move(fatto));
+}
+
+void ClientServer::conta(const QString& risorsaConFiltri, Esito fatto)
+{
+    richiesta("GET", QStringLiteral("/rest/v1/") + risorsaConFiltri + QStringLiteral("&select=id&limit=1"), {},
+              std::move(fatto), {{"Prefer", "count=exact"}});
 }
 
 void ClientServer::rpc(const QString& nome, const QJsonObject& parametri, Esito fatto)

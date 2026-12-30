@@ -8,6 +8,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 class QListWidget;
 class QTableWidget;
 
@@ -41,6 +42,8 @@ private:
 
     ArchivioLocale& m_archivio;
     AspettoCassa m_salvato;
+    QComboBox* m_schermata = nullptr;
+    QPushButton* m_personalizza = nullptr;
     QComboBox* m_tema;
     QComboBox* m_testo;
     QCheckBox* m_cliente;

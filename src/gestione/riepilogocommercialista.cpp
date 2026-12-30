@@ -213,7 +213,7 @@ QList<FoglioXlsx> fogliCommercialista(const DatiMese& d)
 
 // ---------------------------------------------------------------------------
 
-DialogoCommercialista::DialogoCommercialista(ClientServer& client, QWidget* parent)
+DialogoCommercialista::DialogoCommercialista(ClientServer& client, QWidget* parent, const QDate& mese)
     : QDialog(parent)
     , m_client(client)
 {
@@ -228,7 +228,7 @@ DialogoCommercialista::DialogoCommercialista(ClientServer& client, QWidget* pare
     m_mese->setDisplayFormat(QStringLiteral("MMMM yyyy"));
     m_mese->setCalendarPopup(true);
     const QDate oggi = QDate::currentDate();
-    m_mese->setDate(QDate(oggi.year(), oggi.month(), 1).addMonths(-1));   // di solito si manda il mese finito
+    m_mese->setDate(mese.isValid() ? mese : QDate(oggi.year(), oggi.month(), 1).addMonths(-1));   // di solito si manda il mese finito
     m_mese->setMaximumDate(oggi);
     barra->addWidget(m_mese);
     barra->addStretch();

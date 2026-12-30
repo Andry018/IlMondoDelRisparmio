@@ -59,11 +59,13 @@ Impostazioni Impostazioni::carica(const QString& file)
     i.rtConnessione = daChiave(s.value("rt/connessione").toString());
     i.rtPorta = s.value("rt/porta").toString();
     i.rtIndirizzo = s.value("rt/indirizzo").toString();
-    i.rtUtente = s.value("rt/user").toString();
+    // "rt/user": nome usato per qualche giorno sul branch principale
+    i.rtUtente = s.value("rt/utente", s.value("rt/user")).toString();
     i.rtPassword = s.value("rt/password").toString();
     i.rtMatricola = s.value("rt/matricola").toString();
     i.rtPagamenti = s.value("rt/pagamenti").toString();
     i.rtAliquote = s.value("rt/aliquote").toString();
+    i.rtProva = s.value("rt/prova", false).toBool();
     return i;
 }
 
@@ -80,11 +82,12 @@ void Impostazioni::salva(const QString& file) const
     s.setValue("rt/connessione", chiave(rtConnessione));
     s.setValue("rt/porta", rtPorta);
     s.setValue("rt/indirizzo", rtIndirizzo);
-    s.setValue("rt/user", rtUtente);
+    s.setValue("rt/utente", rtUtente);
     s.setValue("rt/password", rtPassword);
     s.setValue("rt/matricola", rtMatricola);
     s.setValue("rt/pagamenti", rtPagamenti);
     s.setValue("rt/aliquote", rtAliquote);
+    s.setValue("rt/prova", rtProva);
 }
 
 } // namespace mdr

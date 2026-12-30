@@ -325,7 +325,7 @@ VistaArticoliServer::VistaArticoliServer(ClientServer& client, QWidget* parent)
     // Dopo i carichi: articoli il cui costo è salito e il prezzo è rimasto sotto il ricarico
     m_avvisoPrezzi = new QPushButton(style()->standardIcon(QStyle::SP_MessageBoxWarning), QString(), this);
     m_avvisoPrezzi->setObjectName("avviso_prezzi");
-    m_avvisoPrezzi->setStyleSheet(QStringLiteral("QPushButton { background: #ffe0b2; text-align: left; padding: 4px 8px; }"));
+    m_avvisoPrezzi->setStyleSheet(QStringLiteral("QPushButton { background: #ffe0b2; color: #4a2800; text-align: left; padding: 4px 8px; }"));
     m_avvisoPrezzi->setToolTip(QStringLiteral("Il costo è salito con un carico e il prezzo è sotto quello del ricarico voluto"));
     m_avvisoPrezzi->hide();
     layout->addWidget(m_avvisoPrezzi);
@@ -345,6 +345,7 @@ VistaArticoliServer::VistaArticoliServer(ClientServer& client, QWidget* parent)
 
     // La ricerca parte mezzo secondo dopo l'ultimo tasto.
     auto* ritardo = new QTimer(this);
+    ritardo->setObjectName("ritardo");
     ritardo->setSingleShot(true);
     ritardo->setInterval(400);
     connect(m_cerca, &QLineEdit::textChanged, ritardo, qOverload<>(&QTimer::start));
@@ -376,6 +377,14 @@ VistaArticoliServer::VistaArticoliServer(ClientServer& client, QWidget* parent)
     });
     m_modifica->setEnabled(false);
     m_attivo->setEnabled(false);
+}
+
+void VistaArticoliServer::trova(const QString& testo, const QString& campo, const QString& valore)
+{
+    m_soloAttivi->setChecked(false);   // può essere disattivato
+    m_cerca->setText(testo);
+    findChild<QTimer*>("ritardo")->stop();   // aggiorna() la chiama chi apre la scheda
+    m_tabella->scegliAllArrivo(campo, valore);
 }
 
 void VistaArticoliServer::aggiorna()

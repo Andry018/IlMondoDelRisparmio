@@ -47,7 +47,7 @@ PowerShell nella cartella del progetto.
    resi e annulli di scontrini emessi prima del riavvio vengono rifiutati.
 
 4. Gestione su PC A: `build\debug\bin\mdr-gestione.exe` (o quella installata). Server
-   `http://127.0.0.1:8000`, la chiave del punto 2, accesso `admin@negozio.lan` / `prova`.
+   `http://127.0.0.1:8000`, la chiave del punto 2, nome `admin` e PIN `1111`.
 
 L'IP di PC A lo dà il router e può cambiare da un giorno all'altro: se la cassa non trova più
 il server, controllare con `ipconfig` e correggere in Impostazioni.
@@ -62,8 +62,8 @@ il server, controllare con `ipconfig` e correggere in Impostazioni.
    | Pagina | Cosa mettere |
    |---|---|
    | Server del negozio | Server `http://<IP di A>:8000`, Chiave = chiave API del server di sviluppo, poi "Prova collegamento" |
-   | Accesso | `cassa1@negozio.lan`, password `prova` (oppure `cassiera@negozio.lan`) |
-   | Cassa | Terminale `CASSA1`; Registratore: **Registratore in rete (Custom K3-F RT)**, Indirizzo IP `<IP di A>:8099` |
+   | Chi sta installando? | `admin`, PIN `1111` |
+   | Cassa | Codice `CASSA1` (con la spunta *Questo PC prende il posto di quello di prima*, se compare); Registratore: **Registratore in rete (Custom K3-F RT)**, Indirizzo IP `<IP di A>:8099` |
 
    Le stesse voci sono nella scheda **Impostazioni** della cassa; per rifare la procedura:
    `mdr-cassa --prima-installazione`. Dopo aver cambiato il registratore riavviare la cassa.
@@ -94,4 +94,4 @@ casse sullo stesso PC `mdr-cassa --dati <altra cartella> --terminale PC-UFFICIO`
 
 - Il server vero (nativo Windows, vedi `docs/PASSAGGIO.md`) avrà utenti veri e un'altra chiave.
 - Il registratore finto simula solo le risposte che il driver usa: la prova sul K3-F RT vero si fa
-  col tecnico, in **modalità addestramento**, con `ProvaRegistratore.bat`.
+  senza documenti fiscali (è già in servizio), con `ProvaRegistratore.bat`.

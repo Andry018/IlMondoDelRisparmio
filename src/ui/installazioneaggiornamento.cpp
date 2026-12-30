@@ -1,6 +1,7 @@
 #include "installazioneaggiornamento.h"
 
 #include "locale/aggiornatore.h"
+#include "locale/ricercaserver.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -10,17 +11,27 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#include <iterator>
+#include <optional>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <tlhelp32.h>
+#endif
+
 namespace mdr {
 
 namespace {
 
-// Gli argomenti con cui ripartire dopo l'aggiornamento: quelli attuali, senza --conferma-avvio.
+std::optional<bool> s_pcDelServer;
+
+// Gli argomenti con cui ripartire dopo l'aggiornamento: quelli attuali, senza quelli di aggiorna.ps1.
 QString argomentiDiRiavvio()
 {
     QStringList parti;
     const auto argomenti = QCoreApplication::arguments().mid(1);
     for (const auto& a : argomenti) {
-        if (a == QLatin1String("--conferma-avvio"))
+        if (a == QLatin1String("--conferma-avvio") || a == QLatin1String("--dopo-aggiornamento"))
             continue;
         parti << (a.contains(QLatin1Char(' ')) ? QLatin1Char('"') + a + QLatin1Char('"') : a);
     }
@@ -77,18 +88,89 @@ bool altroProgrammaAperto(QString* nome)
     const QString exe = siamoLaCassa ? QStringLiteral("mdr-gestione.exe") : QStringLiteral("mdr-cassa.exe");
     if (nome)
         *nome = siamoLaCassa ? QStringLiteral("la gestione") : QStringLiteral("la cassa");
-    QProcess tasklist;
-    tasklist.start(QStringLiteral("tasklist"), {QStringLiteral("/FI"), QStringLiteral("IMAGENAME eq ") + exe,
-                                                QStringLiteral("/NH")});
-    if (!tasklist.waitForFinished(5000))
+#ifdef Q_OS_WIN
+    // Conta solo quello di questa cartella, che l'aggiornamento sostituisce: una cassa di prova
+    // aperta da un'altra cartella non c'entra.
+    const QString cercato = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(exe);
+    const HANDLE elenco = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (elenco == INVALID_HANDLE_VALUE)
         return false;
-    return QString::fromLocal8Bit(tasklist.readAllStandardOutput()).contains(exe, Qt::CaseInsensitive);
+    bool aperto = false;
+    PROCESSENTRY32W voce{};
+    voce.dwSize = sizeof(voce);
+    for (BOOL altro = Process32FirstW(elenco, &voce); altro && !aperto; altro = Process32NextW(elenco, &voce)) {
+        if (QString::fromWCharArray(voce.szExeFile).compare(exe, Qt::CaseInsensitive) != 0)
+            continue;
+        aperto = true;   // se non si riesce a leggere il percorso (altro utente) si resta prudenti
+        if (const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, voce.th32ProcessID)) {
+            wchar_t percorso[32768];
+            DWORD lunghezza = DWORD(std::size(percorso));
+            if (QueryFullProcessImageNameW(p, 0, percorso, &lunghezza))
+                aperto = QDir::fromNativeSeparators(QString::fromWCharArray(percorso, int(lunghezza)))
+                             .compare(cercato, Qt::CaseInsensitive) == 0;
+            CloseHandle(p);
+        }
+    }
+    CloseHandle(elenco);
+    return aperto;
+#else
+    return false;
+#endif
 }
 
-bool installaSePronto(const QString& cartellaDati)
+bool pcDelServer()
+{
+    if (!s_pcDelServer) {
+#ifdef Q_OS_WIN
+        QProcess schtasks;
+        schtasks.start(QStringLiteral("schtasks"), {QStringLiteral("/Query"), QStringLiteral("/TN"), QStringLiteral("MDR Server")});
+        s_pcDelServer = schtasks.waitForFinished(5000) && schtasks.exitStatus() == QProcess::NormalExit && schtasks.exitCode() == 0;
+#else
+        s_pcDelServer = false;
+#endif
+    }
+    return *s_pcDelServer;
+}
+
+void impostaPcDelServer(bool si)
+{
+    s_pcDelServer = si;
+}
+
+bool serverPronto(const QString& versione, const QUrl& server, QString* motivo)
+{
+    if (server.isEmpty() || pcDelServer())
+        return true;
+    QString delServer;
+    const bool risponde = RicercaServer::leggiVersione(server, &delServer);
+    if (risponde && !delServer.isEmpty() && Aggiornatore::confrontaVersioni(delServer, versione) >= 0)
+        return true;
+    if (motivo)
+        *motivo = risponde
+            ? QStringLiteral("Prima va aggiornato il server: sul PC del server aprire la gestione e toccare "
+                             "«Aggiorna tutto». Poi questo PC si aggiorna da solo alla prossima accensione.")
+            : QStringLiteral("Il server adesso non risponde: non si può sapere se è già alla versione %1. "
+                             "Si riprova da soli alla prossima accensione.").arg(versione);
+    return false;
+}
+
+QString esitoAggiornamento(const QString& cartellaDati, bool* riuscito)
+{
+    QFile f(QDir(cartellaDati).filePath(QStringLiteral("aggiornamenti/esito.txt")));
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QString testo = QString::fromUtf8(f.readAll()).trimmed();
+    f.close();
+    f.remove();
+    *riuscito = testo.section(QLatin1Char('|'), 0, 0) == QLatin1String("OK");
+    return testo.section(QLatin1Char('|'), 1);
+}
+
+bool installaSePronto(const QString& cartellaDati, const QUrl& server)
 {
     Aggiornatore controllo(QCoreApplication::applicationVersion(), cartellaDati);
-    if (!controllo.cercaPronto() || altroProgrammaAperto())
+    if (!controllo.cercaPronto() || pcDelServer() || altroProgrammaAperto()
+        || !serverPronto(controllo.versionePronta(), server))
         return false;
     return avviaInstallazioneAggiornamento(controllo.zipPronto(), controllo.versionePronta(), cartellaDati);
 }

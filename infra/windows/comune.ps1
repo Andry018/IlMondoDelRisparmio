@@ -59,8 +59,16 @@ function Impronta([string]$File) {
     return (Get-FileHash $File -Algorithm SHA256).Hash.ToLower()
 }
 
-# Testo per una stringa SQL tra apici
+# Testo per una stringa SQL tra apici. Le lettere accentate vanno scritte col loro codice: passate a
+# psql sulla riga di comando arriverebbero in ANSI e il database le rifiuterebbe.
 function Sql-Testo([string]$Testo) {
+    if ($Testo -match '[^\x00-\x7F]') {
+        $s = New-Object System.Text.StringBuilder
+        foreach ($c in $Testo.Replace("'", "''").Replace('\', '\\').ToCharArray()) {
+            if ([int]$c -gt 127) { [void]$s.AppendFormat('\{0:x4}', [int]$c) } else { [void]$s.Append($c) }
+        }
+        return "U&'" + $s.ToString() + "'"
+    }
     return "'" + $Testo.Replace("'", "''") + "'"
 }
 

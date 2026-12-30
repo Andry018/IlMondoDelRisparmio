@@ -72,6 +72,22 @@ do $$ begin
     assert (select ultimo_contatto from terminali where id = 'CASSA1') is not null, 'ultimo contatto terminale';
 end $$;
 
+-- Due scontrini di cui il registratore non ha detto il numero, stessa giornata: si accettano tutti e due
+do $$ begin
+    for i in 1..2 loop
+        perform registra_vendita(jsonb_build_object('id', gen_random_uuid(), 'terminale_id', 'CASSA1',
+            'data_ora', '2026-10-06T10:02:00+02:00', 'totale', 5, 'rt_matricola', '99SIM000001',
+            'rt_azzeramento', 1, 'rt_numero', null,
+            'righe', jsonb_build_array(jsonb_build_object('descrizione', 'Shopper', 'quantita', 1000,
+                'prezzo_unitario', 5, 'totale', 5, 'aliquota_bp', 2200, 'numero_reparto', 1)),
+            'pagamenti', jsonb_build_array(jsonb_build_object('tipo', 'contanti', 'importo', 5))));
+    end loop;
+    assert (select count(*) from vendite where rt_numero is null) = 2, 'scontrini senza numero';
+    raise exception 'ANNULLA PROVA';   -- le prove dopo contano le vendite
+exception when raise_exception then
+    if sqlerrm <> 'ANNULLA PROVA' then raise; end if;
+end $$;
+
 -- Totale sbagliato rifiutato
 do $$ begin
     perform registra_vendita('{"id": "00000000-0000-0000-0000-000000000502", "terminale_id": "CASSA1",

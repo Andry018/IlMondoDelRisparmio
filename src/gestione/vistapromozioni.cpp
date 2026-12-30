@@ -3,6 +3,7 @@
 #include "comune.h"
 #include "core/money.h"
 #include "tabellaserver.h"
+#include "stile.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -430,7 +431,7 @@ DialogoPromozione::DialogoPromozione(ClientServer& client, const QJsonObject& p,
     m_esito = new QLabel(this);
     m_esito->setObjectName("promo_esito");
     m_esito->setWordWrap(true);
-    m_esito->setStyleSheet(QStringLiteral("color: #c62828;"));
+    m_esito->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().pericolo.name()));
     layout->addWidget(m_esito);
     auto* pulsanti = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     pulsanti->button(QDialogButtonBox::Save)->setObjectName("promo_salva");
@@ -547,7 +548,7 @@ void DialogoPromozione::ricalcola()
             avvisi << QStringLiteral("in altre %1 promozioni").arg(altre);
         auto* avviso = m_articoli->item(r, CAvviso);
         avviso->setText(avvisi.join(QStringLiteral(", ")));
-        avviso->setForeground(QColor(0xc6, 0x28, 0x28));
+        avviso->setForeground(coloriAttuali().pericolo);
     }
     m_riepilogo->setText(QStringLiteral("%1 articoli%2").arg(m_articoli->rowCount())
                              .arg(sottoCosto ? QStringLiteral(" · %1 sotto costo").arg(sottoCosto) : QString()));
@@ -644,7 +645,7 @@ QString DialogoPromozione::controlla() const
 void DialogoPromozione::salva()
 {
     if (const QString errore = controlla(); !errore.isEmpty()) {
-        m_esito->setStyleSheet(QStringLiteral("color: #c62828;"));
+        m_esito->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().pericolo.name()));
         m_esito->setText(errore);
         return;
     }
@@ -653,7 +654,7 @@ void DialogoPromozione::salva()
         if (!io)
             return;
         if (!r.ok()) {
-            io->m_esito->setStyleSheet(QStringLiteral("color: #c62828;"));
+            io->m_esito->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().pericolo.name()));
             io->m_esito->setText(QStringLiteral("Non salvata: %1").arg(r.errore));
             return;
         }

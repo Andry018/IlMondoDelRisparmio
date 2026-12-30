@@ -13,13 +13,6 @@ export class ErroreServer extends Error {
     }
 }
 
-// Nome dell'account come si scrive: senza "@" si aggiunge il dominio del negozio ("Mario" ->
-// "mario@negozio.lan"); un'email completa resta com'è. Come ClientServer::emailAccount (C++).
-export function emailAccount(nome) {
-    const n = String(nome || "").trim();
-    return !n || n.includes("@") ? n : `${n.toLowerCase()}@negozio.lan`;
-}
-
 // Indirizzo del server come si scrive: "192.168.1.10" -> "http://192.168.1.10:8000" (porta del
 // server del negozio); con http:// o la porta resta com'è. Vuoto se non sembra un indirizzo.
 export function indirizzoServer(testo) {
@@ -118,8 +111,9 @@ export class Server {
         }
     }
 
-    async accedi(email, password) {
-        const dati = await this._fetch("POST", "/auth/v1/token?grant_type=password", { email, password }, false);
+    // Nome e PIN dell'operatore, gli stessi di gestione e cassa
+    async accedi(nome, pin) {
+        const dati = await this._fetch("POST", "/auth/v1/token?grant_type=pin", { nome: String(nome).trim(), pin }, false);
         this._salvaToken(dati);
     }
 

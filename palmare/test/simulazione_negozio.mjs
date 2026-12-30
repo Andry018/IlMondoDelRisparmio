@@ -107,8 +107,8 @@ async function attendiAvviso(parte) {
 }
 async function accedi(email, password = S.password) {
     await attendi(`document.querySelector("#login")`, "schermata di accesso");
-    await js(`(() => { const f = document.querySelector("#login"); f.email.value = ${J(email)};
-                       f.password.value = ${J(password)}; f.requestSubmit(); })()`);
+    await js(`(() => { const f = document.querySelector("#login"); f.elements.nome.value = ${J(email)};
+                       f.elements.pin.value = ${J(password)}; f.requestSubmit(); })()`);
 }
 async function esci() {
     await clic("#profilo");
@@ -147,7 +147,7 @@ try {
 
     // Il responsabile apre l'inventario del reparto
     await accedi(S.responsabile, "sbagliata");
-    await attendiAvviso("Email o password errate");
+    await attendiAvviso("Nome o PIN sbagliati");
     await accedi(S.responsabile);
     await attendi(`!document.querySelector("#schede").hidden && document.querySelector(".tasto-schede")`, "app dopo l'accesso");
     log(`✔ accesso come ${S.responsabile} (GoTrue)`);

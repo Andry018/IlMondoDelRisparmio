@@ -1,5 +1,8 @@
 #include "stile.h"
 
+#include <algorithm>
+#include <QTableView>
+#include <QHeaderView>
 #include <QApplication>
 #include <QMouseEvent>
 #include <QPainter>
@@ -7,6 +10,9 @@
 #include <QHash>
 #include <QPalette>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QWidget>
 #include <QStyle>
 #include <QStyleOptionTab>
 
@@ -43,19 +49,98 @@ const ColoriStile& coloriStile(TemaStile tema)
         QColor(0x2d, 0xbd, 0xac), QColor(0x1f, 0x93, 0x86), QColor(0x17, 0x40, 0x3c), QColor(0x0c, 0x1f, 0x1d),
         QColor(0x1d, 0x21, 0x26), QColor(0x26, 0x2b, 0x31), QColor(0x2c, 0x32, 0x39), QColor(0x3b, 0x43, 0x4c),
         QColor(0xe6, 0xe9, 0xec), QColor(0x9b, 0xa6, 0xb1),
-        QColor(0x66, 0xbb, 0x6a), QColor(0xef, 0x53, 0x50), QColor(0xff, 0xb7, 0x4d)};
+        QColor(0x66, 0xbb, 0x6a), QColor(0xf8, 0x71, 0x71), QColor(0xff, 0xb7, 0x4d)};
     // Alto contrasto: nero e bianco pieni, selezione gialla (luce forte sul banco, vista stanca)
     static const ColoriStile contrasto{
         QColor(0xff, 0xd6, 0x00), QColor(0xff, 0xea, 0x70), QColor(0x4a, 0x40, 0x00), Qt::black,
         Qt::black, Qt::black, QColor(0x12, 0x12, 0x12), Qt::white,
         Qt::white, QColor(0xe0, 0xe0, 0xe0),
         QColor(0x7c, 0xff, 0x7c), QColor(0xff, 0x6e, 0x6e), QColor(0xff, 0xd6, 0x00)};
+    // Blu notte: fondo blu scuro, bordi chiari e scritte arancioni, come le casse dei supermercati
+    static const ColoriStile bluNotte{
+        QColor(0x6f, 0xa8, 0xff), QColor(0x4b, 0x86, 0xe0), QColor(0x2a, 0x3a, 0x78), QColor(0x08, 0x10, 0x2b),
+        QColor(0x0d, 0x11, 0x2b), QColor(0x15, 0x1a, 0x3a), QColor(0x1f, 0x26, 0x50), QColor(0x46, 0x52, 0x8f),
+        QColor(0xf0, 0xf3, 0xff), QColor(0xab, 0xb5, 0xda),
+        QColor(0x5f, 0xd3, 0x8a), QColor(0xff, 0x7b, 0x7b), QColor(0xff, 0xb3, 0x47)};
+    static const ColoriStile azzurro{
+        QColor(0x1d, 0x5f, 0xa8), QColor(0x17, 0x4c, 0x87), QColor(0xd8, 0xe7, 0xf8), Qt::white,
+        QColor(0xe9, 0xf0, 0xf8), Qt::white, QColor(0xf3, 0xf7, 0xfc), QColor(0xc5, 0xd4, 0xe4),
+        QColor(0x1b, 0x28, 0x36), QColor(0x55, 0x66, 0x7a),
+        QColor(0x2b, 0x7a, 0x2f), QColor(0xc2, 0x2f, 0x2f), QColor(0xa8, 0x5c, 0x00)};
     switch (tema) {
     case TemaStile::Scuro: return scuro;
     case TemaStile::Contrasto: return contrasto;
+    case TemaStile::BluNotte: return bluNotte;
+    case TemaStile::Azzurro: return azzurro;
     case TemaStile::Chiaro: break;
     }
     return chiaro;
+}
+
+QList<TemaStile> tuttiITemi()
+{
+    return {TemaStile::Chiaro, TemaStile::Azzurro, TemaStile::BluNotte, TemaStile::Scuro, TemaStile::Contrasto};
+}
+
+QString nomeTema(TemaStile tema)
+{
+    switch (tema) {
+    case TemaStile::Scuro: return QStringLiteral("Scuro");
+    case TemaStile::Contrasto: return QStringLiteral("Alto contrasto");
+    case TemaStile::BluNotte: return QStringLiteral("Blu notte");
+    case TemaStile::Azzurro: return QStringLiteral("Azzurro");
+    case TemaStile::Chiaro: break;
+    }
+    return QStringLiteral("Chiaro");
+}
+
+QString chiaveTema(TemaStile tema)
+{
+    switch (tema) {
+    case TemaStile::Scuro: return QStringLiteral("scuro");
+    case TemaStile::Contrasto: return QStringLiteral("contrasto");
+    case TemaStile::BluNotte: return QStringLiteral("blu_notte");
+    case TemaStile::Azzurro: return QStringLiteral("azzurro");
+    case TemaStile::Chiaro: break;
+    }
+    return QStringLiteral("chiaro");
+}
+
+TemaStile temaDaChiave(const QString& chiave, TemaStile altrimenti)
+{
+    for (const auto t : tuttiITemi())
+        if (chiaveTema(t) == chiave)
+            return t;
+    return altrimenti;
+}
+
+QIcon campioneTema(TemaStile tema)
+{
+    const auto& c = coloriStile(tema);
+    QPixmap px(56, 36);
+    px.fill(c.sfondo);
+    QPainter p(&px);
+    p.fillRect(QRect(6, 6, 24, 24), c.superficieAlta);
+    p.fillRect(QRect(34, 6, 16, 10), c.primario);
+    p.fillRect(QRect(34, 20, 16, 10), c.testo);
+    p.setPen(QPen(QColor(0x80, 0x80, 0x80), 2));
+    p.drawRect(QRect(1, 1, 54, 34));
+    return QIcon(px);
+}
+
+TemaStile caricaTema(const QString& file)
+{
+    return temaDaChiave(QSettings(file, QSettings::IniFormat).value(QStringLiteral("aspetto/tema")).toString());
+}
+
+void salvaTema(const QString& file, TemaStile tema)
+{
+    QSettings(file, QSettings::IniFormat).setValue(QStringLiteral("aspetto/tema"), chiaveTema(tema));
+}
+
+TemaStile temaAttuale()
+{
+    return g_tema;
 }
 
 const ColoriStile& coloriAttuali()
@@ -124,8 +209,55 @@ QLabel[ruolo="nota"] { color: %7; }
         .arg(n(c.primarioScuro));
 }
 
+namespace {
+
+void iconaDalTesto(QPushButton* b);   // più sotto, con le icone
+
+// Fogli di stile delle singole viste: i colori scritti dal tema di prima diventano quelli del nuovo, e
+// palette(...), che si legge una volta sola, si rilegge.
+void aggiornaStiliDeiWidget(const ColoriStile& da, const ColoriStile& a)
+{
+    static const QRegularExpression colore(QStringLiteral("(background: )?(#[0-9a-f]{6})"));
+    const QList<std::pair<QString, QString>> coppie{
+        {n(da.pericolo), n(a.pericolo)}, {n(da.successo), n(a.successo)}, {n(da.avviso), n(a.avviso)},
+        {n(da.testoSecondario), n(a.testoSecondario)}, {n(da.primario), n(a.primario)},
+        {n(da.primarioTenue), n(a.primarioTenue)}};
+    const auto widget = QApplication::allWidgets();
+    for (QWidget* w : widget) {
+        const QString prima = w->styleSheet();
+        if (prima.isEmpty())
+            continue;
+        QString dopo;
+        qsizetype fine = 0;
+        for (auto it = colore.globalMatch(prima); it.hasNext();) {
+            const auto m = it.next();
+            QString nuovo = m.captured(2);
+            // Sfondi: solo quelli del colore del negozio (sul verde e sul rosso pieni la scritta resta bianca)
+            const bool sfondo = !m.captured(1).isEmpty();
+            for (const auto& [x, y] : coppie)
+                if (x == nuovo) {
+                    if (!sfondo || x == n(da.primario) || x == n(da.primarioTenue))
+                        nuovo = y;
+                    break;
+                }
+            dopo += QStringView(prima).mid(fine, m.capturedStart(2) - fine) + nuovo;
+            fine = m.capturedEnd();
+        }
+        dopo += QStringView(prima).mid(fine);
+        if (dopo == prima && !prima.contains(QLatin1String("palette(")))
+            continue;
+        const QFont f = w->font();
+        w->setStyleSheet(QString());
+        w->setStyleSheet(dopo);
+        w->setFont(f);
+    }
+}
+
+} // namespace
+
 void applicaStile(TemaStile tema)
 {
+    const TemaStile prima = g_tema;
     g_tema = tema;
     const auto& c = coloriStile(tema);
     QPalette p = QApplication::style()->standardPalette();
@@ -148,7 +280,24 @@ void applicaStile(TemaStile tema)
     for (auto ruolo : {QPalette::Text, QPalette::ButtonText, QPalette::WindowText})
         p.setColor(QPalette::Disabled, ruolo, c.testoSecondario);
     QApplication::setPalette(p);
-    qApp->setStyleSheet(foglioDiStile(c));
+    QString foglio = foglioDiStile(c);
+    // Sui fondi scuri le caselle da spuntare di Fusion non si vedono: contorno chiaro, piene se spuntate
+    if (c.sfondo.lightness() < 128)
+        foglio += QStringLiteral("QCheckBox::indicator, QAbstractItemView::indicator, QGroupBox::indicator {"
+                                 " width: 14px; height: 14px; border: 2px solid %1; border-radius: 3px; background: %2; }"
+                                 "QCheckBox::indicator:checked, QAbstractItemView::indicator:checked, QGroupBox::indicator:checked {"
+                                 " background: %3; border-color: %4; }"
+                                 "QCheckBox::indicator:disabled { border-color: %5; }")
+                      .arg(n(c.testoSecondario), n(c.superficie), n(c.primario), n(c.testo), n(c.bordo));
+    qApp->setStyleSheet(foglio);
+    if (tema == prima)
+        return;
+    aggiornaStiliDeiWidget(coloriStile(prima), c);
+    // Icone dei tasti già sullo schermo (gli altri le prendono quando compaiono)
+    if (qApp->property("mdr_icone_tasti").toBool())
+        for (QWidget* w : QApplication::allWidgets())
+            if (auto* b = qobject_cast<QPushButton*>(w); b && b->isVisible())
+                iconaDalTesto(b);
 }
 
 // ---------------------------------------------------------------------------
@@ -284,6 +433,12 @@ QIcon iconaMenu(const QString& nome, const QColor& colore, int lato)
         p.drawEllipse(QRectF(24, 24, 16, 16));
         p.drawLine(11, 24, 11, 24);
         p.drawLine(53, 40, 53, 40);
+    } else if (nome == QLatin1String("shopper")) {
+        // Busta coi manici
+        QPainterPath busta;
+        busta.moveTo(12, 22); busta.lineTo(52, 22); busta.lineTo(56, 57); busta.lineTo(8, 57); busta.closeSubpath();
+        p.drawPath(busta);
+        p.drawArc(QRectF(21, 6, 22, 32), 0, 180 * 16);
     } else if (nome == QLatin1String("carta")) {
         // Carta di credito: banda magnetica e numero
         p.drawRoundedRect(QRectF(4, 14, 56, 36), 5, 5);
@@ -403,6 +558,13 @@ QIcon iconaMenu(const QString& nome, const QColor& colore, int lato)
             p.drawLine(32, 8, 22, 18);
             p.drawLine(32, 8, 42, 18);
         }
+    } else if (nome == QLatin1String("attenzione")) {
+        // Triangolo col punto esclamativo
+        QPainterPath t;
+        t.moveTo(32, 9); t.lineTo(57, 53); t.lineTo(7, 53); t.closeSubpath();
+        p.drawPath(t);
+        p.drawLine(32, 26, 32, 38);
+        pieno(QRectF(30, 44, 4, 4));
     } else if (nome == QLatin1String("spunta")) {
         p.drawEllipse(QRectF(8, 8, 48, 48));
         p.drawLine(20, 33, 28, 41);
@@ -512,6 +674,24 @@ QString iconaPerTesto(const QString& testo)
 
 namespace {
 
+void iconaDalTesto(QPushButton* b)
+{
+    static QHash<QString, QIcon> cache;   // stessa icona per tanti tasti: si disegna una volta
+    if (b->property("icona_fissa").toBool())
+        return;
+    const QString nome = iconaPerTesto(b->text().isEmpty() ? b->accessibleName() : b->text());
+    if (nome.isEmpty())
+        return;
+    const QColor colore = b->palette().color(QPalette::ButtonText);
+    const QString chiave = nome + colore.name();
+    auto it = cache.find(chiave);
+    if (it == cache.end())
+        it = cache.insert(chiave, iconaMenu(nome, colore, 32));
+    b->setIcon(*it);
+    if (b->iconSize().width() < 16)
+        b->setIconSize(QSize(16, 16));
+}
+
 // Filtro dell'applicazione: quando un tasto compare, gli mette l'icona che il suo testo chiede
 // (o, se è solo un'icona, il suo nome accessibile: "Aggiorna"). Così valgono anche per le finestre
 // di dialogo e per i tasti aggiunti in futuro, senza ricordarsene in ogni vista.
@@ -523,25 +703,10 @@ public:
     {
         if (evento->type() != QEvent::Show)
             return false;
-        auto* b = qobject_cast<QPushButton*>(oggetto);
-        if (!b || b->property("icona_fissa").toBool())
-            return false;
-        const QString nome = iconaPerTesto(b->text().isEmpty() ? b->accessibleName() : b->text());
-        if (nome.isEmpty())
-            return false;
-        const QColor colore = b->palette().color(QPalette::ButtonText);
-        const QString chiave = nome + colore.name();
-        auto it = m_cache.find(chiave);
-        if (it == m_cache.end())
-            it = m_cache.insert(chiave, iconaMenu(nome, colore, 32));
-        b->setIcon(*it);
-        if (b->iconSize().width() < 16)
-            b->setIconSize(QSize(16, 16));
+        if (auto* b = qobject_cast<QPushButton*>(oggetto))
+            iconaDalTesto(b);
         return false;
     }
-
-private:
-    QHash<QString, QIcon> m_cache;   // stessa icona per tanti tasti: si disegna una volta
 };
 
 } // namespace
@@ -552,6 +717,45 @@ void installaIconeTasti()
         return;
     qApp->setProperty("mdr_icone_tasti", true);
     qApp->installEventFilter(new IconeTasti(qApp));
+}
+
+namespace {
+
+class TabelleComode : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* o, QEvent* e) override
+    {
+        if (e->type() != QEvent::Polish)
+            return false;
+        auto* t = qobject_cast<QTableView*>(o);
+        if (!t || t->property("compatta").toBool()
+            || t->property("comoda").toBool())
+            return false;
+        t->setProperty("comoda", true);
+        auto* righe = t->verticalHeader();
+        if (righe->defaultSectionSize() >= 24)   // l'anteprima dell'importazione le vuole basse
+            righe->setDefaultSectionSize(std::max(righe->defaultSectionSize(), 40));
+        t->horizontalHeader()->setMinimumHeight(38);
+        return false;
+    }
+};
+
+constexpr int kAltezzaTitolo = 25;   // titolo di un gruppo del menu
+
+} // namespace
+
+void installaTabelleComode()
+{
+    if (qApp->property("mdr_tabelle_comode").toBool())
+        return;
+    qApp->setProperty("mdr_tabelle_comode", true);
+    qApp->installEventFilter(new TabelleComode(qApp));
+    QFont f = qApp->font();
+    f.setPointSizeF(f.pointSizeF() + 1.5);
+    QApplication::setFont(f, "QTableView");
 }
 
 // ---------------------------------------------------------------------------
@@ -571,6 +775,17 @@ void SchedeLaterali::impostaIcona(int indice, const QString& nome)
     tabBar()->setTabData(indice, nome);
 }
 
+void SchedeLaterali::impostaGruppo(int indice, const QString& titolo)
+{
+    static_cast<BarraLaterale*>(tabBar())->impostaGruppo(indice, titolo);
+}
+
+void SchedeLaterali::resizeEvent(QResizeEvent* e)
+{
+    static_cast<BarraLaterale*>(tabBar())->rifaiAltezze();
+    QTabWidget::resizeEvent(e);
+}
+
 BarraLaterale::BarraLaterale(QWidget* parent)
     : QTabBar(parent)
 {
@@ -580,12 +795,65 @@ BarraLaterale::BarraLaterale(QWidget* parent)
     setDrawBase(false);
 }
 
+void BarraLaterale::impostaGruppo(int indice, const QString& titolo)
+{
+    m_gruppi.insert(indice, titolo);
+}
+
+QString BarraLaterale::titoloSopra(int indice) const
+{
+    const QString gruppo = m_gruppi.value(indice);
+    if (gruppo.isEmpty() || !isTabVisible(indice))
+        return {};
+    int visibili = 0;
+    for (int i = 0; i < count(); ++i) {
+        visibili += isTabVisible(i);
+        if (i < indice && isTabVisible(i) && m_gruppi.value(i) == gruppo)
+            return {};
+    }
+    return visibili > 6 ? gruppo : QString();
+}
+
+int BarraLaterale::altezzaVoce() const
+{
+    int voci = 0, titoli = 0;
+    for (int i = 0; i < count(); ++i) {
+        voci += isTabVisible(i);
+        titoli += !titoloSopra(i).isEmpty();
+    }
+    const int spazio = parentWidget() ? parentWidget()->height() : 0;
+    const int minima = std::max(34, fontMetrics().height() + 16);
+    return std::clamp((spazio - titoli * kAltezzaTitolo) / std::max(1, voci), minima, std::max(minima, 42));
+}
+
+void BarraLaterale::rifaiAltezze()
+{
+    if (altezzaVoce() == m_altezza)
+        return;
+    m_altezza = altezzaVoce();
+    QEvent e(QEvent::StyleChange);   // QTabBar ricalcola la posizione delle voci
+    QApplication::sendEvent(this, &e);
+}
+
+int BarraLaterale::voceIn(const QPoint& punto) const
+{
+    const int i = tabAt(punto);
+    return i >= 0 && !titoloSopra(i).isEmpty() && punto.y() < tabRect(i).top() + kAltezzaTitolo ? -1 : i;
+}
+
+void BarraLaterale::mousePressEvent(QMouseEvent* e)
+{
+    if (voceIn(e->position().toPoint()) < 0)
+        return;   // sul titolo di un gruppo non succede niente
+    QTabBar::mousePressEvent(e);
+}
+
 QSize BarraLaterale::tabSizeHint(int index) const
 {
     QFont f = font();
     f.setWeight(QFont::DemiBold);
     const int testo = QFontMetrics(f).horizontalAdvance(tabText(index));
-    return {std::max(160, 52 + testo + 12), std::max(38, QFontMetrics(f).height() + 18)};
+    return {std::max(160, 52 + testo + 12), altezzaVoce() + (titoloSopra(index).isEmpty() ? 0 : kAltezzaTitolo)};
 }
 
 void BarraLaterale::paintEvent(QPaintEvent*)
@@ -597,7 +865,20 @@ void BarraLaterale::paintEvent(QPaintEvent*)
     p.setPen(c.bordo);
     p.drawLine(rect().topRight(), rect().bottomRight());
     for (int i = 0; i < count(); ++i) {
-        const QRect r = tabRect(i).adjusted(6, 2, -6, -2);
+        if (!isTabVisible(i))
+            continue;
+        QRect voce = tabRect(i);
+        if (const QString titolo = titoloSopra(i); !titolo.isEmpty()) {
+            QFont f = font();
+            f.setPointSizeF(f.pointSizeF() * 0.88);
+            f.setWeight(QFont::DemiBold);
+            p.setFont(f);
+            p.setPen(c.testoSecondario);
+            p.drawText(QRect(voce.left() + 20, voce.top(), voce.width() - 24, kAltezzaTitolo - 3),
+                       Qt::AlignBottom | Qt::AlignLeft, titolo);
+            voce.setTop(voce.top() + kAltezzaTitolo);
+        }
+        const QRect r = voce.adjusted(6, 2, -6, -2);
         const bool scelta = i == currentIndex();
         const bool attiva = isTabEnabled(i);
         if (scelta) {
@@ -626,7 +907,7 @@ void BarraLaterale::paintEvent(QPaintEvent*)
 
 void BarraLaterale::mouseMoveEvent(QMouseEvent* e)
 {
-    const int sopra = tabAt(e->position().toPoint());
+    const int sopra = voceIn(e->position().toPoint());
     if (sopra != m_sopra) {
         m_sopra = sopra;
         update();

@@ -62,6 +62,14 @@ reparto/IVA, articoli più venduti) partono dal 2025. Nel 2026 ci sono 14.257 sc
 - **Storico prima del 2025** (`MDR_2020` … `MDR_2024`) e documenti (fatture, carichi): restano
   consultabili nella copia di SystemApp. Le fatture elettroniche fanno fede presso lo SDI e il
   conservatore.
+- **Fatture elettroniche vecchie** (`MDR_Fatt_Elett` e quelle scaricate da Aruba): si possono
+  caricare nell'**archivio storico** della gestione (scheda Fatture → "Archivio storico…" →
+  "Carica fatture…"), solo da consultare e stampare. In SystemApp il database contiene solo gli
+  elenchi (verificato il 29/12/2026): i file XML e P7M sono sul PC di SystemApp, nella cartella
+  `C:\Sapp_DATI_FATT_ELETTR` (`XML_OUT` emesse, `BACKUP_XML_IN` e `XML_IN` ricevute), da copiare insieme ai
+  database. `.\strumenti\importa-systemapp\estrai_fatture.ps1` controlla se un'altra installazione le
+  tiene invece nel database, e se no stampa le cartelle; da Aruba si estrae lo zip scaricato. Le fatture presenti in tutte e
+  due le fonti non si duplicano (stesso cedente, tipo, numero e data).
 - `Articoli_Listini_Vendita`, ubicazioni, fidelity, promozioni, palmari: non usati o non previsti.
 
 ## Problemi trovati
@@ -93,6 +101,7 @@ Script in `strumenti/importa-systemapp/` (provati il 15/10/2026 sul server di sv
    .\strumenti\importa-systemapp\carica.ps1 -Cartella <cartella> -Prova   # tutto e poi rollback: solo i conteggi
    .\strumenti\importa-systemapp\carica.ps1 -Cartella <cartella>          # server di sviluppo (porta 54340)
    .\strumenti\importa-systemapp\carica.ps1 -Cartella <cartella> -HostPg <ip-server> -Porta 5432 -Database postgres
+   .\strumenti\importa-systemapp\carica.ps1 -Cartella <cartella> -SoloStorico   # solo le vendite: articoli, prezzi e giacenze non si toccano
    ```
    Sul server del negozio serve l'utente `postgres` (scrive nelle tabelle senza RLS: lo storico vendite non
    può passare dalle API).

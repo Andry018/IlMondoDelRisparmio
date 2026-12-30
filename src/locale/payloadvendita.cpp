@@ -65,7 +65,8 @@ QJsonObject payloadRegistraVendita(const Carrello& carrello, const QUuid& id,
         {"totale", qint64(carrello.totale().cents())},
         {"rt_matricola", matricolaRt},
         {"rt_azzeramento", esito.numeroAzzeramento},
-        {"rt_numero", esito.numeroDocumento},
+        // Senza numero va vuoto: due 0 nello stesso azzeramento il server li rifiuterebbe, bloccando la coda
+        {"rt_numero", esito.numeroDocumento > 0 ? QJsonValue(esito.numeroDocumento) : QJsonValue()},
         {"righe", righe},
         {"pagamenti", pagamenti},
     };

@@ -2,11 +2,11 @@
 // di sviluppo (strumenti/server-sviluppo/avvia.ps1 -Nuovo): serve a provarla e a fare le immagini
 // della guida (docs/GUIDA_INSTALLAZIONE.md).
 //
-//   1. Gestione sul PC dell'ufficio: prima installazione (il server si trova da solo, account "admin")
-//   2. Operatori: una cassiera con codice e PIN; Casse: "Nuova cassa…" (CASSA2 e il suo account)
-//   3. Cassa sul PC della cassa: prima installazione con l'account "cassa2" e il registratore
+//   1. Gestione sul PC dell'ufficio: prima installazione (il server si trova da solo), nome e PIN
+//   2. Operatori: una cassiera (nome, PIN, ruolo)
+//   3. Cassa sul PC della cassa: nome e PIN di un amministratore, CASSA2 si collega da sola, registratore
 //   4. Prima vendita: la cassiera entra col PIN, scontrino in contanti con il resto
-//   5. In gestione la cassa risulta collegata
+//   5. In gestione la cassa risulta collegata; poi si eliminano cassa e cassiera
 //
 // MDR_SCREENSHOT=cartella: un'immagine per passo (01_..., 02_...). Si salta senza server di sviluppo;
 // con un database già usato (cassiera o CASSA2 esistenti) chiede di ricrearlo.
@@ -26,6 +26,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
@@ -41,8 +42,7 @@
 using namespace mdr;
 
 namespace {
-const QString cassiera = QStringLiteral("giulia");
-const QString codiceCassiera = QStringLiteral("21");
+const QString cassiera = QStringLiteral("Elena");
 const QString pinCassiera = QStringLiteral("2468");
 }
 
@@ -83,7 +83,7 @@ class TestSimulazioneInstallazione : public QObject {
     }
 
     // Avanti con la prima installazione fino a una pagina, provando il server da solo
-    void serverEAccesso(PrimaInstallazione& guida, const QString& account, const QString& password, const QString& prefisso)
+    void serverEAccesso(PrimaInstallazione& guida, const QString& nome, const QString& pin, const QString& prefisso)
     {
         QCOMPARE(guida.currentId(), int(PrimaInstallazione::Benvenuto));
         foto(&guida, prefisso + QStringLiteral("_benvenuto"));
@@ -98,12 +98,14 @@ class TestSimulazioneInstallazione : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(guida.collegato(), 20000);
         foto(&guida, prefisso + QStringLiteral("_server_trovato"));
         guida.next();
+        if (nome.isEmpty())
+            return;   // gestione: nome e PIN si scrivono nella sua schermata
         QCOMPARE(guida.currentId(), int(PrimaInstallazione::Accesso));
-        guida.findChild<QLineEdit*>("guida_email")->setText(account);
-        guida.findChild<QLineEdit*>("guida_password")->setText(password);
-        guida.accedi();
-        QTRY_VERIFY_WITH_TIMEOUT(guida.autenticato(), 10000);
+        guida.findChild<QLineEdit*>("guida_nome")->setText(nome);
+        guida.findChild<QLineEdit*>("guida_pin")->setText(pin);
         foto(&guida, prefisso + QStringLiteral("_accesso"));
+        guida.next();
+        QTRY_COMPARE_WITH_TIMEOUT(guida.currentId(), int(PrimaInstallazione::Cassa), 10000);
     }
 
 private slots:
@@ -121,7 +123,10 @@ private slots:
             m_guardiano.stop();   // la foto aspetta: niente rientri
             m_testiMessaggi << m->text();
             foto(m, m_messaggi.isEmpty() ? QStringLiteral("messaggio") : m_messaggi.takeFirst());
-            m->accept();
+            if (auto* si = m->findChild<QPushButton*>("conferma_si"))
+                si->click();
+            else
+                m->accept();
             m_guardiano.start();
         });
         m_guardiano.start();
@@ -133,15 +138,13 @@ private slots:
         PrimaInstallazione guidaGestione(Postazione::Gestione, Impostazioni{});
         guidaGestione.resize(640, 520);
         guidaGestione.show();
-        serverEAccesso(guidaGestione, QStringLiteral("admin"), QStringLiteral("prova"), QStringLiteral("gestione"));
+        serverEAccesso(guidaGestione, {}, {}, QStringLiteral("gestione"));
         if (QTest::currentTestFailed())
             return;
-        guidaGestione.next();
         QCOMPARE(guidaGestione.currentId(), int(PrimaInstallazione::Fine));
         foto(&guidaGestione, QStringLiteral("gestione_pronta"));
         guidaGestione.accept();
         const Impostazioni impGestione = guidaGestione.impostazioni();
-        QCOMPARE(impGestione.email, QStringLiteral("admin@negozio.lan"));
         QVERIFY(!impGestione.apiKey.isEmpty());
 
         ArchivioLocale archivioGestione(m_dir.filePath("gestione.db"));
@@ -150,7 +153,12 @@ private slots:
         gestione.resize(1280, 800);
         gestione.show();
         QSignalSpy verificato(&gestione, &FinestraGestione::accessoVerificato);
-        gestione.findChild<ClientServer*>()->accedi(QStringLiteral("admin"), QStringLiteral("prova"));
+        foto(&gestione, QStringLiteral("gestione_nome"));
+        gestione.findChild<QLineEdit*>("accesso_nome")->setText(QStringLiteral("Andrea (amministratore)"));
+        gestione.findChild<QPushButton*>("accesso_avanti")->click();
+        gestione.findChild<QLineEdit*>("accesso_pin")->setText(QStringLiteral("1111"));
+        foto(&gestione, QStringLiteral("gestione_accesso"));
+        gestione.findChild<QPushButton*>("accesso_entra")->click();
         QTRY_VERIFY_WITH_TIMEOUT(gestione.ruolo() == QLatin1String("amministratore"), 10000);
 
         // ---------------------------------------------------------------- 2. Operatori e casse
@@ -161,54 +169,41 @@ private slots:
         const auto operatori = gestione.findChild<TabellaServer*>("operatori");
         QTRY_VERIFY_WITH_TIMEOUT(!operatori->righe().isEmpty(), 10000);
         for (const auto& o : operatori->righe())
-            if (o.toObject().value("codice").toString() == codiceCassiera)
+            if (o.toObject().value("nome").toString() == cassiera)
                 QSKIP("Database già usato da una simulazione: ricrearlo con avvia.ps1 -Nuovo");
         for (const auto& c : casse->righe())
             if (c.toObject().value("id").toString() == QLatin1String("CASSA2"))
                 QSKIP("Database già usato da una simulazione: ricrearlo con avvia.ps1 -Nuovo");
         foto(&gestione, QStringLiteral("operatori"));
 
-        // Nuova cassiera: nome, account breve, password, ruolo, codice e PIN per la cassa
+        // Nuova cassiera: nome, PIN e ruolo
         QTimer::singleShot(0, this, [this] {
             auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             QVERIFY(d && d->objectName() == QLatin1String("dialogo_nuovo_utente"));
-            d->findChild<QLineEdit*>("utente_nome")->setText(QStringLiteral("Giulia"));
-            d->findChild<QLineEdit*>("utente_account")->setText(cassiera);
-            d->findChild<QLineEdit*>("utente_password")->setText(QStringLiteral("giulia-2026"));
+            auto* salva = d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save);
+            d->findChild<QLineEdit*>("utente_nome")->setText(cassiera);
+            d->findChild<QLineEdit*>("utente_pin")->setText(pinCassiera);
+            d->findChild<QLineEdit*>("utente_pin_ancora")->setText(QStringLiteral("9999"));
+            salva->click();   // PIN diversi: resta aperta e lo dice
+            QVERIFY(d->isVisible());
+            QVERIFY(d->findChild<QLabel*>("dialogo_errore")->text().contains("non sono uguali"));
+            d->findChild<QLineEdit*>("utente_pin_ancora")->setText(pinCassiera);
+            d->findChild<QLabel*>("dialogo_errore")->hide();
             auto* ruolo = d->findChild<QComboBox*>("utente_ruolo");
             ruolo->setCurrentIndex(ruolo->findData(QStringLiteral("cassiere")));
-            d->findChild<QLineEdit*>("utente_codice")->setText(codiceCassiera);
-            d->findChild<QLineEdit*>("utente_pin")->setText(pinCassiera);
             foto(d, QStringLiteral("nuovo_utente"));
-            d->accept();
+            salva->click();
         });
-        m_messaggi << QStringLiteral("utente_creato");
         gestione.findChild<QPushButton*>("nuovo_utente")->click();
-        aspettaMessaggio();
-        QVERIFY2(m_testiMessaggi.last().contains("giulia@negozio.lan"), qPrintable(m_testiMessaggi.last()));
-
-        // Nuova cassa: codice proposto CASSA2 e password già pronta, da annotare
-        QString passwordCassa;
-        QTimer::singleShot(0, this, [this, &passwordCassa] {
-            auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            QVERIFY(d && d->objectName() == QLatin1String("dialogo_nuova_cassa"));
-            QCOMPARE(d->findChild<QLineEdit*>("cassa_codice")->text(), QStringLiteral("CASSA2"));
-            d->findChild<QLineEdit*>("cassa_descrizione")->setText(QStringLiteral("Banco vicino alla porta"));
-            passwordCassa = d->findChild<QLineEdit*>("cassa_password")->text();
-            foto(d, QStringLiteral("nuova_cassa"));
-            d->accept();
-        });
-        m_messaggi << QStringLiteral("cassa_creata");
-        gestione.findChild<QPushButton*>("nuova_cassa")->click();
-        aspettaMessaggio();
-        QVERIFY(m_testiMessaggi.last().contains("cassa2"));
-        QVERIFY(passwordCassa.size() >= 8);
-        QTRY_VERIFY_WITH_TIMEOUT(std::any_of(casse->righe().cbegin(), casse->righe().cend(), [](const QJsonValue& c) {
-                                     return c.toObject().value("email").toString() == QLatin1String("cassa2@negozio.lan");
-                                 }),
-                                 10000);
-        QTRY_VERIFY_WITH_TIMEOUT(operatori->righe().size() >= 5, 10000);
-        foto(&gestione, QStringLiteral("operatori_e_casse"));
+        const auto riga = [](TabellaServer* tabella, const QString& campo, const QString& valore) {
+            const auto righe = tabella->righe();
+            for (int i = 0; i < righe.size(); ++i)
+                if (righe[i].toObject().value(campo).toString() == valore)
+                    return i;
+            return -1;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(riga(operatori, "nome", cassiera) >= 0, 10000);
+        foto(&gestione, QStringLiteral("utente_creato"));
 
         // ---------------------------------------------------------------- 3. Cassa sul suo PC
         PrimaInstallazione guidaCassa(Postazione::Cassa, Impostazioni{});
@@ -223,12 +218,10 @@ private slots:
         });
         guidaCassa.resize(640, 520);
         guidaCassa.show();
-        serverEAccesso(guidaCassa, QStringLiteral("cassa2"), passwordCassa, QStringLiteral("cassa"));
+        serverEAccesso(guidaCassa, QStringLiteral("Andrea (amministratore)"), QStringLiteral("1111"), QStringLiteral("cassa"));
         if (QTest::currentTestFailed())
             return;
-        guidaCassa.next();
-        QCOMPARE(guidaCassa.currentId(), int(PrimaInstallazione::Cassa));
-        guidaCassa.findChild<QLineEdit*>("guida_terminale")->setText(QStringLiteral("CASSA2"));
+        QCOMPARE(guidaCassa.findChild<QLineEdit*>("guida_terminale")->text(), QStringLiteral("CASSA2"));   // proposta
         auto* connessione = guidaCassa.findChild<QComboBox*>("guida_rt_connessione");
         connessione->setCurrentIndex(connessione->findData(int(ConnessioneRt::Rete)));
         guidaCassa.findChild<QLineEdit*>("guida_rt_indirizzo")->setText(QStringLiteral("192.168.1.50"));
@@ -236,12 +229,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(guidaCassa.findChild<QLabel*>("guida_stato_rt")->text().contains("99MEY012345"), 5000);
         foto(&guidaCassa, QStringLiteral("cassa_registratore"));
         guidaCassa.next();
-        QCOMPARE(guidaCassa.currentId(), int(PrimaInstallazione::Fine));
+        QTRY_COMPARE_WITH_TIMEOUT(guidaCassa.currentId(), int(PrimaInstallazione::Fine), 10000);
         foto(&guidaCassa, QStringLiteral("cassa_pronta"));
         guidaCassa.accept();
         const Impostazioni impCassa = guidaCassa.impostazioni();
         QCOMPARE(impCassa.terminale, QStringLiteral("CASSA2"));
-        QCOMPARE(impCassa.email, QStringLiteral("cassa2@negozio.lan"));
+        QVERIFY(!impCassa.refreshToken.isEmpty());   // si collega da sola da qui in poi
 
         // ---------------------------------------------------------------- 4. Prima vendita
         ArchivioLocale archivioCassa(m_dir.filePath("cassa.db"));
@@ -254,20 +247,16 @@ private slots:
         cassa.show();
         auto* client = cassa.findChild<ClientServer*>();
         auto* sync = cassa.findChild<Sincronizzatore*>();
-        if (!client->autenticato()) {
-            QSignalSpy accesso(client, &ClientServer::accessoRiuscito);
-            client->accedi(QStringLiteral("cassa2"), passwordCassa);
-            QVERIFY(accesso.wait(10000));
-        }
-        QTRY_VERIFY_WITH_TIMEOUT(archivioCassa.contaOperatori() >= 5 && !sync->inCorso(), 20000);   // Giulia è arrivata
+        QVERIFY(client->autenticato());
+        QTRY_VERIFY_WITH_TIMEOUT(archivioCassa.contaOperatori() >= 5 && !sync->inCorso(), 20000);   // la cassiera nuova è arrivata
         QVERIFY(archivioCassa.cerca("1001"));
 
-        // La cassiera entra col suo codice e PIN alla prima vendita
+        // La cassiera entra col suo nome e PIN alla prima vendita
         QTimer::singleShot(0, this, [this] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
             QVERIFY(d);
+            QVERIFY(d->prova(cassiera, pinCassiera));
             foto(d, QStringLiteral("cassa_pin"));
-            QVERIFY(d->prova(codiceCassiera, pinCassiera));
             d->accept();
         });
         cassa.cassa()->leggi("2*1001");
@@ -292,6 +281,26 @@ private slots:
                                  }),
                                  10000);
         foto(&gestione, QStringLiteral("cassa_collegata"));
+
+        // Si elimina la cassa: le vendite restano, il suo PC non entra più
+        const auto scegli = [](TabellaServer* tabella, int r) { tabella->tabella()->selectRow(r); };
+        scegli(casse, riga(casse, "id", QStringLiteral("CASSA2")));
+        m_messaggi << QStringLiteral("elimina_cassa");
+        gestione.findChild<QPushButton*>("elimina_cassa")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(riga(casse, "id", QStringLiteral("CASSA2")) < 0, 10000);
+        QVERIFY(m_testiMessaggi.last().contains("CASSA2"));
+
+        // Si elimina la cassiera: via dalla gestione
+        scegli(operatori, riga(operatori, "nome", cassiera));
+        m_messaggi << QStringLiteral("elimina_utente");
+        gestione.findChild<QPushButton*>("elimina_utente")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(riga(operatori, "nome", cassiera) < 0, 10000);
+        // Sé stessi no: lo dice il server
+        QTRY_VERIFY_WITH_TIMEOUT(riga(operatori, "nome", QStringLiteral("Andrea (amministratore)")) >= 0, 10000);
+        scegli(operatori, riga(operatori, "nome", QStringLiteral("Andrea (amministratore)")));
+        gestione.findChild<QPushButton*>("elimina_utente")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(m_testiMessaggi.last().contains("con cui si è entrati"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(riga(operatori, "nome", QStringLiteral("Andrea (amministratore)")) >= 0, 10000);
     }
 };
 

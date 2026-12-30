@@ -5,6 +5,7 @@
 #include <QDate>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 
 namespace mdr {
 
@@ -28,6 +29,8 @@ struct EsitoFiscale {
     int numeroDocumento = 0;    // progressivo nel giorno
     QDateTime dataOra;
     TotaliChiusura totali;      // solo dalla chiusura Z
+    QStringList avvisi;         // documento uscito, ma con qualcosa da guardare (es. testo tagliato)
+    bool incerto = false;       // con ok = false: risposta persa, il documento può essere uscito lo stesso
 };
 
 // Riferimento a un documento commerciale già emesso (per resi e annulli).
@@ -52,6 +55,11 @@ public:
     // Nessun registratore vero dietro (simulatore): non esce nessuno scontrino. Anche questo la
     // cassa lo dice sempre, perché una postazione configurata male non venda senza scontrini.
     virtual bool simulato() const { return false; }
+    // Modalità prova su un registratore vero già in servizio (che non può tornare in addestramento):
+    // al posto del documento commerciale stampa un documento NON fiscale con le stesse righe. Niente
+    // corrispettivi, niente invii all'Agenzia delle Entrate; resi, annulli e chiusura Z rifiutati.
+    // La vendita non va registrata né inviata al server (vedi OperazioniCassa::vendi).
+    virtual bool modalitaProva() const { return false; }
 
     virtual EsitoFiscale stato() = 0;
     virtual EsitoFiscale emettiDocumentoCommerciale(const Carrello& carrello) = 0;
@@ -62,6 +70,8 @@ public:
     // Copia dell'ultimo documento emesso: per legge non è un secondo documento fiscale, ma una
     // stampa non fiscale con le righe prese dal giornale elettronico.
     virtual EsitoFiscale ristampaUltimoDocumento() = 0;
+    // Documento gestionale (non fiscale) con le righe date: rapporto di cassa.
+    virtual EsitoFiscale stampaNonFiscale(const QStringList& righe) = 0;
 };
 
 } // namespace mdr

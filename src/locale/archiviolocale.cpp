@@ -151,6 +151,15 @@ bool ArchivioLocale::apri()
                         pin_sale   text,
                         pin_hash   text,
                         updated_at text))")
+        && esegui(R"(create table if not exists movimenti_cassa (
+                        id           text primary key,
+                        matricola    text not null,
+                        azzeramento  integer not null,
+                        tipo         text not null check (tipo in ('fondo', 'prelievo', 'rimborso')),
+                        importo      integer not null check (importo > 0),
+                        motivo       text,
+                        operatore_id text,
+                        data_ora     text not null))")
         // Promozioni scaricate dal server (v_promozioni_cassa), come JSON: si riscrivono tutte
         && esegui("create table if not exists promozioni (id text primary key, dati text not null)");
     if (!ok)
@@ -168,7 +177,8 @@ bool ArchivioLocale::apri()
     if (!aggiungiColonna(QStringLiteral("coda_invio"), QStringLiteral("da_verificare"), QStringLiteral("integer not null default 0"))
         // 16/10/2026: i dispositivi medici arrivano con la sincronizzazione (il server ha toccato
         // updated_at di quelli già segnati, quindi non serve riscaricare tutto)
-        || !aggiungiColonna(QStringLiteral("articoli"), QStringLiteral("dispositivo_medico"), QStringLiteral("integer not null default 0")))
+        || !aggiungiColonna(QStringLiteral("articoli"), QStringLiteral("dispositivo_medico"), QStringLiteral("integer not null default 0"))
+        || !aggiungiColonna(QStringLiteral("vendite_locali"), QStringLiteral("annullo_azzeramento"), QStringLiteral("integer")))
         return false;
 
     if (reparti().isEmpty()) {
@@ -515,14 +525,13 @@ bool ArchivioLocale::applicaOperatoreSync(const QJsonObject& riga, bool* cambiat
     return true;
 }
 
-std::optional<OperatoreCassa> ArchivioLocale::operatore(const QString& codice) const
+QList<OperatoreCassa> ArchivioLocale::operatoriAttivi() const
 {
-    QSqlQuery q(db());
-    q.prepare(QStringLiteral("select %1 from operatori where codice = ? and attivo = 1").arg(colonneOperatore));
-    q.addBindValue(codice.trimmed());
-    if (!q.exec() || !q.next())
-        return std::nullopt;
-    return leggiOperatore(q);
+    QList<OperatoreCassa> out;
+    QSqlQuery q(QStringLiteral("select %1 from operatori where attivo = 1 order by nome collate nocase").arg(colonneOperatore), db());
+    while (q.next())
+        out << leggiOperatore(q);
+    return out;
 }
 
 std::optional<OperatoreCassa> ArchivioLocale::operatorePerId(const QUuid& id) const
@@ -679,7 +688,7 @@ bool ArchivioLocale::registraVendita(const QJsonObject& p)
     return d.commit();
 }
 
-bool ArchivioLocale::registraAnnullo(const QUuid& venditaId, const QUuid& operatore)
+bool ArchivioLocale::registraAnnullo(const QUuid& venditaId, const QUuid& operatore, int azzeramento)
 {
     auto d = db();
     if (!d.transaction()) {
@@ -688,8 +697,9 @@ bool ArchivioLocale::registraAnnullo(const QUuid& venditaId, const QUuid& operat
     }
 
     QSqlQuery q(d);
-    q.prepare("update vendite_locali set stato = 'annullata' "
+    q.prepare("update vendite_locali set stato = 'annullata', annullo_azzeramento = ? "
               "where id = ? and stato = 'completata' and tipo = 'vendita'");
+    q.addBindValue(azzeramento > 0 ? QVariant(azzeramento) : QVariant());
     q.addBindValue(testoUuid(venditaId));
     if (!q.exec() || q.numRowsAffected() != 1) {
         m_errore = q.lastError().isValid() ? q.lastError().text()
@@ -700,6 +710,8 @@ bool ArchivioLocale::registraAnnullo(const QUuid& venditaId, const QUuid& operat
     QJsonObject corpo{{"p_vendita_id", testoUuid(venditaId)}};
     if (!operatore.isNull())
         corpo.insert("p_operatore_id", testoUuid(operatore));
+    if (azzeramento > 0)   // solo quando serve: i server fino alla 0.9.2 non lo conoscono
+        corpo.insert("p_rt_azzeramento", azzeramento);
     if (!accoda(QUuid::createUuid(), QStringLiteral("annulla_vendita"), corpo)) {
         d.rollback();
         return false;
@@ -716,7 +728,8 @@ QList<VenditaLocale> ArchivioLocale::leggiVendite(const QString& where, const QV
                                        exists (select 1 from coda_invio c
                                                 where c.id = vendite_locali.id and c.inviata_at is not null),
                                        (select c.da_verificare from coda_invio c where c.id = vendite_locali.id),
-                                       (select c.ultimo_errore from coda_invio c where c.id = vendite_locali.id)
+                                       (select c.ultimo_errore from coda_invio c where c.id = vendite_locali.id),
+                                       annullo_azzeramento
                                   from vendite_locali where %1
                                  order by data_ora desc, rt_azzeramento desc, rt_numero desc)").arg(where));
     for (const auto& v : valori)
@@ -740,6 +753,7 @@ QList<VenditaLocale> ArchivioLocale::leggiVendite(const QString& where, const QV
         v.inviata = q.value(10).toInt() != 0;
         v.daVerificare = q.value(11).toInt() != 0;
         v.erroreServer = q.value(12).toString();
+        v.annulloAzzeramento = q.value(13).toInt();
         out.append(v);
     }
     return out;
@@ -771,6 +785,12 @@ QList<VenditaLocale> ArchivioLocale::venditeAzzeramento(const QString& matricola
     return leggiVendite(QStringLiteral("rt_matricola = ? and rt_azzeramento = ?"), {matricolaRt, azzeramento});
 }
 
+QList<VenditaLocale> ArchivioLocale::annulliDiPrima(const QString& matricolaRt, int azzeramento) const
+{
+    return leggiVendite(QStringLiteral("rt_matricola = ? and annullo_azzeramento = ? and stato = 'annullata'"),
+                        {matricolaRt, azzeramento});
+}
+
 // ---------------------------------------------------------------------------
 // Registratore
 // ---------------------------------------------------------------------------
@@ -788,9 +808,11 @@ StatoRt ArchivioLocale::statoRt(const QString& matricolaRt) const
     for (const auto& v : venditeAzzeramento(matricolaRt, s.azzeramento)) {
         if (v.tipo == QLatin1String("reso"))
             s.totaleGiorno -= v.totale;
-        else if (v.stato == QLatin1String("completata"))
+        else if (v.stato == QLatin1String("completata") || v.annulloAzzeramento > 0)
             s.totaleGiorno += v.totale;
     }
+    for (const auto& v : annulliDiPrima(matricolaRt, s.azzeramento))
+        s.totaleGiorno -= v.totale;
     return s;
 }
 
@@ -838,6 +860,55 @@ bool ArchivioLocale::registraChiusura(const QString& matricolaRt, int azzerament
         return false;
     }
     return d.commit();
+}
+
+// ---------------------------------------------------------------------------
+// Fondo cassa e prelievi
+// ---------------------------------------------------------------------------
+
+QString MovimentoCassa::nome() const
+{
+    return tipo == QLatin1String("fondo")      ? QStringLiteral("Fondo cassa")
+           : tipo == QLatin1String("prelievo") ? QStringLiteral("Prelievo")
+                                               : QStringLiteral("Annullo");
+}
+
+bool ArchivioLocale::registraMovimento(const QString& matricolaRt, int azzeramento, const MovimentoCassa& m)
+{
+    QSqlQuery q(db());
+    q.prepare("insert into movimenti_cassa (id, matricola, azzeramento, tipo, importo, motivo, operatore_id, data_ora) "
+              "values (?, ?, ?, ?, ?, ?, ?, ?)");
+    q.addBindValue(m.id.toString(QUuid::WithoutBraces));
+    q.addBindValue(matricolaRt);
+    q.addBindValue(azzeramento);
+    q.addBindValue(m.tipo);
+    q.addBindValue(qint64(m.importo.cents()));
+    q.addBindValue(m.motivo);
+    q.addBindValue(m.operatore.isNull() ? QVariant() : QVariant(m.operatore.toString(QUuid::WithoutBraces)));
+    q.addBindValue(m.dataOra.toUTC().toString(Qt::ISODateWithMs));
+    if (!q.exec()) {
+        m_errore = q.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+QList<MovimentoCassa> ArchivioLocale::movimenti(const QString& matricolaRt, int azzeramento) const
+{
+    QList<MovimentoCassa> out;
+    QSqlQuery q(db());
+    q.prepare("select id, tipo, importo, motivo, operatore_id, data_ora from movimenti_cassa "
+              "where matricola = ? and azzeramento = ? order by data_ora, rowid");
+    q.addBindValue(matricolaRt);
+    q.addBindValue(azzeramento);
+    if (!q.exec())
+        m_errore = q.lastError().text();
+    while (q.next())
+        out.append({QUuid::fromString(q.value(0).toString()), q.value(1).toString(),
+                    Money::fromCents(q.value(2).toLongLong()), q.value(3).toString(),
+                    QUuid::fromString(q.value(4).toString()),
+                    QDateTime::fromString(q.value(5).toString(), Qt::ISODateWithMs)});
+    return out;
 }
 
 // ---------------------------------------------------------------------------

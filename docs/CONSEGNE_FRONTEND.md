@@ -21,7 +21,7 @@ Il client è diviso in due programmi (struttura della sessione due-app unita qui
 |---|---|---|
 | Sessione col server (login, rinnovo una volta sola, richieste) | `src/locale/clientserver.*` | fatto, condivisa da sync e schede |
 | Sincronizzazione (coda, articoli e operatori con margine 5 min, rifiutate "da verificare") | `src/locale/sincronizzatore.*` | fatto, provata con server vero |
-| Cassa: operatore con codice e PIN, chiusura Z inviata, controllo orologio/terminale | `src/cassa/*` | fatto, `test_cassa_server` |
+| Cassa: operatore con nome e PIN, chiusura Z inviata, controllo orologio/terminale | `src/cassa/*` | fatto, `test_cassa_server` |
 | Totali di chiusura dal registratore (`TotaliChiusura`) | `src/fiscal/stampantefiscale.h` | dal simulatore e dal driver Custom (`getDailyTotals` prima della Z) |
 | Driver Custom RT (XML su HTTP, `/xml/printer.htm`) | `src/fiscal/customxml.*`, `test_custom` | fatto e provato col registratore finto `strumenti/rt-finto`; **da provare sull'RT vero in modalità addestramento** |
 | Gestione: 11 schede sulle API | `src/gestione/*` | fatto, `test_gestione_server` |
@@ -38,7 +38,9 @@ Test: 9 suite C++ verdi (`test_custom` anche contro il registratore finto con `M
   `src/desktop/risorse/euro/CREDITI.txt`), resto in grande.
 - **Due scontrini paralleli** (F11), con ritorno automatico al primo; **Verifica prezzo** (F12).
 - Reparti sopra, tastierino sotto; layout verificato a **1024×768**.
-- Tasti **Shopper 0,05 / 0,10** (articoli 8000000000001/2 come in SystemApp, altrimenti articolo libero al 22%) e
+- **Schermata a linguette** (30/12/2026, 0.9.0): `src/cassa/schermatalinguette.*`, predefinita; quella a colonne
+  resta in Aspetto. Temi comuni a cassa e gestione in `src/ui/stile.*` (colori sempre da `coloriAttuali()`).
+- Tasto **Shopper 0,10** (articolo 8000000000002 come in SystemApp; quello da 0,05 tolto il 30/12/2026; altrimenti articolo libero al 22%) e
   **Ristampa** ultimo scontrino (Ctrl+P; sul Custom `printDuplicateReceipt`, da verificare sull'RT vero).
 - **Loghi** (17/10/2026): cassa verde (registratore), gestione blu (cartella con grafico), in
   `src/<app>/risorse/icona.svg` → `icona.png` (finestra, `:/icona.png`) e `icona.ico` (eseguibile,
@@ -73,7 +75,8 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
 
 1. Driver **Custom K3-F RT**: scritto dal manuale "WEB SERVICES – Commands manual for 3rd generation
    fiscal devices" (Custom 0577200M000082 rev. 2.00, in `Downloads` dell'utente; documento riservato
-   Custom: **non va copiato nel repository**). Da verificare sull'RT vero col rivenditore, in addestramento:
+   Custom: **non va copiato nel repository**). Da verificare sull'RT vero, già in servizio, quindi senza
+   documenti fiscali (`mdr-prova-rt --controlla 0042-0008 --data gg/mm/aaaa` per reso e annullo):
    - servizio XML attivo e indirizzo IP fisso dell'RT; *Prova collegamento* in Impostazioni (getInfo +
      queryPrinterStatus, scritti in `<dati>\registratore\rt-AAAAMMGG.log`);
    - **HTTPS e autenticazione** (16/12/2026): l'indirizzo può essere `https://<ip>` (porta 443; certificato
@@ -85,7 +88,7 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
      non riscosso=6 (sospeso). Si impostano in *Impostazioni → Registratore*, in tabella. I codici "0
      contanti, 2 elettronico" indicati dal tecnico il 16/12/2026 la K3-F del negozio (firmware 15.04.05)
      li rifiuta: `printRecTotal paymentType="0"` -> status 3, scontrino annullato a 0,00 (registro del
-     16/12, documenti 1-4). `index` facoltativo con `/n` (es. `carta=3/1`), se manca non si manda.
+     16/12, documenti 1-4). Manuale Web Services pag. 99: `paymentType` 1-30, l'attributo `index` non esiste (tolto).
      **Da verificare sull'RT vero** contanti=1 e carta=3;
    - **Prova collegamento** legge anche le aliquote programmate (`getVatTotalsOnDemand`, vat1..12/rate) e
      avvisa se l'IVA di un reparto del gestionale non torna (es. 5% non programmato). Il registratore
@@ -93,9 +96,9 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
      aliquote 22/10/4/0/5 (`--aliquote "22,10,4,0,0"` per la configurazione di prima);
    - **IVA dei reparti sull'RT** (17/12/2026, corretta lo stesso giorno: aliquota 5 = 5%, reparto N ->
      codice IVA N; da inviare dopo la Z e verificare con Prova collegamento): nella tabella "(120) Reparti" i reparti 1-5 hanno tutti
-     codice IVA 1 (22%), e l'aliquota 5 non è programmata (0,00). Finché il tecnico non li corregge,
+     codice IVA 1 (22%), e l'aliquota 5 non è programmata (0,00). Finché non si correggono,
      si manda l'IVA riga per riga: *Impostazioni → Registratore → Aliquote* 22% = 1, 10% = 2, 4% = 3;
-     esente e 5% da chiedere al tecnico;
+     esente e 5% da definire;
    - **aliquote**: senza mappa si usa l'IVA del reparto (reparti dell'RT = reparti del gestionale) e le righe
      con più pezzi escono come prezzo di riga + riga "3 x 1,20"; con la mappa (`2200=1; 1000=2`) si manda
      `idVat` e la quantità vera (formato intero: da verificare);
@@ -103,10 +106,16 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
      struttura esatta non è nel manuale, va confermata; prima il driver verifica con `checkOnly="1"`;
    - significato di `nClose` / `zSetNumber` (si assume: zSetNumber = Z fatte, documenti nella Z successiva);
    - totali di `getDailyTotals` (si assume: receiptsTot comprende i documenti poi annullati).
+   - **giornata intera** (30/12/2026): `tests/test_giornata.cpp` fa con la finestra vera, il registratore
+     finto e il server di sviluppo tutti i pagamenti, resi, annulli, rete caduta, due chiusure Z, e
+     confronta cassa, registratore e server. Corretti: reso a pezzi con sconto (un centesimo di troppo),
+     rimborso con carta segnato in contanti, annullo e Z con la risposta persa, annullo di uno
+     scontrino di prima della Z, natura IVA della chiusura;
+   - annullo di un documento di una Z precedente: si assume che il registratore lo conti nella
+     giornata in cui si fa (`telematicCancelRecTot`);
    USB: non supportato (il manuale XML è solo per la rete) → resta il simulatore.
-2. Vista `v_bolli_trimestrali` del backend (bollo per l'F24) nella scheda Fatture, quando è committata.
-3. Prima pubblicazione 0.3.0 con `scripts/pubblica_aggiornamento.ps1` (serve `gh auth login` e il token
-   o il repository pubblico per le release).
+2. ~~Vista `v_bolli_trimestrali` nella scheda Fatture~~: fatto (`vistafatture`, `riepilogocommercialista`).
+3. ~~Prima pubblicazione con `scripts/pubblica_aggiornamento.ps1`~~: fatto (release v0.4.0 e v0.4.1).
 4. **Importazione dati da SystemApp**: fatta e provata sul server di sviluppo (15/10/2026). Piano,
    comandi e risultati in `docs/MIGRAZIONE_SYSTEMAPP.md`; script in `strumenti/importa-systemapp/`
    (`estrai.ps1` da LocalDB a CSV, `carica.ps1`/`carica.sql` con psql in una transazione). Decisioni
@@ -140,8 +149,8 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
   `test_locale`, `documenti_non_salvati_recuperati`.
 - **Giornale della cassa su disco**: `<dati>\giornale\cassa-AAAAMMGG.log`, 90 giorni (prima era solo a schermo
   e si perdeva alla chiusura, compresi i dati di una vendita non salvata).
-- Da fare ancora: prova sull'RT vero (`mdr-prova-rt`, vedi sopra); bilance in rete ed etichette Brother
-  QL570 di SystemApp, se servono.
+- Da fare ancora: prova sull'RT vero (`mdr-prova-rt`, vedi sopra); etichette Brother QL570 di SystemApp,
+  se servono. Bilance: il negozio non ne ha, non si fanno.
 
 ## Preparazione della prova in negozio (16/11/2026)
 

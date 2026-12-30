@@ -6,6 +6,7 @@
 #include <functional>
 
 class QButtonGroup;
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -13,7 +14,7 @@ class QNetworkAccessManager;
 
 namespace mdr {
 
-class ClientServer;
+class CollegamentoCassa;
 class RicercaServer;
 
 // Server e chiave letti da config\chiavi.txt del server del negozio (lo scrive
@@ -36,8 +37,9 @@ struct EsitoProvaRt {
 
 // Prima installazione guidata di cassa e gestione: al primo avvio (nessun file .ini) al posto di
 // compilare le Impostazioni a mano. Passi: come si usa la postazione (negozio o prova) → server e
-// chiave, con la prova del collegamento → accesso (per la cassa: il suo account) → solo cassa:
-// codice della cassa e registratore, con la prova → riepilogo. Si può rifare con
+// chiave, con la prova del collegamento → solo cassa: nome e PIN di un amministratore, poi quale
+// cassa è (il PC si collega da solo) e registratore, con la prova → riepilogo. La gestione chiede
+// nome e PIN nella sua schermata, a ogni apertura. Si può rifare con
 // --prima-installazione; annullando restano le impostazioni di prima.
 class PrimaInstallazione : public QWizard {
     Q_OBJECT
@@ -57,7 +59,8 @@ public:
 
     bool soloProva() const;
     bool collegato() const { return m_collegato; }
-    bool autenticato() const { return !m_imp.refreshToken.isEmpty(); }
+    bool amministratoreEntrato() const;            // cassa: nome e PIN giusti
+    bool cassaCollegata() const;                   // il server ha collegato questo PC come la cassa scelta
 
     int nextId() const override;
     bool validateCurrentPage() override;
@@ -67,19 +70,21 @@ public:
     // la prima volta che si arriva alla pagina del server con l'indirizzo vuoto.
     void cercaServer();
     RicercaServer* ricerca() const { return m_ricerca; }
-    void accedi();
+    void entra();
     void provaRegistratore();
     void caricaChiavi(const QString& file);
 
 private:
     void preparaFine();
     QString controllaCassa() const;
+    QString codiceCassa() const;
 
     Postazione m_postazione;
     Impostazioni m_imp;
     ProvaRt m_provaRt;
     QNetworkAccessManager* m_rete;
-    ClientServer* m_client;
+    CollegamentoCassa* m_collegamento;
+    QString m_cassaCollegata;     // codice con cui il server ha collegato questo PC
     RicercaServer* m_ricerca;
     QString m_serverAllaRicerca;  // indirizzo quando è partita la ricerca: se intanto cambia, non si sovrascrive
     bool m_cercato = false;       // la ricerca automatica parte una volta sola
@@ -92,9 +97,10 @@ private:
     QLineEdit* m_server;
     QLineEdit* m_chiave;
     QLabel* m_statoServer;
-    QLineEdit* m_email;
-    QLineEdit* m_password;
-    QLabel* m_statoAccesso;
+    QLineEdit* m_nome = nullptr;       // amministratore: solo cassa
+    QLineEdit* m_pin = nullptr;
+    QCheckBox* m_sostituisci = nullptr;
+    QLabel* m_statoAccesso = nullptr;
     QLineEdit* m_terminale = nullptr;
     QComboBox* m_rtConnessione = nullptr;
     QLineEdit* m_rtIndirizzo = nullptr;

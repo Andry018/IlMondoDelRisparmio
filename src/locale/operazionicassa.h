@@ -15,6 +15,7 @@ struct EsitoOperazione {
     EsitoFiscale fiscale;
     QJsonObject payload;        // per recuperare a mano una vendita non salvata
     bool daParte = false;       // non salvata, ma scritta nella cartella di recupero: si riprova all'avvio
+    bool prova = false;         // modalità prova: stampato un documento NON fiscale, niente registrato
 };
 
 // Esito di OperazioniCassa::recuperaNonSalvate().
@@ -33,10 +34,21 @@ struct RiepilogoAzzeramento {
     Money totaleVendite;        // vendite non annullate
     Money totaleAnnullate;
     Money totaleResi;
+    int annulliDiPrima = 0;     // annulli, fatti adesso, di scontrini di prima dell'ultima Z
+    Money totaleAnnulliDiPrima;
     QMap<TipoPagamento, Money> perPagamento;   // incassato netto (contanti al netto del resto)
     QMap<int, Money> perAliquota;              // lordo per punti base IVA, resi in negativo
     QMap<int, QString> naturaAliquota;         // natura IVA delle aliquote a 0 (es. N4)
-    Money netto() const { return totaleVendite - totaleResi; }
+    Money netto() const { return totaleVendite - totaleResi - totaleAnnulliDiPrima; }
+    // Cassetto: soldi messi e tolti fuori dalle vendite
+    QList<MovimentoCassa> movimenti;
+    Money fondi;
+    Money prelievi;
+    Money rimborsi;             // contanti ridati annullando scontrini di prima dell'ultima Z
+    Money contantiCassetto() const
+    {
+        return fondi + perPagamento.value(TipoPagamento::Contanti) - prelievi - rimborsi;
+    }
 };
 
 // Operazioni di cassa che coinvolgono registratore, giornale locale e coda verso il server.
@@ -46,7 +58,7 @@ public:
     OperazioniCassa(ArchivioLocale& archivio, StampanteFiscale& rt, QString terminaleId);
 
     void impostaTerminale(const QString& id) { m_terminaleId = id; }
-    // Operatore identificato con codice e PIN: va in vendite, resi, annulli e chiusure.
+    // Operatore identificato con nome e PIN: va in vendite, resi, annulli e chiusure.
     void impostaOperatore(const QUuid& id) { m_operatore = id; }
     QUuid operatore() const { return m_operatore; }
     QString terminale() const { return m_terminaleId; }
@@ -62,10 +74,14 @@ public:
 
     // Quantità ancora rendibili per ogni riga della vendita (stesso ordine delle righe).
     QList<Quantita> quantitaRendibili(const QUuid& venditaId) const;
-    // Riga di reso proporzionale: lo sconto si ripartisce sulla quantità resa.
-    static RigaCarrello rigaReso(const RigaCarrello& originale, Quantita quantita);
+    // Riga di reso proporzionale: lo sconto si ripartisce sulla quantità resa. giaResa: quantità
+    // della riga resa prima, così tanti resi parziali fanno insieme lo sconto intero al centesimo.
+    static RigaCarrello rigaReso(const RigaCarrello& originale, Quantita quantita, Quantita giaResa = {});
 
-    RiepilogoAzzeramento riepilogo() const;
+    RiepilogoAzzeramento riepilogo(int azzeramento = 0) const;   // 0: quello in corso
+
+    // Fondo cassa ("fondo") o prelievo ("prelievo"); false: errore dice perché.
+    bool registraMovimento(const QString& tipo, Money importo, const QString& motivo, QString* errore);
 
     // Un documento già emesso dal registratore che l'archivio non riesce a salvare (archivio
     // bloccato o rovinato) non deve andare perso: finisce in un file in questa cartella, e

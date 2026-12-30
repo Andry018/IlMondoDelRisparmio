@@ -19,6 +19,7 @@ struct RispostaServer {
     QByteArray corpo;
     QString errore;         // messaggio leggibile se non ok
     QString codice;         // SQLSTATE o codice PostgREST (es. "P0001", "PGRST301")
+    int conteggio = -1;     // righe in tutto, se chieste con "Prefer: count=exact" (Content-Range: 0-0/123)
 
     bool ok() const { return stato >= 200 && stato < 300; }
     // Rete, server o sessione: si può riprovare più tardi (docs/API.md, "Errori").
@@ -44,14 +45,15 @@ public:
     QString refreshToken() const { return m_refreshToken; }
     void impostaRefreshToken(const QString& token);
 
-    // Accesso con email o nome breve: "cassa1" vale "cassa1@negozio.lan" (emailAccount).
-    void accedi(const QString& email, const QString& password);
+    // Solo per il PC di una cassa: account e password casuale dati dal server (CollegamentoCassa).
+    void accedi(const QString& account, const QString& password);
+    // Una persona: nome e PIN, controllati dal server (accesso.token_pin). Stessi segnali di
+    // accedi(); accessoRiuscito porta il nome.
+    void accediConPin(const QString& nome, const QString& pin);
     void esci();
 
-    // Nome dell'account come si scrive: senza "@" si aggiunge il dominio del negozio
-    // ("Mario" -> "mario@negozio.lan"); un'email completa resta com'è.
-    static QString emailAccount(const QString& nome);
-    static constexpr const char* dominioAccount = "negozio.lan";
+    // Per mostrarlo: "mario@negozio.lan", salvato dalle versioni fino alla 0.4.6, è "mario"
+    static QString nomeAccount(const QString& account);
 
     // percorso relativo al server, es. "/rest/v1/v_incassi?giorno=gte.2026-10-01".
     // Aggiunge chiave e token (rinnovandolo se serve); con un 401 da token scaduto riprova una volta.
@@ -60,6 +62,8 @@ public:
 
     // Scorciatoie su /rest/v1.
     void leggi(const QString& risorsaConFiltri, Esito fatto);                      // GET
+    // Quante righe ci sono, senza leggerle (RispostaServer::conteggio).
+    void conta(const QString& risorsaConFiltri, Esito fatto);
     void rpc(const QString& nome, const QJsonObject& parametri, Esito fatto);       // POST rpc/<nome>
     void inserisci(const QString& tabella, const QJsonObject& riga, Esito fatto);   // POST, restituisce la riga
     // PATCH con filtro PostgREST (es. "id=eq.<uuid>"): restituisce le righe toccate. Una riga
@@ -71,7 +75,7 @@ public:
     static QString testoErrore(const QByteArray& corpo, const QString& errore, QString* codice = nullptr);
 
 signals:
-    void accessoRiuscito(const QString& email);
+    void accessoRiuscito(const QString& nome);
     void accessoFallito(const QString& errore);
     void refreshTokenCambiato(const QString& token);   // da salvare nelle impostazioni
     void sessioneScaduta();                             // serve un nuovo accesso

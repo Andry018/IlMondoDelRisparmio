@@ -37,6 +37,7 @@ private:
 
     Money m_daPagare;
     Money m_ricevuto;
+    QLabel* m_labelDaPagare = nullptr;
     QLabel* m_labelRicevuto = nullptr;
     QLabel* m_labelResto = nullptr;
     QLineEdit* m_digitato = nullptr;

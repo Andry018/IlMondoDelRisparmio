@@ -38,6 +38,13 @@ public:
     static QList<QHostAddress> indirizziDaProvare();
     // Legge la risposta di /mdr/presentazione; chiave vuota se non è il server del negozio.
     static QString chiaveDaPresentazione(const QByteArray& corpo);
+    // Versione del server (dalla 0.5.0); vuota se non la dice.
+    static QString versioneDaPresentazione(const QByteArray& corpo);
+    // Chiede la versione e aspetta la risposta al massimo attesaMs. false = il server non risponde.
+    static bool leggiVersione(const QUrl& indirizzo, QString* versione, int attesaMs = 3000);
+    // Indirizzo scritto a mano → URL del server: "192.168.1.10" → "http://192.168.1.10:8000"
+    // (la porta del server del negozio); vuoto resta vuoto.
+    static QString completaIndirizzo(QString testo);
 
     int attesaMs = 1500;   // per indirizzo: in una rete di negozio chi c'è risponde subito
 

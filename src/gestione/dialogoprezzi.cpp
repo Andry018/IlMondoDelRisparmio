@@ -3,6 +3,7 @@
 #include "comune.h"
 #include "schedaarticolo.h"
 #include "vistaserver.h"
+#include "stile.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -253,14 +254,14 @@ void DialogoRicalcoloPrezzi::ricalcolaRiga(int riga)
     const auto nuovo = Money::parse(m_tabella->item(riga, Nuovo)->text());
     auto* diff = m_tabella->item(riga, Differenza);
     if (!nuovo || *nuovo <= Money()) {
-        m_tabella->item(riga, Nuovo)->setForeground(QBrush(Qt::red));
+        m_tabella->item(riga, Nuovo)->setForeground(QBrush(coloriAttuali().pericolo));
         diff->setText(QStringLiteral("?"));
         return;
     }
     m_tabella->item(riga, Nuovo)->setForeground(palette().text());
     const auto d = *nuovo - Money::fromCents(a.value("prezzo_attuale").toInteger());
     diff->setText(segno(d));
-    diff->setForeground(d < Money() ? QBrush(Qt::darkRed) : d > Money() ? QBrush(Qt::darkGreen) : palette().text());
+    diff->setForeground(d < Money() ? QBrush(coloriAttuali().pericolo) : d > Money() ? QBrush(coloriAttuali().successo) : palette().text());
     // Ricarico e margine che darebbe il prezzo nuovo
     const auto costo = Money::fromCents(a.value("costo_ultimo").toInteger());
     const int aliquota = a.value("aliquota_bp").toInt();

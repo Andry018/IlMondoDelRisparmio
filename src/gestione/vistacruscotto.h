@@ -21,19 +21,37 @@ class VistaCruscotto : public VistaServer {
 public:
     explicit VistaCruscotto(ClientServer& client, QWidget* parent = nullptr);
     void aggiorna() override;
+    void giornoNuovo(const QDate& prima, const QDate& oggi) override;
     void mostra(const QJsonObject& dati);   // risposta di cruscotto (anche per i test)
     void mostraServer(const QJsonObject& salute);   // risposta di salute_server
+    void mostraSdi(const QJsonObject& stato);       // risposta di stato_sdi
 
 signals:
-    // "magazzino", "prezzi", "etichette", "resi", "chiusure", "vendite"
+    // "magazzino", "prezzi", "etichette", "resi", "chiusure", "vendite", "fatture"
     void apri(const QString& dove);
 
 private:
+    // Un avviso in parole semplici con il tasto che porta a risolverlo: una scheda, oppure
+    // (dove vuoto) la spiegazione di cosa fare.
+    struct Avviso {
+        QString titolo;
+        QString dettaglio;
+        QString dove;
+        QString cosaFare;
+        bool grave = true;
+    };
+    static Avviso avvisoServer(const QString& testo);
+    static Avviso avvisoSdi(const QString& testo);
+    void mostraAvvisi();
+
     QLabel* riquadro(QGridLayout* griglia, int colonna, const QString& titolo, const QString& nome);
 
     QDateEdit* m_giorno;
     QLabel* m_stato;
     QLabel* m_server;   // backup, prova di ripristino, avvisi
+    QWidget* m_avvisi;  // da sistemare: server e fatture elettroniche
+    QList<Avviso> m_avvisiServer;
+    QList<Avviso> m_avvisiSdi;
     QLabel* m_incasso;
     QLabel* m_confronto;
     QLabel* m_scontrini;
@@ -55,7 +73,7 @@ public:
     explicit GraficoBarre(QWidget* parent = nullptr);
     void imposta(const QStringList& etichette, const QList<qint64>& valori, int evidenziata = -1);
     const QList<qint64>& valori() const { return m_valori; }
-    QSize minimumSizeHint() const override { return {240, 120}; }
+    QSize minimumSizeHint() const override { return {240, 78}; }
 
 protected:
     void paintEvent(QPaintEvent*) override;

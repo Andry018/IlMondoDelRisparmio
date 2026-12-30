@@ -18,6 +18,7 @@
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
+#include <algorithm>
 #include <utility>
 
 namespace mdr {
@@ -163,12 +164,11 @@ void scriviRighe(ScrittoreXml& xml, const Carrello& carrello, const Configurazio
 
 void scriviPagamento(ScrittoreXml& xml, TipoPagamento tipo, Money importo, const ConfigurazioneCustom& conf)
 {
-    Attributi a{{QStringLiteral("description"), testoStampabile(nomePagamento(tipo).toUpper(), kDescrizione)},
-                {QStringLiteral("payment"), QString::number(importo.cents())},
-                {QStringLiteral("paymentType"), QString::number(conf.pagamenti.value(tipo, 0))}};
-    if (conf.indici.contains(tipo))
-        a << qMakePair(QStringLiteral("index"), QString::number(conf.indici.value(tipo)));
-    xml.comando(QStringLiteral("printRecTotal"), a);
+    // Manuale Web Services pag. 99: paymentType 1-30 = pagamento programmato sul registratore.
+    xml.comando(QStringLiteral("printRecTotal"),
+                {{QStringLiteral("description"), testoStampabile(nomePagamento(tipo).toUpper(), kDescrizione)},
+                 {QStringLiteral("payment"), QString::number(importo.cents())},
+                 {QStringLiteral("paymentType"), QString::number(conf.pagamenti.value(tipo, 1))}});
 }
 
 Attributi riferimento(const RiferimentoDocumento& rif, const QString& matricolaPropria, bool soloVerifica)
@@ -250,8 +250,7 @@ RispostaTrasporto TrasportoConRegistro::invia(const QByteArray& xml, int attesaM
 TrasportoHttpCustom::TrasportoHttpCustom(const QString& indirizzo, const QString& utente, const QString& password)
     : m_rete(std::make_unique<QNetworkAccessManager>())
 {
-    if (!utente.isEmpty())
-        m_autorizzazione = "Basic " + (utente + QLatin1Char(':') + password).toUtf8().toBase64();
+    impostaAccesso(utente, password);
     QString base = indirizzo.trimmed();
     if (!base.startsWith(QStringLiteral("http://")) && !base.startsWith(QStringLiteral("https://")))
         base.prepend(QStringLiteral("http://"));
@@ -259,6 +258,13 @@ TrasportoHttpCustom::TrasportoHttpCustom(const QString& indirizzo, const QString
     m_url.setPath(QStringLiteral("/xml/printer.htm"));
     // Il registratore è nella rete del negozio: mai passare da un proxy di sistema.
     m_rete->setProxy(QNetworkProxy::NoProxy);
+}
+
+void TrasportoHttpCustom::impostaAccesso(const QString& utente, const QString& password)
+{
+    m_autorizzazione.clear();
+    if (!utente.isEmpty() || !password.isEmpty())
+        m_autorizzazione = QByteArrayLiteral("Basic ") + (utente + QLatin1Char(':') + password).toUtf8().toBase64();
 }
 
 TrasportoHttpCustom::~TrasportoHttpCustom() = default;
@@ -269,8 +275,9 @@ RispostaTrasporto TrasportoHttpCustom::invia(const QByteArray& xml, int attesaMs
     QNetworkRequest richiesta(m_url);
     richiesta.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("text/xml; charset=utf-8"));
     richiesta.setTransferTimeout(attesaMs);
+    // Si manda subito (non solo dopo un 401): così Qt non chiede le credenziali e non ripete il POST.
     if (!m_autorizzazione.isEmpty())
-        richiesta.setRawHeader("Authorization", m_autorizzazione);
+        richiesta.setRawHeader(QByteArrayLiteral("Authorization"), m_autorizzazione);
     QNetworkReply* risposta = m_rete->post(richiesta, xml);
     QStringList erroriCertificato;
 #if QT_CONFIG(ssl)
@@ -306,9 +313,9 @@ RispostaTrasporto TrasportoHttpCustom::invia(const QByteArray& xml, int attesaMs
         return esito;
     }
     if (http == 401 || http == 403) {
-        esito.errore = QStringLiteral("il registratore ha rifiutato utente e password (HTTP %1): controllare "
-                                      "rt/user e rt/password")
-                           .arg(http);
+        esito.errore = m_autorizzazione.isEmpty()
+            ? QStringLiteral("il registratore chiede utente e password del servizio XML (Impostazioni > Registratore)")
+            : QStringLiteral("utente o password del servizio XML non accettati dal registratore");
         return esito;
     }
     if (http != 0) {
@@ -539,6 +546,60 @@ QStringList controllaAliquote(const QMap<int, int>& programmate, const QList<QPa
     return avvisi;
 }
 
+bool RigaIvaRt::haEsenzione() const
+{
+    const QString e = esenzione.trimmed();
+    return !e.isEmpty() && e != QLatin1String("0");
+}
+
+std::optional<RigaIvaRt> rigaIvaDaBuffer(const QString& responseBuf)
+{
+    if (responseBuf.size() < 8)
+        return std::nullopt;
+    bool okCodice = false, okValore = false;
+    RigaIvaRt r;
+    r.codice = responseBuf.left(2).toInt(&okCodice);
+    r.aliquota = responseBuf.mid(2, 4).toInt(&okValore);
+    if (!okCodice || !okValore)
+        return std::nullopt;
+    r.esenzione = responseBuf.mid(6, 1).trimmed();
+    r.programmabile = responseBuf.mid(7, 1) == QLatin1String("1");
+    r.descrizione = responseBuf.mid(8, 25).trimmed();
+    return r;
+}
+
+QString descriviEsenzione(const RigaIvaRt& r)
+{
+    QString testo = QStringLiteral("Aliquota %1 (%2): ").arg(r.codice).arg(percentuale(r.aliquota));
+    if (!r.haEsenzione())
+        return testo + QStringLiteral("nessuna natura di esenzione")
+               + (r.descrizione.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(r.descrizione));
+    return testo + QStringLiteral("esenzione %1").arg(r.esenzione)
+           + (r.descrizione.isEmpty() ? QString() : QStringLiteral(" — %1").arg(r.descrizione));
+}
+
+QStringList controllaEsenzioni(const QList<RigaIvaRt>& righe)
+{
+    QStringList avvisi;
+    for (const auto& r : righe)
+        if (r.aliquota == 0 && !r.haEsenzione())
+            avvisi << QStringLiteral("Aliquota %1 (0%) senza natura di esenzione: se si vendono articoli "
+                                     "esenti, impostare sul registratore la natura (N1-N6) indicata dal "
+                                     "commercialista.")
+                          .arg(r.codice);
+    return avvisi;
+}
+
+QList<int> codiciAZero(const QMap<int, int>& programmate, const ConfigurazioneCustom& conf)
+{
+    QList<int> codici;
+    const auto usati = conf.aliquote.values();
+    for (auto it = programmate.cbegin(); it != programmate.cend(); ++it)
+        if (it.value() == 0 && (it.key() <= 5 || usati.contains(it.key())))
+            codici << it.key();
+    return codici;
+}
+
 // --- Configurazione ----------------------------------------------------------------------------
 
 QString chiavePagamento(TipoPagamento t)
@@ -589,23 +650,15 @@ ConfigurazioneCustom ConfigurazioneCustom::daTesto(const QString& pagamenti, con
 {
     auto c = predefinita();
     for (const auto& [chiave, valore] : coppie(pagamenti)) {
-        // "2" oppure "2/1" (paymentType/index)
-        const QStringList parti = valore.split(QLatin1Char('/'));
-        bool okTipo = false;
-        const int n = parti[0].trimmed().toInt(&okTipo);
-        bool okIndice = parti.size() == 2;
-        const int indice = okIndice ? parti[1].trimmed().toInt(&okIndice) : 0;
-        if (!okTipo || n < 0 || n > 30 || parti.size() > 2 || (parti.size() == 2 && (!okIndice || indice < 1 || indice > 99)))
+        // paymentType 1-30 (manuale pag. 99). Un "/n" finale (index, salvato dal 16/12/2026) si
+        // ignora: nel protocollo Custom non esiste.
+        bool ok = false;
+        const int n = valore.section(QLatin1Char('/'), 0, 0).trimmed().toInt(&ok);
+        if (!ok || n < 1 || n > 30)
             continue;
-        for (const auto tipo : kTipiPagamento) {
-            if (chiave.compare(chiavePagamento(tipo), Qt::CaseInsensitive) != 0)
-                continue;
-            c.pagamenti[tipo] = n;
-            if (parti.size() == 2)
-                c.indici[tipo] = indice;
-            else
-                c.indici.remove(tipo);
-        }
+        for (const auto tipo : kTipiPagamento)
+            if (chiave.compare(chiavePagamento(tipo), Qt::CaseInsensitive) == 0)
+                c.pagamenti[tipo] = n;
     }
     for (const auto& [chiave, valore] : coppie(aliquote)) {
         const int idVat = valore.toInt();
@@ -630,10 +683,7 @@ QString ConfigurazioneCustom::testoPagamenti() const
     for (const auto tipo : kTipiPagamento) {
         if (!pagamenti.contains(tipo))
             continue;
-        QString voce = QStringLiteral("%1=%2").arg(chiavePagamento(tipo)).arg(pagamenti.value(tipo));
-        if (indici.contains(tipo))
-            voce += QStringLiteral("/%1").arg(indici.value(tipo));
-        parti << voce;
+        parti << QStringLiteral("%1=%2").arg(chiavePagamento(tipo)).arg(pagamenti.value(tipo));
     }
     return parti.join(QStringLiteral("; "));
 }
@@ -652,6 +702,10 @@ QByteArray xmlScontrino(const Carrello& carrello, const ConfigurazioneCustom& co
 {
     ScrittoreXml xml(QStringLiteral("printerFiscalReceipt"));
     xml.comando(QStringLiteral("beginFiscalReceipt"));
+    // Lotteria degli scontrini, prima degli articoli. DA VERIFICARE sul registratore vero (serve
+    // il firmware con la lotteria): se lo rifiuta, si toglie il codice e si rifà lo scontrino.
+    if (const auto lotteria = carrello.codiceLotteriaUtile(); !lotteria.isEmpty())
+        xml.comando(QStringLiteral("setLotteryCode"), {{QStringLiteral("code"), lotteria}});
     scriviRighe(xml, carrello, conf);
     // Codice fiscale / partita IVA del cliente (pitch "B", manuale Web Services pag. 55): il
     // registratore lo stampa e lo registra nel documento commerciale (spese detraibili).
@@ -663,7 +717,9 @@ QByteArray xmlScontrino(const Carrello& carrello, const ConfigurazioneCustom& co
         scriviPagamento(xml, TipoPagamento::Contanti, carrello.totale(), conf);
     for (const auto& p : carrello.pagamenti())
         scriviPagamento(xml, p.tipo, p.importo, conf);
-    xml.comando(QStringLiteral("endFiscalReceipt"));
+    // Chiusura con taglio (manuale Web Services pag. 49): con endFiscalReceipt la K3-F si ferma
+    // dopo importo e IVA, senza stampare la fine del documento né tagliare (provato il 24/12/2026)
+    xml.comando(QStringLiteral("endFiscalReceiptCut"));
     return xml.fine();
 }
 
@@ -674,8 +730,11 @@ QByteArray xmlReso(const Carrello& righeRese, const RiferimentoDocumento& rif, c
     xml.comando(QStringLiteral("beginRtDocRefund"), riferimento(rif, matricolaPropria, soloVerifica));
     if (!soloVerifica) {
         scriviRighe(xml, righeRese, conf);
-        scriviPagamento(xml, TipoPagamento::Contanti, righeRese.totale(), conf);
-        xml.comando(QStringLiteral("endFiscalReceipt"));
+        // Il rimborso come è stato dato: con la carta segnata in contanti, i pagamenti elettronici
+        // che il registratore dichiara nella chiusura non tornerebbero con quelli del POS.
+        scriviPagamento(xml, righeRese.pagamenti().isEmpty() ? TipoPagamento::Contanti : righeRese.pagamenti().first().tipo,
+                        righeRese.totale(), conf);
+        xml.comando(QStringLiteral("endFiscalReceiptCut"));
     }
     return xml.fine();
 }
@@ -685,7 +744,7 @@ QByteArray xmlAnnullo(const RiferimentoDocumento& rif, const QString& matricolaP
     ScrittoreXml xml(QStringLiteral("printerFiscalReceipt"));
     xml.comando(QStringLiteral("beginRtDocAnnulment"), riferimento(rif, matricolaPropria, soloVerifica));
     if (!soloVerifica)
-        xml.comando(QStringLiteral("endFiscalReceipt"));
+        xml.comando(QStringLiteral("endFiscalReceiptCut"));
     return xml.fine();
 }
 
@@ -715,13 +774,275 @@ QByteArray xmlNonFiscale(const QStringList& righe)
 {
     // Documento gestionale (non fiscale): non entra nei corrispettivi. Serve a provare la stampa
     // senza emettere scontrini, anche su un registratore già in servizio.
-    ScrittoreXml xml(QStringLiteral("printerNonFiscal"));
-    xml.comando(QStringLiteral("beginNonFiscal"));
+    ScrittoreXml xml(QStringLiteral("printerNotFiscal"));   // manuale pag. 120
+    xml.comando(QStringLiteral("beginNotFiscal"));
     for (const auto& r : righe)
         xml.comando(QStringLiteral("printNormal"),
                     {{QStringLiteral("font"), QStringLiteral("1")},
                      {QStringLiteral("data"), testoStampabile(r, kMessaggio)}});
-    xml.comando(QStringLiteral("endNonFiscal"));
+    xml.comando(QStringLiteral("endNotFiscal"));
+    return xml.fine();
+}
+
+// --- Controllo preventivo e simulazione non fiscale ----------------------------------------------
+
+namespace {
+
+// Importi del protocollo: fino a 9 cifre in centesimi (es. payment="000000900"), 9.999.999,99 euro.
+constexpr qint64 kImportoMassimo = 999999999;
+
+QString nomeRiga(const RigaCarrello& r)
+{
+    return r.descrizione.trimmed().isEmpty() ? QStringLiteral("(senza descrizione)") : r.descrizione.trimmed();
+}
+
+// Aliquote italiane che il registratore conosce; a 0 serve la natura (N1-N6, anche N2.1 ecc.).
+bool aliquotaPrevista(const AliquotaIva& iva)
+{
+    if (!iva.natura.isEmpty())
+        return iva.basisPoints == 0
+            && QRegularExpression(QStringLiteral("^N[1-6](\\.[0-9])?$")).match(iva.natura.toUpper()).hasMatch();
+    return iva.basisPoints == 400 || iva.basisPoints == 500 || iva.basisPoints == 1000 || iva.basisPoints == 2200;
+}
+
+bool codiceFiscaleValido(const QString& cf)
+{
+    static const QRegularExpression persona(QStringLiteral("^[A-Z0-9]{16}$"));
+    static const QRegularExpression partitaIva(QStringLiteral("^[0-9]{11}$"));
+    const QString c = cf.trimmed().toUpper();
+    return persona.match(c).hasMatch() || partitaIva.match(c).hasMatch();
+}
+
+// Reparto valido per il registratore: vuoto o "0" = nessun reparto (si usa idVat), altrimenti 1-99.
+bool repartoIndicato(const QString& reparto)
+{
+    const QString r = reparto.trimmed();
+    return !r.isEmpty() && r != QLatin1String("0");
+}
+
+QString etichettaIva(const AliquotaIva& iva)
+{
+    if (!iva.natura.isEmpty())
+        return iva.natura.toUpper();
+    QString testo = QString::number(iva.basisPoints / 100);
+    if (const int decimali = iva.basisPoints % 100; decimali != 0)
+        testo += decimali % 10 == 0 ? QStringLiteral(",%1").arg(decimali / 10)
+                                    : QStringLiteral(",%1").arg(decimali, 2, 10, QLatin1Char('0'));
+    return testo + QLatin1Char('%');
+}
+
+// Una riga di stampa della simulazione: testo già lungo al massimo "colonne", in grassetto o no.
+struct RigaStampa {
+    QString testo;
+    bool grassetto = false;
+};
+
+QString centrata(const QString& testo, int colonne)
+{
+    const QString t = testo.left(colonne);
+    return QString((colonne - t.size()) / 2, QLatin1Char(' ')) + t;
+}
+
+// Testo a sinistra e importo allineato a destra, come sullo scontrino fiscale.
+QString dueColonne(const QString& sinistra, const QString& destra, int colonne)
+{
+    const QString s = sinistra.left(std::max(0, colonne - int(destra.size()) - 1));
+    return s + QString(std::max(1, colonne - int(s.size()) - int(destra.size())), QLatin1Char(' ')) + destra;
+}
+
+QList<RigaStampa> impaginaSimulazione(const Carrello& carrello, const ConfigurazioneCustom& conf,
+                                       const QDateTime& quando, int colonne)
+{
+    Q_UNUSED(conf)
+    const QString titolo = QStringLiteral("*** SIMULAZIONE - NON FISCALE ***");
+    const QString linea(colonne, QLatin1Char('-'));
+    QList<RigaStampa> out;
+    out.append({centrata(titolo, colonne), true});
+    out.append({centrata(QStringLiteral("DOCUMENTO GESTIONALE DI PROVA"), colonne)});
+    out.append({centrata(quando.toString(QStringLiteral("dd/MM/yyyy HH:mm")), colonne)});
+    out.append({linea});
+
+    for (const auto& r : carrello.righe()) {
+        // La descrizione esce come la stamperebbe il registratore: 22 caratteri, senza accenti.
+        const QString descrizione = testoStampabile(r.descrizione, kDescrizione);
+        if (r.quantita != Quantita::pezzi(1))
+            out.append({QStringLiteral("  ") + testoStampabile(QStringLiteral("%1 x %2").arg(r.quantita.toString(),
+                                                                                           r.prezzoUnitario.toString()),
+                                                               colonne - 2)});
+        QString sinistra = descrizione.leftJustified(kDescrizione, QLatin1Char(' '));
+        if (repartoIndicato(r.reparto))
+            sinistra += QStringLiteral(" R%1").arg(r.reparto.trimmed());
+        sinistra += QLatin1Char(' ') + etichettaIva(r.iva);
+        out.append({dueColonne(sinistra, (r.prezzoUnitario * r.quantita).toString(), colonne)});
+        if (r.sconto > Money()) {
+            const QString nome = r.scontoPromo == r.sconto && !r.promozione.isEmpty()
+                                     ? testoStampabile(r.promozione.toUpper(), kDescrizione)
+                                     : QStringLiteral("SCONTO");
+            out.append({dueColonne(QStringLiteral("  ") + nome, (-r.sconto).toString(), colonne)});
+        }
+    }
+
+    out.append({linea});
+    out.append({dueColonne(QStringLiteral("TOTALE EURO"), carrello.totale().toString(), colonne), true});
+    const auto pagamenti = carrello.pagamenti().isEmpty()
+                               ? QList<Pagamento>{{TipoPagamento::Contanti, carrello.totale()}}
+                               : carrello.pagamenti();
+    for (const auto& p : pagamenti)
+        out.append({dueColonne(testoStampabile(nomePagamento(p.tipo).toUpper(), kDescrizione), p.importo.toString(), colonne)});
+    if (carrello.residuo() < Money())
+        out.append({dueColonne(QStringLiteral("RESTO"), (-carrello.residuo()).toString(), colonne)});
+    const auto iva = carrello.riepilogoIva();
+    for (auto it = iva.cbegin(); it != iva.cend(); ++it)
+        if (it.value().imposta > Money())
+            out.append({dueColonne(QStringLiteral("DI CUI IVA %1").arg(etichettaIva({it.key(), {}})),
+                                   it.value().imposta.toString(), colonne)});
+    if (!carrello.codiceFiscale().isEmpty())
+        out.append({testoStampabile(QStringLiteral("C.F./P.IVA CLIENTE: %1").arg(carrello.codiceFiscale()), colonne)});
+    if (const auto lotteria = carrello.codiceLotteriaUtile(); !lotteria.isEmpty())
+        out.append({testoStampabile(QStringLiteral("CODICE LOTTERIA: %1").arg(lotteria), colonne)});
+    out.append({linea});
+    out.append({centrata(QStringLiteral("NON VALIDO AI FINI FISCALI"), colonne)});
+    out.append({centrata(titolo, colonne), true});
+    return out;
+}
+
+} // namespace
+
+ValidazioneScontrino validaScontrinoCustom(const Carrello& carrello, const ConfigurazioneCustom& conf)
+{
+    ValidazioneScontrino v;
+    if (carrello.vuoto()) {
+        v.errori << QStringLiteral("Scontrino vuoto.");
+        return v;
+    }
+
+    Money somma;
+    for (const auto& r : carrello.righe()) {
+        const QString nome = nomeRiga(r);
+        // Descrizione: il registratore stampa ASCII, al massimo 22 caratteri
+        const QString pulita = testoStampabile(r.descrizione, 1000);
+        if (pulita.isEmpty())
+            v.errori << QStringLiteral("\"%1\": descrizione vuota o senza caratteri stampabili.").arg(nome);
+        else if (pulita != r.descrizione.simplified())
+            v.avvisi << QStringLiteral("\"%1\": caratteri non stampabili cambiati, esce \"%2\".")
+                            .arg(nome, pulita.left(kDescrizione));
+        if (pulita.size() > kDescrizione)
+            v.avvisi << QStringLiteral("\"%1\": descrizione tagliata a %2 caratteri: \"%3\".")
+                            .arg(nome).arg(kDescrizione).arg(pulita.left(kDescrizione));
+
+        // Reparto 1-99, oppure l'aliquota associata a un'IVA del registratore
+        if (repartoIndicato(r.reparto)) {
+            bool numero = false;
+            const int reparto = r.reparto.trimmed().toInt(&numero);
+            if (!numero || reparto < 1 || reparto > 99)
+                v.errori << QStringLiteral("\"%1\": reparto \"%2\" non valido (il registratore accetta 1-99).")
+                                .arg(nome, r.reparto.trimmed());
+        } else if (!conf.aliquote.contains(chiaveAliquota(r.iva))) {
+            v.errori << QStringLiteral("\"%1\": senza reparto e con l'aliquota %2 non associata a un'IVA del "
+                                       "registratore (Impostazioni > Registratore).")
+                            .arg(nome, chiaveAliquota(r.iva));
+        }
+        if (!aliquotaPrevista(r.iva))
+            v.errori << QStringLiteral("\"%1\": aliquota IVA %2 non prevista (22%, 10%, 5%, 4% o 0% con natura N1-N6).")
+                            .arg(nome, etichettaIva(r.iva));
+
+        // Importi
+        if (r.quantita <= Quantita())
+            v.errori << QStringLiteral("\"%1\": quantità non valida.").arg(nome);
+        if (r.prezzoUnitario < Money())
+            v.errori << QStringLiteral("\"%1\": prezzo negativo.").arg(nome);
+        const Money lordo = r.prezzoUnitario * r.quantita;
+        if (lordo.cents() > kImportoMassimo)
+            v.errori << QStringLiteral("\"%1\": importo %2 oltre il massimo del registratore.").arg(nome, lordo.toString());
+        if (r.sconto < Money() || r.sconto > lordo)
+            v.errori << QStringLiteral("\"%1\": sconto %2 non valido (importo della riga %3).")
+                            .arg(nome, r.sconto.toString(), lordo.toString());
+        if (lordo.isZero())
+            v.avvisi << QStringLiteral("\"%1\": riga a 0,00: verificare che il registratore la accetti.").arg(nome);
+        if (r.quantita != Quantita::pezzi(1)) {
+            const QString messaggio = QStringLiteral("%1 x %2").arg(r.quantita.toString(), r.prezzoUnitario.toString());
+            if (messaggio.size() > kMessaggio)
+                v.avvisi << QStringLiteral("\"%1\": riga della quantità tagliata a %2 caratteri.").arg(nome).arg(kMessaggio);
+        }
+        somma += r.totale();
+    }
+
+    // Coerenza: righe, riepilogo IVA e totale devono tornare al centesimo
+    const Money totale = carrello.totale();
+    if (somma != totale)
+        v.errori << QStringLiteral("Totale %1 diverso dalla somma delle righe %2.").arg(totale.toString(), somma.toString());
+    Money lordoIva;
+    const auto iva = carrello.riepilogoIva();
+    for (auto it = iva.cbegin(); it != iva.cend(); ++it) {
+        lordoIva += it.value().lordo;
+        if (it.value().imponibile + it.value().imposta != it.value().lordo)
+            v.errori << QStringLiteral("IVA %1: imponibile + imposta diverso dal lordo.").arg(etichettaIva({it.key(), {}}));
+    }
+    if (lordoIva != totale)
+        v.errori << QStringLiteral("Riepilogo IVA %1 diverso dal totale %2.").arg(lordoIva.toString(), totale.toString());
+    if (totale.cents() > kImportoMassimo)
+        v.errori << QStringLiteral("Totale %1 oltre il massimo del registratore.").arg(totale.toString());
+    if (totale <= Money())
+        v.avvisi << QStringLiteral("Totale %1: verificare che il registratore accetti uno scontrino a zero.")
+                        .arg(totale.toString());
+
+    // Pagamenti: coprono il totale, il resto solo sui contanti
+    Money altri;
+    for (const auto& p : carrello.pagamenti()) {
+        if (p.importo <= Money())
+            v.errori << QStringLiteral("Pagamento %1 di %2 non valido.").arg(nomePagamento(p.tipo), p.importo.toString());
+        if (p.tipo != TipoPagamento::Contanti)
+            altri += p.importo;
+        const int codice = conf.pagamenti.value(p.tipo, 1);
+        if (codice < 1 || codice > 30)
+            v.errori << QStringLiteral("Pagamento %1: codice del registratore %2 fuori da 1-30.")
+                            .arg(nomePagamento(p.tipo)).arg(codice);
+    }
+    if (!carrello.pagamenti().isEmpty() && carrello.residuo() > Money())
+        v.errori << QStringLiteral("Pagamento insufficiente: mancano %1.").arg(carrello.residuo().toString());
+    if (altri > totale)
+        v.errori << QStringLiteral("Pagamenti elettronici (%1) oltre il totale: il resto si dà solo in contanti.")
+                        .arg(altri.toString());
+
+    if (!carrello.codiceFiscale().isEmpty() && !codiceFiscaleValido(carrello.codiceFiscale()))
+        v.errori << QStringLiteral("Codice fiscale / partita IVA del cliente \"%1\" non valido (16 caratteri o 11 cifre).")
+                        .arg(carrello.codiceFiscale());
+    return v;
+}
+
+QStringList righeSimulazione(const Carrello& carrello, const ConfigurazioneCustom& conf, const QDateTime& quando,
+                             int colonne)
+{
+    QStringList out;
+    for (const auto& r : impaginaSimulazione(carrello, conf, quando, colonne))
+        out << r.testo;
+    return out;
+}
+
+QByteArray xmlScontrinoSimulato(const Carrello& carrello, const ConfigurazioneCustom& conf, const QDateTime& quando)
+{
+    ScrittoreXml xml(QStringLiteral("printerNotFiscal"));
+    xml.comando(QStringLiteral("beginNotFiscal"));
+    xml.comando(QStringLiteral("printNotFiscalHeader"));   // intestazione programmata sul registratore
+    // font 3 = 42 caratteri, 8 = grassetto 42 caratteri (manuale, printNormal)
+    for (const auto& r : impaginaSimulazione(carrello, conf, quando, kColonneCarta80))
+        xml.comando(QStringLiteral("printNormal"), {{QStringLiteral("font"), r.grassetto ? QStringLiteral("8") : QStringLiteral("3")},
+                                                    {QStringLiteral("data"), r.testo}});
+    xml.comando(QStringLiteral("endNotFiscal"));   // chiude e taglia la carta
+    return xml.fine();
+}
+
+QByteArray xmlProvaStampa(const QDateTime& quando)
+{
+    // Il minimo indispensabile, senza intestazione: se non esce nemmeno questo, il problema è
+    // il registratore e non il contenuto del documento.
+    ScrittoreXml xml(QStringLiteral("printerNotFiscal"));
+    xml.comando(QStringLiteral("beginNotFiscal"));
+    for (const QString& riga : {QStringLiteral("PROVA STAMPA - NON FISCALE"),
+                                quando.toString(QStringLiteral("dd/MM/yyyy HH:mm"))})
+        xml.comando(QStringLiteral("printNormal"), {{QStringLiteral("font"), QStringLiteral("3")},
+                                                    {QStringLiteral("data"), riga}});
+    xml.comando(QStringLiteral("endNotFiscal"));
     return xml.fine();
 }
 
@@ -755,6 +1076,23 @@ StampanteCustomXml::Scambio StampanteCustomXml::invia(const QByteArray& xml, int
         return s;
     }
     s.ok = true;
+    return s;
+}
+
+bool StampanteCustomXml::chiudiRimasto(const Scambio& s)
+{
+    // Rifiutata l'apertura (begin...): del documento nuovo non è uscito niente, rimandarlo non lo raddoppia
+    if (s.ok || s.esitoIgnoto || s.risposta.stato != 5
+        || !s.risposta.valore(QStringLiteral("lastCommand")).startsWith(QStringLiteral("begin")))
+        return false;
+    return invia(xmlComando(QStringLiteral("resetPrinter")), kAttesaComando).ok;
+}
+
+StampanteCustomXml::Scambio StampanteCustomXml::inviaApertura(const QByteArray& xml, int attesaMs)
+{
+    auto s = invia(xml, attesaMs);
+    if (chiudiRimasto(s))
+        s = invia(xml, attesaMs);
     return s;
 }
 
@@ -821,6 +1159,21 @@ QMap<int, int> StampanteCustomXml::aliquoteProgrammate(QString* errore)
     return aliquoteDaRisposta(s.risposta);
 }
 
+QList<RigaIvaRt> StampanteCustomXml::righeIva(const QList<int>& codici)
+{
+    QList<RigaIvaRt> righe;
+    for (const int codice : codici) {
+        const auto s = invia(xmlComando(QStringLiteral("getVatRate"),
+                                        {{QStringLiteral("numVat"), QString::number(codice)}}),
+                             kAttesaComando);
+        if (!s.ok)
+            continue;
+        if (auto r = rigaIvaDaBuffer(s.risposta.valore(QStringLiteral("responseBuf"))))
+            righe << *r;
+    }
+    return righe;
+}
+
 EsitoFiscale StampanteCustomXml::esitoDaRisposta(const RispostaCustom& r)
 {
     EsitoFiscale e;
@@ -846,31 +1199,61 @@ EsitoFiscale StampanteCustomXml::documento(const QByteArray& xml, std::optional<
     // Per una vendita si legge prima l'ultimo documento: se la risposta si perde, dal numero
     // successivo si capisce se lo scontrino è uscito (e non si stampa due volte).
     std::optional<UltimoDocumento> prima;
+    const auto incerto = totaleAtteso ? std::exchange(m_incerto, std::nullopt) : std::nullopt;
+    const auto giaUscito = [&] {
+        return incerto && prima->numero != incerto->numeroPrima && prima->totale == incerto->totale
+               && *totaleAtteso == incerto->totale;
+    };
+    const auto uscito = [&](int numero) {
+        EsitoFiscale e;
+        e.ok = true;
+        e.numeroDocumento = numero;
+        e.numeroAzzeramento = m_azzeramento;
+        e.dataOra = QDateTime::currentDateTime();
+        return e;
+    };
     if (totaleAtteso) {
         prima = ultimoDocumento();
-        if (!prima)
+        if (!prima) {
+            m_incerto = incerto;
             return {false, QStringLiteral("Registratore non raggiungibile o occupato: scontrino non emesso.")};
+        }
         // Il tentativo di prima era finito con esito incerto e il cassiere ripete il pagamento:
         // se nel frattempo il registratore ha un documento nuovo con quel totale, lo scontrino
         // era uscito. Si registra quello, senza stamparne un secondo.
-        if (const auto incerto = std::exchange(m_incerto, std::nullopt);
-            incerto && prima->numero != incerto->numeroPrima && prima->totale == incerto->totale
-            && *totaleAtteso == incerto->totale) {
-            EsitoFiscale e;
-            e.ok = true;
-            e.numeroDocumento = prima->numero;
-            e.numeroAzzeramento = m_azzeramento;
-            e.dataOra = QDateTime::currentDateTime();
-            return e;
-        }
+        if (giaUscito())
+            return uscito(prima->numero);
     }
 
-    const auto s = invia(xml, kAttesaDocumento);
+    auto s = invia(xml, kAttesaDocumento);
+    if (chiudiRimasto(s)) {
+        if (totaleAtteso) {
+            // Chiuso quello di prima, l'ultimo documento è cambiato: si rilegge
+            prima = ultimoDocumento();
+            if (!prima) {
+                m_incerto = incerto;
+                return {false, QStringLiteral("Registratore non raggiungibile o occupato: scontrino non emesso.")};
+            }
+            if (giaUscito())
+                return uscito(prima->numero);
+        }
+        s = invia(xml, kAttesaDocumento);
+    }
     if (s.ok) {
         auto e = esitoDaRisposta(s.risposta);
-        if (e.numeroDocumento == 0 && totaleAtteso)
-            if (const auto dopo = ultimoDocumento())
-                e.numeroDocumento = dopo->numero;
+        if (e.numeroDocumento == 0) {
+            // Senza numero il documento può essere rimasto aperto: finché non si chiude il registratore
+            // dà ancora il numero di quello di prima, che non va mai salvato al posto di questo.
+            if (s.risposta.valore(QStringLiteral("receiptStep")).toInt() != 0)
+                invia(xmlComando(QStringLiteral("resetPrinter")), kAttesaComando);
+            if (totaleAtteso)
+                if (const auto dopo = ultimoDocumento();
+                    dopo && dopo->numero != prima->numero && dopo->totale == *totaleAtteso)
+                    e.numeroDocumento = dopo->numero;
+            if (e.numeroDocumento == 0)
+                e.avvisi << QStringLiteral("Il documento è uscito, ma il registratore non ha detto il numero: "
+                                           "per un reso o un annullo guardarlo sullo scontrino.");
+        }
         return e;
     }
 
@@ -883,16 +1266,19 @@ EsitoFiscale StampanteCustomXml::documento(const QByteArray& xml, std::optional<
                 QThread::msleep(m_pausaRiprova);
             dopo = ultimoDocumento();
         }
-        if (dopo && dopo->numero != prima->numero && dopo->totale == *totaleAtteso) {
-            EsitoFiscale e;
-            e.ok = true;
-            e.numeroDocumento = dopo->numero;
-            e.numeroAzzeramento = m_azzeramento;
-            e.dataOra = QDateTime::currentDateTime();
-            return e;
+        const auto trovato = [&] {
+            return dopo && dopo->numero != prima->numero && dopo->totale == *totaleAtteso;
+        };
+        if (trovato())
+            return uscito(dopo->numero);
+        if (dopo) {
+            // La chiusura può far uscire lo scontrino rimasto in sospeso: si guarda ancora prima di dire di no
+            invia(xmlComando(QStringLiteral("resetPrinter")), kAttesaComando);
+            dopo = ultimoDocumento();
+            if (trovato())
+                return uscito(dopo->numero);
         }
         if (dopo) {
-            invia(xmlComando(QStringLiteral("resetPrinter")), kAttesaComando);
             return {false, s.errore + QStringLiteral(" Lo scontrino non è stato emesso.")};
         }
     }
@@ -903,9 +1289,12 @@ EsitoFiscale StampanteCustomXml::documento(const QByteArray& xml, std::optional<
                                                  "senza cambiare lo scontrino: se era già uscito la cassa lo ritrova "
                                                  "e non lo stampa una seconda volta.")};
     }
-    if (s.esitoIgnoto)
-        return {false, s.errore + QStringLiteral("\nEsito incerto: controllare sul registratore se il documento "
-                                                 "è stato stampato prima di ripeterlo.")};
+    if (s.esitoIgnoto) {
+        EsitoFiscale e{false, s.errore + QStringLiteral("\nEsito incerto: controllare sul registratore se il documento "
+                                                        "è stato stampato prima di ripeterlo.")};
+        e.incerto = true;
+        return e;
+    }
 
     // Rifiutato a metà: il documento resta aperto sul registratore e va chiuso.
     if (s.risposta.stato != 21 && s.risposta.stato != 48 && s.risposta.stato != 75 && s.risposta.stato != 76)
@@ -915,7 +1304,7 @@ EsitoFiscale StampanteCustomXml::documento(const QByteArray& xml, std::optional<
 
 QString StampanteCustomXml::verifica(const QByteArray& xml)
 {
-    const auto s = invia(xml, kAttesaComando);
+    const auto s = inviaApertura(xml, kAttesaComando);
     if (!s.ok)
         return s.errore;
     const QString esito = s.risposta.valore(QStringLiteral("responseBuf")).trimmed();
@@ -962,13 +1351,67 @@ EsitoFiscale StampanteCustomXml::emettiDocumentoCommerciale(const Carrello& carr
         return {false, QStringLiteral("Scontrino vuoto")};
     if (carrello.residuo() > Money())
         return {false, QStringLiteral("Pagamento insufficiente")};
+    if (m_prova)
+        return simulazione(carrello);
     if (const auto errore = controllaRighe(carrello, m_conf); !errore.isEmpty())
         return {false, errore};
     return documento(xmlScontrino(carrello, m_conf), carrello.totale());
 }
 
+void StampanteCustomXml::annota(const QString& testo)
+{
+    if (auto* registro = dynamic_cast<TrasportoConRegistro*>(m_trasporto.get()))
+        registro->nota(testo);
+}
+
+EsitoFiscale StampanteCustomXml::simulazione(const Carrello& carrello)
+{
+    // 1. Controllo preventivo: gli errori sono scontrini che il registratore vero rifiuterebbe.
+    const auto v = validaScontrinoCustom(carrello, m_conf);
+    annota(QStringLiteral("SIMULAZIONE NON FISCALE - controllo preventivo: %1 errori, %2 avvisi, totale %3")
+               .arg(v.errori.size()).arg(v.avvisi.size()).arg(carrello.totale().toString()));
+    for (const auto& e : v.errori)
+        annota(QStringLiteral("  ERRORE: ") + e);
+    for (const auto& a : v.avvisi)
+        annota(QStringLiteral("  avviso: ") + a);
+    // Lo scontrino fiscale che si sarebbe mandato, per confrontarlo (non inviato)
+    annota(QStringLiteral("  scontrino fiscale equivalente (NON inviato):\n") + QString::fromUtf8(xmlScontrino(carrello, m_conf)));
+    if (!v.ok())
+        return {false, QStringLiteral("SIMULAZIONE: lo scontrino vero sarebbe rifiutato dal registratore.\n- %1")
+                           .arg(v.errori.join(QStringLiteral("\n- ")))};
+
+    // 2. Documento non fiscale con le stesse righe (richiesta e risposta finiscono nel registro).
+    const QDateTime quando = QDateTime::currentDateTime();
+    const auto s = inviaApertura(xmlScontrinoSimulato(carrello, m_conf, quando), kAttesaDocumento);
+    if (!s.ok) {
+        // Rifiutato a metà: il documento non fiscale resta aperto e va chiuso.
+        if (!s.esitoIgnoto)
+            invia(xmlComando(QStringLiteral("resetPrinter")), kAttesaComando);
+        annota(QStringLiteral("SIMULAZIONE non riuscita: ") + s.errore);
+        return {false, QStringLiteral("SIMULAZIONE non stampata: %1").arg(s.errore)};
+    }
+    annota(QStringLiteral("SIMULAZIONE stampata"));
+    EsitoFiscale e;
+    e.ok = true;
+    e.numeroAzzeramento = m_azzeramento;
+    e.numeroDocumento = 0;   // nessun documento fiscale
+    e.dataOra = quando;
+    e.avvisi = v.avvisi;
+    return e;
+}
+
+EsitoFiscale StampanteCustomXml::rifiutoInProva(const QString& operazione)
+{
+    annota(QStringLiteral("SIMULAZIONE: %1 rifiutato (modalità prova)").arg(operazione));
+    return {false, QStringLiteral("Modalità prova attiva: %1 non si fa, sarebbe un documento fiscale vero.\n"
+                                  "Per farlo togliere la modalità prova (Impostazioni > Registratore) e riavviare la cassa.")
+                       .arg(operazione)};
+}
+
 EsitoFiscale StampanteCustomXml::reso(const Carrello& righeRese, const RiferimentoDocumento& rif)
 {
+    if (m_prova)
+        return rifiutoInProva(QStringLiteral("il reso"));
     if (righeRese.vuoto())
         return {false, QStringLiteral("Nessuna riga da rendere")};
     if (rif.numeroAzzeramento <= 0 || rif.numeroDocumento <= 0 || !rif.data.isValid())
@@ -982,15 +1425,35 @@ EsitoFiscale StampanteCustomXml::reso(const Carrello& righeRese, const Riferimen
 
 EsitoFiscale StampanteCustomXml::annullo(const RiferimentoDocumento& rif)
 {
+    if (m_prova)
+        return rifiutoInProva(QStringLiteral("l'annullo"));
     if (rif.numeroAzzeramento <= 0 || rif.numeroDocumento <= 0 || !rif.data.isValid())
         return {false, QStringLiteral("Il documento d'origine non ha il numero del registratore.")};
     if (const auto errore = verifica(xmlAnnullo(rif, m_matricola, true)); !errore.isEmpty())
         return {false, errore};
-    return documento(xmlAnnullo(rif, m_matricola, false), std::nullopt);
+    auto e = documento(xmlAnnullo(rif, m_matricola, false), std::nullopt);
+    // Risposta persa: prima dell'invio il documento si poteva annullare; se adesso il registratore
+    // dice di no, l'annullo è uscito. Altrimenti la vendita resterebbe buona solo sul gestionale.
+    for (int tentativo = 0; e.incerto && tentativo < kLettureDopoRispostaPersa; ++tentativo) {
+        if (tentativo > 0 && m_pausaRiprova > 0)
+            QThread::msleep(m_pausaRiprova);
+        const auto s = invia(xmlAnnullo(rif, m_matricola, true), kAttesaComando);
+        if (!s.ok)
+            continue;
+        if (!s.risposta.valore(QStringLiteral("responseBuf")).trimmed().startsWith(QLatin1Char('2')))
+            break;
+        e = {};
+        e.ok = true;
+        e.numeroAzzeramento = m_azzeramento;
+        e.dataOra = QDateTime::currentDateTime();
+    }
+    return e;
 }
 
 EsitoFiscale StampanteCustomXml::chiusuraGiornaliera()
 {
+    if (m_prova)
+        return rifiutoInProva(QStringLiteral("la chiusura Z"));
     if (m_azzeramento == 0)
         leggiInformazioni();
     const int azzeramento = m_azzeramento;
@@ -1002,10 +1465,21 @@ EsitoFiscale StampanteCustomXml::chiusuraGiornaliera()
 
     const auto s = invia(xmlChiusuraZ(), kAttesaChiusura);
     if (!s.ok) {
-        if (s.esitoIgnoto)
-            return {false, s.errore + QStringLiteral("\nControllare sul registratore se la chiusura è stata "
-                                                     "stampata prima di ripeterla.")};
-        return {false, s.errore};
+        if (!s.esitoIgnoto)
+            return {false, s.errore};
+        // Risposta persa: se il registratore conta una chiusura in più, la Z è uscita e si registra.
+        bool uscita = false;
+        for (int tentativo = 0; azzeramento > 0 && !uscita && tentativo < kLettureDopoRispostaPersa; ++tentativo) {
+            if (tentativo > 0 && m_pausaRiprova > 0)
+                QThread::msleep(m_pausaRiprova);
+            uscita = leggiInformazioni() && m_azzeramento > azzeramento;
+        }
+        if (!uscita) {
+            EsitoFiscale e{false, s.errore + QStringLiteral("\nControllare sul registratore se la chiusura è stata "
+                                                            "stampata prima di ripeterla.")};
+            e.incerto = true;
+            return e;
+        }
     }
 
     EsitoFiscale e;
@@ -1032,6 +1506,30 @@ EsitoFiscale StampanteCustomXml::ristampaUltimoDocumento()
     return {true};
 }
 
+EsitoFiscale StampanteCustomXml::provaStampa(int attesaMs)
+{
+    annota(QStringLiteral("PROVA STAMPA (non fiscale)"));
+    const auto s = inviaApertura(xmlProvaStampa(QDateTime::currentDateTime()), attesaMs);
+    if (s.ok) {
+        annota(QStringLiteral("PROVA STAMPA riuscita"));
+        return {true};
+    }
+    annota(QStringLiteral("PROVA STAMPA non riuscita: ") + s.errore);
+    if (!s.esitoIgnoto)
+        return {false, s.errore};
+    // Nessuna risposta: se le letture rispondono il collegamento c'è, è la stampa che è bloccata.
+    // Succede quando il registratore è in modo "FPU RS232": prende ordini solo dalla seriale.
+    const auto stato = invia(xmlComando(QStringLiteral("queryPrinterStatus")), kAttesaComando);
+    if (!stato.ok)
+        return {false, s.errore};
+    return {false, QStringLiteral(
+                       "Il registratore è collegato (risponde alle letture) ma non ha eseguito la stampa "
+                       "entro %1 secondi.\n\nSe sul display c'è \"FPU RS232\", il registratore accetta stampe "
+                       "solo dalla porta seriale (es. SystemApp): mettere MODO FPU su "
+                       "\"Automatico\" perché stampi anche dalla rete.")
+                       .arg(attesaMs / 1000)};
+}
+
 EsitoFiscale StampanteCustomXml::aperturaCassetto()
 {
     const auto s = invia(xmlComando(QStringLiteral("openDrawer")), kAttesaComando);
@@ -1042,7 +1540,7 @@ EsitoFiscale StampanteCustomXml::aperturaCassetto()
 
 EsitoFiscale StampanteCustomXml::stampaNonFiscale(const QStringList& righe)
 {
-    const auto s = invia(xmlNonFiscale(righe), kAttesaDocumento);
+    const auto s = inviaApertura(xmlNonFiscale(righe), kAttesaDocumento);
     if (s.ok)
         return {true};
     // Rifiutato a metà: il documento gestionale resta aperto e bloccherebbe i successivi.

@@ -1,5 +1,7 @@
 #include "codicefiscale.h"
 
+#include <algorithm>
+
 #include <QRegularExpression>
 
 namespace mdr {
@@ -55,6 +57,13 @@ QString normalizzaCodiceFiscale(const QString& testo)
         if (c.isLetterOrNumber())
             out += c.toUpper();
     return out;
+}
+
+bool codiceLotteriaValido(const QString& codice)
+{
+    return codice.size() == 8 && std::all_of(codice.cbegin(), codice.cend(), [](QChar c) {
+        return (c >= QLatin1Char('A') && c <= QLatin1Char('Z')) || (c >= QLatin1Char('0') && c <= QLatin1Char('9'));
+    });
 }
 
 bool codiceFiscaleValido(const QString& codice)

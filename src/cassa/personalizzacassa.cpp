@@ -48,8 +48,9 @@ PersonalizzaCassa::PersonalizzaCassa(const AspettoCassa& attuale, QWidget* paren
     colonneScontrino->addWidget(m_prezzo);
     colonneScontrino->addWidget(m_sconto);
     m_tema = new QComboBox(this);
-    for (const auto t : {AspettoCassa::Tema::Chiaro, AspettoCassa::Tema::Scuro, AspettoCassa::Tema::Contrasto})
-        m_tema->addItem(nomeTema(t), int(t));
+    for (const auto t : tuttiITemi())
+        m_tema->addItem(campioneTema(t), nomeTema(t), int(t));
+    m_tema->setIconSize(QSize(28, 18));
     m_testo = new QComboBox(this);
     m_testo->addItem(QStringLiteral("Normale"), int(AspettoCassa::Testo::Normale));
     m_testo->addItem(QStringLiteral("Grande (+15%)"), int(AspettoCassa::Testo::Grande));

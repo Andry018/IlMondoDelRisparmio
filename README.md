@@ -78,8 +78,8 @@ Schede della cassa (Alt+1…3):
   F7 bancomat, F8 annulla scontrino, F10 riepilogo e chiusura Z.
   Due scontrini paralleli (tasti *Scontrino 1/2* o F11): uno resta in attesa con righe e acconti
   mentre si serve un altro cliente; chiuso il secondo si torna al primo. F12 *Verifica prezzo*:
-  mostra il prezzo dell'articolo letto senza aggiungerlo. A schermo solo i reparti al 22% e al 5% (gli altri da F2); sotto, i tasti *Shopper 0,05* e *Shopper 0,10* (articoli
-  8000000000001 e 8000000000002, come in SystemApp; "3" prima del tasto = 3 sacchetti). *Ristampa* (Ctrl+P):
+  mostra il prezzo dell'articolo letto senza aggiungerlo. A schermo solo i reparti al 22% e al 5% (gli altri da F2); sotto, il tasto *Shopper 0,10* (articolo
+  8000000000002, come in SystemApp; "3" prima del tasto = 3 sacchetti). *Ristampa* (Ctrl+P):
   copia non fiscale dell'ultimo scontrino.
 - **Vendite** — giornale per giorno, dettaglio, *Annulla vendita* e *Reso* (quantità per riga).
 - **Impostazioni** — terminale, registratore (simulatore oppure Custom RT in rete con indirizzo IP,
@@ -143,8 +143,8 @@ per il login.
 ```
 
 Server `http://127.0.0.1:8000`, chiave in `%LOCALAPPDATA%\Mondo del Risparmio\server-sviluppo\chiavi.txt`.
-Utenti con password `prova`: `admin@`, `responsabile@`, `cassiera@`, `magazzino@negozio.lan` e
-l'account del terminale `cassa1@negozio.lan`. Operatori alla cassa: codici 1-4, PIN 1111-4444.
+Nome e PIN: `admin` 1111, `responsabile` 2222, `cassiera` 3333, `magazzino` 4444 (in cassa si toccano i
+nomi: Andrea, Giulia, Sara, Luca).
 
 Con il server acceso girano anche i test di integrazione (`test_gestione_server`, `test_cassa_server`),
 su un database appena creato con `-Nuovo` (la fattura passiva di prova si carica una volta sola):
@@ -166,7 +166,9 @@ Su ogni PC (POS e ufficio): estrarre lo zip, doppio clic su `Installa.bat` (istr
 ### Aggiornamento automatico
 
 Le casse installate controllano GitHub Releases ogni 4 ore, scaricano la versione nuova e la
-installano alla prossima accensione (o subito dopo la chiusura Z, o da Impostazioni). Il pacchetto
+installano alla prossima accensione (o subito dopo la chiusura Z, o col tasto blu in basso), ma solo
+quando il server è già a quella versione (`/mdr/presentazione` la dice). Sul PC del server si parte
+dal tasto *Aggiorna tutto* della gestione: copia dei dati, server, poi programmi. Il pacchetto
 è accettato solo se firmato con la chiave degli aggiornamenti; se la nuova versione non parte,
 `aggiorna.ps1` rimette quella precedente.
 

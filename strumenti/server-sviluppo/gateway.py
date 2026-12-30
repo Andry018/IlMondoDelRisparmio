@@ -3,6 +3,7 @@
     /auth/v1/token?grant_type=password|refresh_token   login con gli utenti di UTENTI (password "prova")
                                                         e con quelli creati dalla gestione (password
                                                         nel database, come il server del negozio)
+    /auth/v1/token?grant_type=pin                      nome e PIN degli operatori (dati_sviluppo.sql: 1111, 2222...)
     /mdr/presentazione                                  senza chiave: per "Cerca il server"
     /rest/v1/...                                        inoltrato a PostgREST
 
@@ -18,6 +19,8 @@ import base64
 import hashlib
 import hmac
 import json
+import os
+import re
 import secrets
 import sys
 import threading
@@ -64,7 +67,7 @@ def jwt(claims):
 ANON_KEY = jwt({"role": "anon", "iss": "mdr-sviluppo", "exp": 4102444800})
 
 
-_id_dal_database = {}   # email -> id degli utenti creati dalla gestione (crea_utente, crea_cassa)
+_id_dal_database = {}   # email -> id degli utenti creati dalla gestione (crea_utente, collega_cassa)
 
 
 def utente_dal_database(email, password):
@@ -76,11 +79,27 @@ def utente_dal_database(email, password):
            "and encrypted_password = extensions.crypt(:'pw', encrypted_password);\n")
     try:
         r = subprocess.run(["psql", "-X", "-q", "-t", "-A", "-d", "mdr", "-v", "email=" + email, "-v", "pw=" + password,
-                            "-f", "-"], input=sql, capture_output=True, text=True, timeout=10)
+                            "-f", "-"], input=sql, capture_output=True, encoding="utf-8", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     uid = r.stdout.strip()
     return uid if r.returncode == 0 and len(uid) == 36 else None
+
+
+def utente_dal_pin(nome, pin):
+    """(id, email, nome) dell'operatore con quel nome (o vecchio nome utente) e quel PIN, come
+    accesso.token_pin (qui senza limite di tentativi); None altrimenti."""
+    import subprocess
+    email = nome if "@" in nome else nome + "@negozio.lan"
+    sql = ("select u.id || '|' || lower(u.email) || '|' || o.nome from auth.users u join operatori o on o.id = u.id join operatori_pin p on p.operatore_id = o.id "
+           "where (lower(u.email) = :'email' or lower(trim(o.nome)) = :'nome') and o.attivo and p.hash = calcola_hash_pin(p.sale, :'pin');\n")
+    try:
+        r = subprocess.run(["psql", "-X", "-q", "-t", "-A", "-d", "mdr", "-v", "email=" + email, "-v", "nome=" + nome, "-v", "pin=" + pin,
+                            "-f", "-"], input=sql, capture_output=True, encoding="utf-8", timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    parti = r.stdout.strip().split("|")
+    return tuple(parti) if r.returncode == 0 and len(parti) == 3 else None
 
 
 def sessione(email):
@@ -97,6 +116,17 @@ def sessione(email):
         "refresh_token": rinnovo,
         "user": {"id": uid, "email": email},
     }
+
+
+def versione_progetto():
+    """Versione in CMakeLists.txt: la presenta anche il server vero (/mdr/presentazione)."""
+    file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "CMakeLists.txt")
+    try:
+        with open(file, encoding="utf-8") as f:
+            trovata = re.search(r"VERSION\s+(\d+\.\d+\.\d+)", f.read())
+        return trovata.group(1) if trovata else ""
+    except OSError:
+        return ""
 
 
 class Gestore(BaseHTTPRequestHandler):
@@ -128,7 +158,8 @@ class Gestore(BaseHTTPRequestHandler):
         dati = self.corpo()
         # Presentazione senza chiave, come il Caddyfile del server vero ("Cerca il server")
         if url.path == "/mdr/presentazione" and self.command == "GET":
-            return self.json(200, {"servizio": "mondo-del-risparmio", "anon_key": ANON_KEY})
+            return self.json(200, {"servizio": "mondo-del-risparmio", "anon_key": ANON_KEY,
+                                   "versione": versione_progetto()})
         if self.headers.get("apikey") != ANON_KEY:
             return self.json(401, {"message": "Invalid API key"})
 
@@ -149,6 +180,15 @@ class Gestore(BaseHTTPRequestHandler):
                         _id_dal_database[email] = uid
                     return self.json(200, sessione(email))
                 return self.json(400, {"error": "invalid_grant", "error_description": "Invalid login credentials"})
+            if tipo == "pin":
+                trovato = utente_dal_pin((richiesta.get("nome") or "").strip().lower(), richiesta.get("pin") or "")
+                if trovato:
+                    with _blocco:
+                        _id_dal_database[trovato[1]] = trovato[0]
+                    s = sessione(trovato[1])
+                    s["user"]["nome"] = trovato[2]
+                    return self.json(200, s)
+                return self.json(400, {"error": "invalid_grant", "error_description": "Nome o PIN non corretti"})
             if tipo == "refresh_token":
                 with _blocco:
                     email = _rinnovi.pop(richiesta.get("refresh_token") or "", None)

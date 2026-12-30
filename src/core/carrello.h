@@ -68,14 +68,22 @@ public:
 
     // Codice fiscale (o partita IVA) del cliente da stampare sul documento commerciale, già
     // normalizzato e controllato (codicefiscale.h); vuoto se il cliente non lo chiede.
-    void impostaCodiceFiscale(const QString& cf) { m_codiceFiscale = cf; }
+    void impostaCodiceFiscale(const QString& cf);
     const QString& codiceFiscale() const { return m_codiceFiscale; }
+    // Codice lotteria del cliente. Per legge non sta insieme al codice fiscale: l'ultimo scritto
+    // toglie l'altro.
+    void impostaCodiceLotteria(const QString& codice);
+    const QString& codiceLotteria() const { return m_codiceLotteria; }
+    // Il codice da mandare al registratore: vuoto se lo scontrino non partecipa (sotto 1 euro o
+    // non pagato tutto con carta o bancomat).
+    QString codiceLotteriaUtile() const;
     bool contieneDispositiviMedici() const;
 
 private:
     QList<RigaCarrello> m_righe;
     QList<Pagamento> m_pagamenti;
     QString m_codiceFiscale;
+    QString m_codiceLotteria;
 };
 
 } // namespace mdr

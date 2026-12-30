@@ -20,6 +20,7 @@ class VistaFornitori : public VistaServer {
 public:
     explicit VistaFornitori(ClientServer& client, QWidget* parent = nullptr);
     void aggiorna() override;
+    void trova(const QString& testo, const QString& campo, const QString& valore);   // cerca e sceglie quella riga (poi aggiorna)
     void modifica(const QJsonObject& fornitore);   // vuoto = nuovo
 
 private:
@@ -36,23 +37,20 @@ public:
     explicit VistaOperatori(ClientServer& client, QWidget* parent = nullptr);
     void aggiorna() override;
 
+signals:
+    void utentiGestione(const QStringList& nomi);   // chi può entrare in gestione: i nomi da toccare all'accesso
+
 private:
     void modifica(const QJsonObject& operatore);
     void impostaPin();
-    void nuovoUtente();      // account di accesso + operatore (crea_utente)
-    void cambiaPassword();   // per chi l'ha dimenticata (cambia_password)
-    // Casse: terminale e account insieme (crea_cassa), senza SQL. Propone il codice libero dopo
-    // l'ultimo (CASSA2...) e una password già pronta, da scrivere nella prima installazione della cassa.
-    void nuovaCassa();
-    void passwordCassa();    // password nuova per l'account di una cassa (password_cassa)
+    void nuovoUtente();
+    void eliminaUtente();
+    // Le casse si collegano dal loro PC (CollegamentoCassa): qui si vedono e si eliminano
+    void eliminaCassa();
+    // La riga scelta, o un avviso di sceglierla
+    std::optional<QJsonObject> scelta(TabellaServer* tabella, const QString& titolo, const QString& cosa);
+    void chiama(const QString& funzione, const QJsonObject& parametri, const QString& titolo);   // poi aggiorna
 
-public:
-    // Password facile da ricopiare (niente 0/O, 1/l): per gli account delle casse
-    static QString passwordProposta();
-    // Primo codice libero CASSA1, CASSA2... tra quelli dati
-    static QString prossimaCassa(const QStringList& esistenti);
-
-private:
     TabellaServer* m_tabella = nullptr;
     TabellaServer* m_casse = nullptr;
 };

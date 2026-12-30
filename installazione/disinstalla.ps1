@@ -25,6 +25,7 @@ $collegamenti = @(
     (Join-Path $desktop "Cassa Mondo del Risparmio.lnk"),
     (Join-Path $desktop "Gestione Mondo del Risparmio.lnk"),
     (Join-Path ([Environment]::GetFolderPath("Startup")) "Cassa Mondo del Risparmio.lnk"),
+    (Join-Path ([Environment]::GetFolderPath("Startup")) "Gestione Mondo del Risparmio.lnk"),
     (Join-Path ([Environment]::GetFolderPath("Programs")) "Mondo del Risparmio")
 )
 foreach ($c in $collegamenti) {

@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QStringList>
+#include <QDateTime>
 #include <QList>
 #include <QMap>
 #include <QPair>
@@ -44,6 +45,8 @@ public:
 
     RispostaTrasporto invia(const QByteArray& xml, int attesaMs) override;
     QUrl url() const { return m_url; }
+    // Utente e password nuovi: valgono dalla prossima richiesta (Impostazioni, senza riavviare la cassa).
+    void impostaAccesso(const QString& utente, const QString& password);
 
 private:
     QUrl m_url;
@@ -100,26 +103,65 @@ QString descriviAliquote(const QMap<int, int>& programmate);
 QStringList controllaAliquote(const QMap<int, int>& programmate, const QList<QPair<int, AliquotaIva>>& reparti,
                               const ConfigurazioneCustom& conf);
 
+// Una riga della tabella IVA del registratore letta con getVatRate (manuale Web Services pag. 71).
+// responseBuf = VATIDX (2) + VALUE (4, 2 interi e 2 decimali) + EXCODE (1, codice di esenzione)
+// + PROGFLAG (1) + DESC (25). Le aliquote a 0% devono avere una natura (N1-N6) impostata dal
+// tecnico, altrimenti le vendite esenti non sono dichiarate correttamente all'Agenzia.
+struct RigaIvaRt {
+    int codice = 0;            // 1-12
+    int aliquota = 0;          // centesimi di punto
+    QString esenzione;         // EXCODE così come arriva; vuoto o "0" = nessuna natura
+    bool programmabile = false;
+    QString descrizione;       // DESC, senza spazi finali
+    bool haEsenzione() const;
+};
+std::optional<RigaIvaRt> rigaIvaDaBuffer(const QString& responseBuf);
+// "Aliquota 4 (0%): esenzione 4 ESENTE ART.10" oppure "... nessuna natura di esenzione".
+QString descriviEsenzione(const RigaIvaRt& r);
+// Avvisi per le aliquote a 0% senza codice di esenzione (vuota = ok).
+QStringList controllaEsenzioni(const QList<RigaIvaRt>& righe);
+// Codici IVA a 0% fra le aliquote programmate (fra 1 e 5, più quelli impostati in cassa).
+QList<int> codiciAZero(const QMap<int, int>& programmate, const ConfigurazioneCustom& conf);
+
 // Totali della giornata dalla risposta a getDailyTotals (letti subito prima della Z).
 TotaliChiusura totaliDaGiornalieri(const RispostaCustom& r);
 
 // Corrispondenze con la programmazione del registratore, fatta dal rivenditore.
 // paymentType: il numero della riga nella tabella "(520) Modalità pagamento" del registratore
 // (K3-F del negozio: 1 contanti, 3 carta, 5 buono pasto, 6 sospeso, 8 digitale); 0 è rifiutato.
-// "index" facoltativo (es. "carta=3/1"): se manca non si manda.
 struct ConfigurazioneCustom {
-    QMap<TipoPagamento, int> pagamenti;   // tipo -> paymentType (0-30)
-    QMap<TipoPagamento, int> indici;      // tipo -> index (1-99), facoltativo
+    QMap<TipoPagamento, int> pagamenti;   // tipo -> paymentType (1-30)
     QMap<QString, int> aliquote;          // "2200", "1000", "N2"... -> idVat; vuota = IVA dal reparto
 
     static ConfigurazioneCustom predefinita();
-    // Testi delle impostazioni: "contanti=1;carta=3/1" (tipo/index) e "2200=1;1000=2;N4=5".
+    // Testi delle impostazioni: "contanti=1;carta=3" e "2200=1;1000=2;N4=5".
     static ConfigurazioneCustom daTesto(const QString& pagamenti, const QString& aliquote);
     QString testoPagamenti() const;
     QString testoAliquote() const;
 };
 
 QString chiavePagamento(TipoPagamento t);   // "contanti", "carta", ...
+
+// Controllo preventivo (dry-run) di uno scontrino contro i vincoli del protocollo XML della
+// K3-F RT, senza mandare niente al registratore. In modalità prova si fa prima di ogni stampa:
+// un errore qui è uno scontrino che il giorno vero il registratore rifiuterebbe (o registrerebbe
+// diverso dal gestionale).
+struct ValidazioneScontrino {
+    QStringList errori;   // lo scontrino fiscale sarebbe rifiutato o sbagliato
+    QStringList avvisi;   // uscirebbe, ma diverso da come è nel gestionale (testo tagliato, accenti)
+    bool ok() const { return errori.isEmpty(); }
+};
+ValidazioneScontrino validaScontrinoCustom(const Carrello& carrello, const ConfigurazioneCustom& conf);
+
+// Documento di simulazione: printerNotFiscal (manuale Web Services, "Non-fiscal receipt") con
+// intestazione del registratore, righe, totale, pagamenti e taglio carta, tra due righe
+// "*** SIMULAZIONE - NON FISCALE ***". Colonne del carattere "42 caratteri" (font 3) su carta da 80 mm.
+constexpr int kColonneCarta80 = 42;
+QStringList righeSimulazione(const Carrello& carrello, const ConfigurazioneCustom& conf, const QDateTime& quando,
+                             int colonne = kColonneCarta80);
+QByteArray xmlScontrinoSimulato(const Carrello& carrello, const ConfigurazioneCustom& conf, const QDateTime& quando);
+// Documento NON fiscale di poche righe per "Prova stampa" (Impostazioni > Registratore).
+QByteArray xmlProvaStampa(const QDateTime& quando);
 
 // Richieste XML (pubbliche per i test).
 QByteArray xmlScontrino(const Carrello& carrello, const ConfigurazioneCustom& conf);
@@ -146,6 +188,9 @@ public:
     QString descrizioneInformazioni() const { return m_informazioni; }
     // getInfo "simulation": SI = modalità addestramento, i documenti non sono fiscali.
     bool inAddestramento() const override { return m_addestramento; }
+    // Modalità prova (Impostazioni > Registratore): vedi StampanteFiscale::modalitaProva.
+    void impostaModalitaProva(bool attiva) { m_prova = attiva; }
+    bool modalitaProva() const override { return m_prova; }
 
     EsitoFiscale stato() override;
     EsitoFiscale emettiDocumentoCommerciale(const Carrello& carrello) override;
@@ -154,12 +199,18 @@ public:
     EsitoFiscale chiusuraGiornaliera() override;
     EsitoFiscale aperturaCassetto() override;
     EsitoFiscale ristampaUltimoDocumento() override;
-    // Stampa di prova non fiscale (printerNonFiscal): non è uno scontrino e non entra nei
+    // Stampa di prova non fiscale (printerNotFiscal): non è uno scontrino e non entra nei
     // corrispettivi, si può fare anche col registratore in servizio. Solo per mdr-prova-rt.
-    EsitoFiscale stampaNonFiscale(const QStringList& righe);
+    EsitoFiscale stampaNonFiscale(const QStringList& righe) override;
     // Aliquote programmate (codice IVA -> centesimi di punto), lette con getVatTotalsOnDemand.
     // Vuota se il registratore non risponde (e *errore dice perché).
     QMap<int, int> aliquoteProgrammate(QString* errore = nullptr);
+    // Righe della tabella IVA (getVatRate) dei codici indicati; quelle che non rispondono si saltano.
+    QList<RigaIvaRt> righeIva(const QList<int>& codici);
+
+    // Prova di stampa con un documento NON fiscale (Impostazioni > Registratore). Senza risposta,
+    // controlla se il registratore risponde almeno alle letture, per dire dove sta il problema.
+    EsitoFiscale provaStampa(int attesaMs = 30000);
 
     // Risposta di uno scontrino persa e registratore che non risponde subito alla domanda "qual è
     // l'ultimo documento?": si richiede ancora, con questa pausa tra un tentativo e l'altro
@@ -179,10 +230,17 @@ private:
     };
 
     Scambio invia(const QByteArray& xml, int attesaMs);
+    // Apertura rifiutata perché il documento di prima è rimasto aperto (la K3-F dopo endFiscalReceipt,
+    // registro del 24/12/2026): lo chiude con resetPrinter. true = si può rimandare la richiesta.
+    bool chiudiRimasto(const Scambio& s);
+    Scambio inviaApertura(const QByteArray& xml, int attesaMs);   // invia, e se serve chiudiRimasto e di nuovo
     std::optional<UltimoDocumento> ultimoDocumento();
     EsitoFiscale documento(const QByteArray& xml, std::optional<Money> totaleAtteso);
     EsitoFiscale esitoDaRisposta(const RispostaCustom& r);
     QString verifica(const QByteArray& xml);
+    EsitoFiscale simulazione(const Carrello& carrello);
+    EsitoFiscale rifiutoInProva(const QString& operazione);
+    void annota(const QString& testo);   // riga nel registro degli scambi, se c'è
 
     std::unique_ptr<TrasportoRt> m_trasporto;
     ConfigurazioneCustom m_conf;
@@ -191,6 +249,7 @@ private:
     int m_azzeramento = 0;        // azzeramento in corso (ultima Z + 1), 0 = non noto
     int m_ultimoNumero = -1;      // ultimo documento emesso, -1 = non noto
     bool m_addestramento = false;
+    bool m_prova = false;
     int m_pausaRiprova = 3000;
     // Ultima vendita finita con esito incerto: numero dell'ultimo documento prima dell'invio e
     // totale. Serve a riconoscerla quando il cassiere ripete il pagamento (vedi documento()).

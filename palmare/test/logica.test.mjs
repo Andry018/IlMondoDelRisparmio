@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { euro, millesimiDaTesto, nuovoId, quantita, testoDaMillesimi } from "../www/numeri.js";
 import { Coda } from "../www/coda.js";
-import { ErroreServer, emailAccount, indirizzoServer, chiaveDalServer } from "../www/api.js";
+import { filtraArticoli } from "../www/archivio.js";
+import { ErroreServer, Server, indirizzoServer, chiaveDalServer } from "../www/api.js";
 
 test("indirizzo del server come si scrive", () => {
     assert.equal(indirizzoServer("192.168.1.10"), "http://192.168.1.10:8000");
@@ -25,13 +26,19 @@ test("chiave data dal server, senza copiarla", async () => {
                          /non raggiungibile/);
 });
 
-test("account col nome breve, come in cassa e gestione", () => {
-    assert.equal(emailAccount(" Mario "), "mario@negozio.lan");
-    assert.equal(emailAccount("cassa1"), "cassa1@negozio.lan");
-    assert.equal(emailAccount("Mario.Rossi@Esempio.it"), "Mario.Rossi@Esempio.it", "email completa: com'è");
-    assert.equal(emailAccount(""), "");
+test("si entra con nome e PIN, come in gestione", async () => {
+    const dati = new Map([["mdr.server", "http://s:8000"], ["mdr.apikey", "k"]]);
+    const s = new Server({ getItem: (k) => dati.get(k) ?? null, setItem: (k, v) => dati.set(k, v), removeItem: (k) => dati.delete(k) });
+    const vero = globalThis.fetch;
+    let chiesto;
+    globalThis.fetch = async (url, o) => {
+        chiesto = [url, JSON.parse(o.body)];
+        return new Response(JSON.stringify({ access_token: "a", refresh_token: "r", user: { id: "u" } }));
+    };
+    try { await s.accedi(" Mario ", "1234"); } finally { globalThis.fetch = vero; }
+    assert.deepEqual(chiesto, ["http://s:8000/auth/v1/token?grant_type=pin", { nome: "Mario", pin: "1234" }]);
+    assert.equal(s.utente, "u");
 });
-import { filtraArticoli } from "../www/archivio.js";
 
 test("ricerca nell'archivio del palmare (senza rete)", () => {
     const articoli = [

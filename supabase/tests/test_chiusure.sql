@@ -67,6 +67,28 @@ do $$ begin
              where rt_matricola = 'ZTEST01' and rt_azzeramento = 6 and aliquota_bp = 2200) = 500, 'differenza per aliquota';
 end $$;
 
+-- Scontrino della chiusura 5 annullato il giorno dopo: conta nella giornata nuova (azzeramento 7)
+select registra_vendita('{"id": "00000000-0000-0000-0003-000000000504", "terminale_id": "CASSA-Z1",
+    "operatore_id": "00000000-0000-0000-0003-0000000000b1", "data_ora": "2026-10-10T09:00:00+02:00", "totale": 1500,
+    "rt_matricola": "ZTEST01", "rt_azzeramento": 7, "rt_numero": 1,
+    "righe": [{"descrizione": "Generi", "quantita": 1000, "prezzo_unitario": 1500, "totale": 1500, "aliquota_bp": 2200, "numero_reparto": 1}],
+    "pagamenti": [{"tipo": "contanti", "importo": 1500}]}');
+select annulla_vendita('00000000-0000-0000-0003-000000000501', '00000000-0000-0000-0003-0000000000b1', 7);
+select annulla_vendita('00000000-0000-0000-0003-000000000501', '00000000-0000-0000-0003-0000000000b1', 7);
+select registra_chiusura('{"id": "00000000-0000-0000-0003-0000000000e4", "terminale_id": "CASSA-Z1",
+    "operatore_id": "00000000-0000-0000-0003-0000000000b1", "rt_matricola": "ZTEST01", "rt_azzeramento": 7,
+    "data_ora": "2026-10-10T20:00:00+02:00", "totale": 500, "totale_vendite": 1500, "totale_resi": 0,
+    "totale_annulli": 1000, "numero_documenti": 1,
+    "aliquote": [{"aliquota_bp": 2200, "totale": 900}, {"aliquota_bp": 1000, "totale": -400}]}');
+do $$ begin
+    assert (select bool_and(quadra) and count(*) = 2 from v_riconciliazione_chiusure
+             where rt_matricola = 'ZTEST01' and rt_azzeramento in (5, 7)), 'annullo dopo la chiusura: non quadra';
+    assert (select (vendite_server, annulli_server) = (1500::bigint, 1000::bigint) from v_riconciliazione_chiusure
+             where rt_matricola = 'ZTEST01' and rt_azzeramento = 7), 'annulli della giornata nuova';
+    assert (select count(*) = 4 and bool_and(differenza = 0) from v_riconciliazione_chiusure_aliquote
+             where rt_matricola = 'ZTEST01' and rt_azzeramento in (5, 7)), 'aliquote dopo l''annullo';
+end $$;
+
 -- Errori
 select test.errore(format('select registra_chiusura(%L)', jsonb_set(:'chiusura'::jsonb, '{totale}', '900')), 'già registrata con dati diversi');
 select test.errore(format('select registra_chiusura(%L)', jsonb_set(:'chiusura'::jsonb, '{id}', '"00000000-0000-0000-0003-0000000000e9"')),

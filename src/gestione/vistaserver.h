@@ -2,6 +2,7 @@
 
 #include "locale/clientserver.h"
 
+#include <QDate>
 #include <QWidget>
 #include <optional>
 
@@ -19,6 +20,10 @@ public:
         : QWidget(parent), m_client(client) {}
 
     virtual void aggiorna() = 0;
+    // Anno da consultare scelto all'accesso; 0 = anno in corso, si lavora normalmente.
+    // Non rilegge i dati: dopo si chiama aggiorna().
+    virtual void impostaAnno(int /*anno*/) {}
+    virtual void giornoNuovo(const QDate& /*prima*/, const QDate& /*oggi*/) {}   // è passata la mezzanotte
 
 protected:
     ClientServer& m_client;
@@ -33,6 +38,9 @@ void cercaArticoloServer(ClientServer& client, const QString& codice, QObject* c
 void riempiCombo(ClientServer& client, QComboBox* combo, const QString& risorsa,
                  std::function<QString(const QJsonObject&)> testo, const QString& campoId = QStringLiteral("id"),
                  const QVariant& selezionato = {}, bool conVuoto = false);
+
+// Filtro "campo=gte....&campo=lt...." per un istante (timestamptz) fra due giorni compresi, ora di qui.
+QString filtroGiorni(const QString& campo, const QDate& dal, const QDate& al);
 
 // Messaggio d'errore del server in una finestra.
 void mostraErroreServer(QWidget* parent, const QString& titolo, const RispostaServer& r);

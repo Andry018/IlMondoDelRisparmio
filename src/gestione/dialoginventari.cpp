@@ -6,6 +6,7 @@
 #include "core/quantita.h"
 #include "tabellaserver.h"
 #include "vistaserver.h"
+#include "stile.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -241,8 +242,9 @@ void DialogoInventari::mostraInventario()
                              inv.value("aperto_da").toString().toHtmlEscaped());
     const QString stato = inv.value("stato").toString();
     if (stato == QLatin1String("aperto")) {
-        testo += QStringLiteral(" <span style='color:#2e7d32'>Aperto: si conta dalla gestione e dai palmari. "
-                                "Le vendite fatte dopo la conta di un articolo restano valide.</span>");
+        testo += QStringLiteral(" <span style='color:%1'>Aperto: si conta dalla gestione e dai palmari. "
+                                "Le vendite fatte dopo la conta di un articolo restano valide.</span>")
+                     .arg(coloriAttuali().successo.name());
     } else if (stato == QLatin1String("chiuso")) {
         const auto rp = inv.value("riepilogo").toObject();
         testo += QStringLiteral(" Chiuso il %1: %2 articoli rettificati, %3 azzerati, differenza %4 €.")

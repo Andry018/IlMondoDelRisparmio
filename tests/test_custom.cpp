@@ -1,11 +1,16 @@
 // Driver del registratore Custom (protocollo XML): richieste generate, lettura delle risposte,
 // ripresa dopo una risposta persa, totali della chiusura. Il registratore è finto.
 #include "fiscal/customxml.h"
+#include "locale/operazionicassa.h"
 
 #include <QFile>
+#include <QRegularExpression>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <algorithm>
 #include <functional>
 
 using namespace mdr;
@@ -99,27 +104,21 @@ private slots:
         QCOMPARE(c.pagamenti.value(TipoPagamento::Carta), 5);
         QCOMPARE(c.pagamenti.value(TipoPagamento::Bancomat), 6);
         QCOMPARE(c.pagamenti.value(TipoPagamento::Satispay), 8);   // predefinito
-        QVERIFY(c.indici.isEmpty());
         // Predefiniti: righe della tabella (520) della K3-F del negozio, senza index. 0 la K3-F lo rifiuta.
         const auto p = ConfigurazioneCustom::predefinita();
         QCOMPARE(p.testoPagamenti(), QStringLiteral("contanti=1; carta=3; bancomat=3; satispay=8; buonopasto=5; nonriscosso=6"));
-        QVERIFY(p.indici.isEmpty());
 
-        // 0 è un codice valido; "/n" aggiunge index; valori sbagliati si ignorano (resta il predefinito)
+        // paymentType 1-30 (manuale pag. 99): 0 e valori sbagliati si ignorano (resta il predefinito);
+        // un "/n" finale (index, salvato dal 16/12/2026) non esiste nel protocollo Custom e si scarta
         const auto i = ConfigurazioneCustom::daTesto(
-            QStringLiteral("contanti=0; carta=2/1; bancomat=2/2; satispay=2/0; buonopasto=x; nonriscosso=4/1/2"), {});
-        QCOMPARE(i.pagamenti.value(TipoPagamento::Contanti), 0);
+            QStringLiteral("contanti=0; carta=2/1; bancomat=31; satispay=2; buonopasto=x; nonriscosso=4"), {});
+        QCOMPARE(i.pagamenti.value(TipoPagamento::Contanti), 1);
         QCOMPARE(i.pagamenti.value(TipoPagamento::Carta), 2);
-        QCOMPARE(i.indici.value(TipoPagamento::Carta), 1);
-        QCOMPARE(i.indici.value(TipoPagamento::Bancomat), 2);
-        QVERIFY(!i.indici.contains(TipoPagamento::Satispay));
-        QVERIFY(!i.indici.contains(TipoPagamento::Contanti));
+        QCOMPARE(i.pagamenti.value(TipoPagamento::Bancomat), 3);
+        QCOMPARE(i.pagamenti.value(TipoPagamento::Satispay), 2);
         QCOMPARE(i.pagamenti.value(TipoPagamento::BuonoPasto), 5);
-        QVERIFY(!i.indici.contains(TipoPagamento::NonRiscosso));
-        QCOMPARE(i.testoPagamenti(), QStringLiteral("contanti=0; carta=2/1; bancomat=2/2; satispay=8; buonopasto=5; nonriscosso=6"));
-        const auto rilettura = ConfigurazioneCustom::daTesto(i.testoPagamenti(), {});
-        QCOMPARE(rilettura.pagamenti, i.pagamenti);
-        QCOMPARE(rilettura.indici, i.indici);
+        QCOMPARE(i.testoPagamenti(), QStringLiteral("contanti=1; carta=2; bancomat=3; satispay=2; buonopasto=5; nonriscosso=4"));
+        QCOMPARE(ConfigurazioneCustom::daTesto(i.testoPagamenti(), {}).pagamenti, i.pagamenti);
         QCOMPARE(c.aliquote.value(QStringLiteral("2200")), 1);
         QCOMPARE(c.aliquote.value(QStringLiteral("1000")), 2);
         QCOMPARE(c.aliquote.value(QStringLiteral("N4")), 7);
@@ -150,7 +149,8 @@ private slots:
                                             "amount=\"10\" department=\"3\"></printRecItemAdjustment>")));
         QVERIFY(xml.contains(QStringLiteral(
             "<printRecTotal description=\"CONTANTI\" payment=\"1000\" paymentType=\"1\"></printRecTotal>")));
-        QVERIFY(xml.indexOf(QStringLiteral("printRecTotal")) < xml.indexOf(QStringLiteral("endFiscalReceipt")));
+        QVERIFY(xml.indexOf(QStringLiteral("printRecTotal")) < xml.indexOf(QStringLiteral("<endFiscalReceiptCut></endFiscalReceiptCut>")));
+        QVERIFY(!xml.contains(QStringLiteral("<endFiscalReceipt>")));   // senza taglio la K3-F non finisce il documento
         QVERIFY(xml.trimmed().endsWith(QStringLiteral("</printerFiscalReceipt>")));
     }
 
@@ -167,6 +167,59 @@ private slots:
         // Dopo le righe, prima dei pagamenti
         QVERIFY(xml.lastIndexOf(QStringLiteral("printRecItem")) < xml.indexOf(riga));
         QVERIFY(xml.indexOf(riga) < xml.indexOf(QStringLiteral("printRecTotal")));
+    }
+
+    void scontrino_lotteria()
+    {
+        const auto conf = ConfigurazioneCustom::daTesto({}, {});
+        const auto xmlDi = [&](TipoPagamento tipo, bool cf = false) {
+            auto c = carrelloDiProva();
+            c.impostaCodiceLotteria(QStringLiteral("AB12CD34"));
+            if (cf)
+                c.impostaCodiceFiscale(QStringLiteral("RSSMRA80A01H501U"));
+            const Money manca = c.residuo();
+            if (manca > Money())
+                c.aggiungiPagamento({tipo, manca});
+            return QString::fromUtf8(xmlScontrino(c, conf));
+        };
+        Carrello carta;
+        for (const auto& r : carrelloDiProva().righe())
+            carta.aggiungiRiga(r);
+        carta.impostaCodiceLotteria(QStringLiteral("AB12CD34"));
+        carta.aggiungiPagamento({TipoPagamento::Carta, carta.totale()});
+        const QString xml = QString::fromUtf8(xmlScontrino(carta, conf));
+        const auto dove = xml.indexOf(QStringLiteral("<setLotteryCode code=\"AB12CD34\"></setLotteryCode>"));
+        QVERIFY2(dove > xml.indexOf(QStringLiteral("beginFiscalReceipt")), qPrintable(xml));
+        QVERIFY(dove < xml.indexOf(QStringLiteral("printRecItem")));
+        // In contanti, o col codice fiscale, il codice non parte
+        QVERIFY(!xmlDi(TipoPagamento::Contanti).contains(QStringLiteral("Lottery")));
+        QVERIFY(!xmlDi(TipoPagamento::Carta, true).contains(QStringLiteral("Lottery")));
+    }
+
+    // La mattina del primo giorno: fondo cassa prima di ogni vendita, archivio nuovo
+    void fondo_prima_della_prima_vendita()
+    {
+        QList<QByteArray> richieste;
+        auto trasporto = std::make_unique<TrasportoFinto>(richieste, [](const QByteArray& xml) {
+            if (xml.contains("getInfo"))
+                return ok(info(41));
+            if (xml.contains("getVatTotalsOnDemand"))
+                return ok(ultimo(7, QStringLiteral("12.00")));
+            if (xml.contains("queryPrinterStatus"))
+                return ok(risposta(QStringLiteral("<printerStatus>00000</printerStatus>")));
+            return ok(risposta(QStringLiteral("<dateTime>2026-10-13T10:15:00</dateTime><nClose>0042</nClose><fiscalDoc>0008</fiscalDoc>")));
+        });
+        StampanteCustomXml rt(std::move(trasporto), ConfigurazioneCustom::predefinita());
+        ArchivioLocale db(QStringLiteral(":memory:"));
+        QVERIFY(db.apri());
+        OperazioniCassa op(db, rt, QStringLiteral("CASSA1"));
+        QString errore;
+        QVERIFY2(op.registraMovimento(QStringLiteral("fondo"), Money::fromCents(10000), {}, &errore), qPrintable(errore));
+        const auto c = carrelloDiProva();
+        QVERIFY(op.vendi(c).ok);
+        QCOMPARE(op.riepilogo().azzeramento, 42);
+        QCOMPARE(op.riepilogo().vendite, 1);
+        QCOMPARE(op.riepilogo().fondi.cents(), 10000);
     }
 
     void reso_annullo_xml()
@@ -189,7 +242,12 @@ private slots:
         QVERIFY(!reso.contains(QStringLiteral("fiscalSerial")));
         QVERIFY(reso.contains(QStringLiteral("unitPrice=\"350\"")));
         QVERIFY(reso.contains(QStringLiteral("payment=\"350\" paymentType=\"1\"")));
-        QVERIFY(reso.contains(QStringLiteral("<endFiscalReceipt></endFiscalReceipt>")));
+        QVERIFY(reso.contains(QStringLiteral("<endFiscalReceiptCut></endFiscalReceiptCut>")));
+        // Rimborso sulla carta: il documento lo dice
+        auto conCarta = c;
+        conCarta.aggiungiPagamento({TipoPagamento::Carta, conCarta.totale()});
+        QVERIFY(QString::fromUtf8(xmlReso(conCarta, proprio, QStringLiteral("STMTE000123"), conf, false))
+                    .contains(QStringLiteral("payment=\"350\" paymentType=\"3\"")));
 
         // Documento di un altro registratore: matricola indicata.
         auto altro = proprio;
@@ -198,7 +256,7 @@ private slots:
         QVERIFY2(annullo.contains(QStringLiteral("<beginRtDocAnnulment docRefZ=\"0041\" docRefNumber=\"0007\" "
                                                  "docDate=\"091026\" fiscalSerial=\"STMTE999999\">")),
                  qPrintable(annullo));
-        QVERIFY(annullo.contains(QStringLiteral("<endFiscalReceipt></endFiscalReceipt>")));
+        QVERIFY(annullo.contains(QStringLiteral("<endFiscalReceiptCut></endFiscalReceiptCut>")));
     }
 
     void ristampa()
@@ -214,7 +272,7 @@ private slots:
         QVERIFY(richieste[0].contains("printDuplicateReceipt"));
     }
 
-    void pagamento_con_index()
+    void pagamento_senza_index()
     {
         Carrello c;
         c.aggiungiRiga({QUuid::createUuid(), QStringLiteral("Pane"), QStringLiteral("1"), {2200, {}}, Quantita::pezzi(1),
@@ -224,10 +282,40 @@ private slots:
         QVERIFY2(senza.contains(QStringLiteral(
                      "<printRecTotal description=\"CARTA\" payment=\"350\" paymentType=\"3\"></printRecTotal>")),
                  qPrintable(senza));
-        const QString con = QString::fromUtf8(xmlScontrino(c, ConfigurazioneCustom::daTesto(QStringLiteral("carta=2/1"), {})));
-        QVERIFY2(con.contains(QStringLiteral(
-                     "<printRecTotal description=\"CARTA\" payment=\"350\" paymentType=\"2\" index=\"1\"></printRecTotal>")),
-                 qPrintable(con));
+        // Impostazioni salvate con l'index: si manda solo paymentType (index non esiste nel protocollo)
+        const QString vecchia = QString::fromUtf8(xmlScontrino(c, ConfigurazioneCustom::daTesto(QStringLiteral("carta=8/1"), {})));
+        QVERIFY2(vecchia.contains(QStringLiteral(
+                     "<printRecTotal description=\"CARTA\" payment=\"350\" paymentType=\"8\"></printRecTotal>")),
+                 qPrintable(vecchia));
+        QVERIFY(!vecchia.contains(QStringLiteral("index")));
+    }
+
+    void esenzioni_iva()
+    {
+        // responseBuf di getVatRate: VATIDX(2) VALUE(4) EXCODE(1) PROGFLAG(1) DESC(25)
+        const auto senza = rigaIvaDaBuffer(QStringLiteral("04000001                         "));
+        QVERIFY(senza.has_value());
+        QCOMPARE(senza->codice, 4);
+        QCOMPARE(senza->aliquota, 0);
+        QVERIFY(!senza->haEsenzione());
+        QVERIFY(senza->programmabile);
+        const auto con = rigaIvaDaBuffer(QStringLiteral("04000041ESENTE ART.10"));
+        QVERIFY(con.has_value() && con->haEsenzione());
+        QCOMPARE(con->esenzione, QStringLiteral("4"));
+        QCOMPARE(con->descrizione, QStringLiteral("ESENTE ART.10"));
+        QCOMPARE(descriviEsenzione(*con), QStringLiteral("Aliquota 4 (0%): esenzione 4 — ESENTE ART.10"));
+        QVERIFY(!rigaIvaDaBuffer(QStringLiteral("04")).has_value());
+        QVERIFY(!rigaIvaDaBuffer(QStringLiteral("xx000001")).has_value());
+
+        const auto r22 = rigaIvaDaBuffer(QStringLiteral("01220001"));
+        QCOMPARE(controllaEsenzioni({*r22, *con}).size(), 0);
+        const auto avvisi = controllaEsenzioni({*r22, *senza});
+        QCOMPARE(avvisi.size(), 1);
+        QVERIFY(avvisi.first().startsWith(QStringLiteral("Aliquota 4 (0%) senza natura")));
+
+        // Codici a 0% da leggere: i primi 5 e quelli impostati in cassa
+        const QMap<int, int> prog{{1, 2200}, {4, 0}, {5, 500}, {6, 0}, {9, 0}};
+        QCOMPARE(codiciAZero(prog, ConfigurazioneCustom::daTesto({}, QStringLiteral("N4=9"))), (QList<int>{4, 9}));
     }
 
     void controllo_aliquote()
@@ -270,8 +358,9 @@ private slots:
     void non_fiscale()
     {
         const QString xml = QString::fromUtf8(xmlNonFiscale({QStringLiteral("PROVA"), QStringLiteral("Caffè & latte")}));
-        QVERIFY2(xml.contains("<printerNonFiscal>") && xml.contains("<beginNonFiscal></beginNonFiscal>")
-                     && xml.contains("<endNonFiscal></endNonFiscal>"),
+        // printerNotFiscal: alla K3-F vera "printerNonFiscal" risulta un comando sconosciuto (9/12/2026)
+        QVERIFY2(xml.contains("<printerNotFiscal>") && xml.contains("<beginNotFiscal></beginNotFiscal>")
+                     && xml.contains("<endNotFiscal></endNotFiscal>"),
                  qPrintable(xml));
         QVERIFY2(xml.contains("<printNormal font=\"1\" data=\"PROVA\">"), qPrintable(xml));
         QVERIFY2(xml.contains("data=\"Caffe &amp; latte\""), qPrintable(xml));   // senza accenti
@@ -286,7 +375,7 @@ private slots:
         // Rifiutata: il documento rimasto aperto si chiude con resetPrinter, e l'errore è leggibile.
         QList<QByteArray> rifiutate;
         StampanteCustomXml rt2(std::make_unique<TrasportoFinto>(rifiutate, [](const QByteArray& x) {
-                                   return ok(x.contains("printerNonFiscal") ? risposta({}, false, 16) : risposta({}));
+                                   return ok(x.contains("printerNotFiscal") ? risposta({}, false, 16) : risposta({}));
                                }),
                                ConfigurazioneCustom::predefinita(), QStringLiteral("STMTE000123"));
         const auto e = rt2.stampaNonFiscale({QStringLiteral("PROVA")});
@@ -406,7 +495,7 @@ private slots:
         const auto e = rt.emettiDocumentoCommerciale(carrelloDiProva());
         QVERIFY(!e.ok);
         QVERIFY2(e.errore.contains(QStringLiteral("non è stato emesso")), qPrintable(e.errore));
-        QVERIFY(richieste.last().contains("resetPrinter"));
+        QVERIFY(std::any_of(richieste.cbegin(), richieste.cend(), [](const QByteArray& r) { return r.contains("resetPrinter"); }));
     }
 
     // Risposta persa e registratore che per un momento non risponde nemmeno alla lettura
@@ -627,6 +716,46 @@ private slots:
         QVERIFY(richieste[2].contains("printZReport"));
     }
 
+    // Annullo e chiusura con la risposta persa: si chiede al registratore se sono usciti
+    void annullo_e_chiusura_con_risposta_persa()
+    {
+        for (const bool uscito : {true, false}) {
+            QList<QByteArray> richieste;
+            bool fatto = false;
+            RispostaTrasporto persa;
+            persa.forseEseguita = true;
+            persa.errore = QStringLiteral("rete caduta");
+            auto trasporto = std::make_unique<TrasportoFinto>(richieste, [&](const QByteArray& xml) {
+                if (xml.contains("getInfo"))
+                    return ok(info(fatto && uscito ? 42 : 41));
+                if (xml.contains("checkOnly"))
+                    return ok(risposta(fatto && uscito ? QStringLiteral("<responseBuf>2</responseBuf>")
+                                                       : QStringLiteral("<responseBuf>1</responseBuf>")));
+                if (xml.contains("beginRtDocAnnulment") || xml.contains("printZReport")) {
+                    fatto = true;
+                    return persa;
+                }
+                return ok(risposta({}));
+            });
+            StampanteCustomXml rt(std::move(trasporto), ConfigurazioneCustom::predefinita());
+            rt.impostaPausaRiprova(0);
+            QVERIFY(rt.leggiInformazioni());
+            const RiferimentoDocumento rif{rt.matricola(), QDate(2026, 10, 9), 42, 7};
+            const auto a = rt.annullo(rif);
+            QCOMPARE(a.ok, uscito);
+            QCOMPARE(a.incerto, !uscito);
+            fatto = false;
+            const auto z = rt.chiusuraGiornaliera();
+            QCOMPARE(z.ok, uscito);
+            if (uscito)
+                QCOMPARE(z.numeroAzzeramento, 42);
+            int inviate = 0;   // mai due volte
+            for (const auto& r : richieste)
+                inviate += r.contains("printZReport") || (r.contains("beginRtDocAnnulment") && !r.contains("checkOnly"));
+            QCOMPARE(inviate, 2);
+        }
+    }
+
     void registro_e_addestramento()
     {
         QTemporaryDir dir;
@@ -670,6 +799,345 @@ private slots:
         QVERIFY(testo.contains(QStringLiteral("<simulation>NO</simulation>")));
     }
 
+    // Controllo preventivo (dry-run): errori = scontrini che il registratore vero rifiuterebbe.
+    void validazione_preventiva()
+    {
+        const auto conf = ConfigurazioneCustom::predefinita();
+        const auto buono = validaScontrinoCustom(carrelloDiProva(), conf);
+        QVERIFY2(buono.ok(), qPrintable(buono.errori.join('\n')));
+        // "Caffè & latte": l'accento si perde sullo scontrino
+        QVERIFY(buono.avvisi.join(' ').contains(QStringLiteral("Caffe & latte")));
+
+        Carrello c;
+        RigaCarrello lunga{QUuid::createUuid(), QStringLiteral("Detersivo lavatrice concentrato 3 litri"),
+                           QStringLiteral("1"), {2200, {}}, Quantita::pezzi(1), Money::fromCents(500), {}};
+        RigaCarrello reparto{QUuid::createUuid(), QStringLiteral("Pasta"), QStringLiteral("150"), {400, {}},
+                             Quantita::pezzi(1), Money::fromCents(100), {}};
+        RigaCarrello iva{QUuid::createUuid(), QStringLiteral("Strano"), QStringLiteral("1"), {700, {}},
+                         Quantita::pezzi(1), Money::fromCents(100), {}};
+        RigaCarrello esente{QUuid::createUuid(), QStringLiteral("Esente senza natura"), QStringLiteral("4"), {0, {}},
+                            Quantita::pezzi(1), Money::fromCents(100), {}};
+        for (const auto& r : {lunga, reparto, iva, esente})
+            c.aggiungiRiga(r);
+        c.aggiungiPagamento({TipoPagamento::Carta, Money::fromCents(10000)});   // resto su carta
+        c.impostaCodiceFiscale(QStringLiteral("ABC"));
+        const auto v = validaScontrinoCustom(c, conf);
+        const QString errori = v.errori.join('\n');
+        QVERIFY(!v.ok());
+        QVERIFY2(errori.contains(QStringLiteral("reparto \"150\"")), qPrintable(errori));
+        QVERIFY2(errori.contains(QStringLiteral("aliquota IVA 7%")), qPrintable(errori));
+        QVERIFY2(errori.contains(QStringLiteral("\"Esente senza natura\": aliquota IVA 0%")), qPrintable(errori));
+        QVERIFY2(errori.contains(QStringLiteral("resto si dà solo in contanti")), qPrintable(errori));
+        QVERIFY2(errori.contains(QStringLiteral("\"ABC\" non valido")), qPrintable(errori));
+        QVERIFY(v.avvisi.join(' ').contains(QStringLiteral("tagliata a 22 caratteri: \"Detersivo lavatrice co\"")));
+
+        Carrello poco = carrelloDiProva();
+        poco.aggiungiPagamento({TipoPagamento::Contanti, Money::fromCents(-5)});
+        QVERIFY(!validaScontrinoCustom(poco, conf).ok());
+    }
+
+    void prova_stampa()
+    {
+        const QString xml = QString::fromUtf8(xmlProvaStampa(QDateTime(QDate(2026, 12, 11), QTime(10, 5))));
+        QVERIFY2(xml.contains(QStringLiteral("<printerNotFiscal>")), qPrintable(xml));
+        QVERIFY(xml.contains(QStringLiteral("PROVA STAMPA - NON FISCALE")));
+        QVERIFY(xml.contains(QStringLiteral("11/12/2026 10:05")));
+        QVERIFY(!xml.contains(QStringLiteral("printNotFiscalHeader")));
+
+        // Stampa eseguita
+        QList<QByteArray> richieste;
+        StampanteCustomXml buona(std::make_unique<TrasportoFinto>(richieste, [](const QByteArray&) {
+                                     return ok(risposta(QStringLiteral("<lastCommand>endNotFiscal</lastCommand>")));
+                                 }),
+                                 ConfigurazioneCustom::predefinita());
+        const auto si = buona.provaStampa();
+        QVERIFY2(si.ok, qPrintable(si.errore));
+        QCOMPARE(richieste.size(), 1);
+
+        // Il registratore risponde alle letture ma la stampa resta senza risposta (modo FPU RS232)
+        richieste.clear();
+        StampanteCustomXml bloccata(std::make_unique<TrasportoFinto>(richieste, [](const QByteArray& x) {
+                                        if (x.contains("printerNotFiscal")) {
+                                            RispostaTrasporto r;
+                                            r.forseEseguita = true;
+                                            r.errore = QStringLiteral("nessuna risposta entro 30 secondi");
+                                            return r;
+                                        }
+                                        return ok(risposta(QStringLiteral("<printerStatus>00000</printerStatus>")));
+                                    }),
+                                    ConfigurazioneCustom::predefinita());
+        const auto no = bloccata.provaStampa();
+        QVERIFY(!no.ok);
+        QVERIFY2(no.errore.contains(QStringLiteral("FPU RS232")), qPrintable(no.errore));
+        QCOMPARE(richieste.size(), 2);
+        QVERIFY(richieste[1].contains("queryPrinterStatus"));
+
+        // Registratore spento: niente diagnosi FPU
+        richieste.clear();
+        StampanteCustomXml spenta(std::make_unique<TrasportoFinto>(richieste, [](const QByteArray&) {
+                                      RispostaTrasporto r;
+                                      r.forseEseguita = true;
+                                      r.errore = QStringLiteral("nessuna risposta");
+                                      return r;
+                                  }),
+                                  ConfigurazioneCustom::predefinita());
+        const auto spento = spenta.provaStampa();
+        QVERIFY(!spento.ok);
+        QVERIFY(!spento.errore.contains(QStringLiteral("FPU")));
+        QVERIFY(spento.errore.contains(QStringLiteral("non raggiungibile")));
+    }
+
+    void simulazione_xml()
+    {
+        auto c = carrelloDiProva();
+        c.impostaCodiceFiscale(QStringLiteral("RSSMRA80A01H501U"));
+        const QDateTime quando(QDate(2026, 12, 1), QTime(18, 30));
+        const QString xml = QString::fromUtf8(xmlScontrinoSimulato(c, ConfigurazioneCustom::predefinita(), quando));
+        QVERIFY2(xml.contains(QStringLiteral("<printerNotFiscal>")), qPrintable(xml));
+        QVERIFY(xml.contains(QStringLiteral("<beginNotFiscal></beginNotFiscal>")));
+        QVERIFY(xml.contains(QStringLiteral("<printNotFiscalHeader></printNotFiscalHeader>")));
+        QVERIFY(xml.indexOf(QStringLiteral("endNotFiscal")) > xml.lastIndexOf(QStringLiteral("printNormal")));
+        QVERIFY(xml.trimmed().endsWith(QStringLiteral("</printerNotFiscal>")));
+        // Niente comandi fiscali
+        for (const auto* fiscale : {"printerFiscalReceipt", "printRecItem", "printRecTotal", "beginFiscalReceipt", "fixedLines"})
+            QVERIFY2(!xml.contains(QLatin1String(fiscale)), fiscale);
+        QCOMPARE(xml.count(QStringLiteral("*** SIMULAZIONE - NON FISCALE ***")), 2);
+
+        const auto righe = righeSimulazione(c, ConfigurazioneCustom::predefinita(), quando);
+        for (const auto& r : righe)
+            QVERIFY2(r.size() <= kColonneCarta80, qPrintable(r));
+        const QString testo = righe.join('\n');
+        QVERIFY2(testo.contains(QStringLiteral("Pane                   R1 22%")), qPrintable(testo));
+        QVERIFY(testo.contains(QStringLiteral("  3 x 1,20")));
+        QVERIFY(testo.contains(QStringLiteral("Caffe & latte")));
+        QVERIFY(testo.contains(QStringLiteral("  0,350 x 2,00")));
+        QVERIFY(testo.contains(QStringLiteral("  SCONTO")));
+        QVERIFY(testo.contains(QStringLiteral("-0,10")));
+        QVERIFY(testo.contains(QStringLiteral("01/12/2026 18:30")));
+        QVERIFY(testo.contains(QStringLiteral("C.F./P.IVA CLIENTE: RSSMRA80A01H501U")));
+        QVERIFY(testo.contains(QStringLiteral("NON VALIDO AI FINI FISCALI")));
+        // Importi allineati a destra a 42 colonne
+        const auto totale = std::find_if(righe.cbegin(), righe.cend(), [](const QString& r) { return r.startsWith("TOTALE EURO"); });
+        QVERIFY(totale != righe.cend());
+        QCOMPARE(totale->size(), kColonneCarta80);
+        QVERIFY(totale->endsWith(QStringLiteral("7,70")));
+        QVERIFY(testo.contains(QRegularExpression(QStringLiteral("RESTO +2,30"))));
+    }
+
+    // In prova: solo il documento non fiscale; resi, annulli e chiusura Z non partono nemmeno.
+    void modalita_prova()
+    {
+        QTemporaryDir dir;
+        QList<QByteArray> richieste;
+        auto registro = std::make_unique<TrasportoConRegistro>(
+            std::make_unique<TrasportoFinto>(richieste, [](const QByteArray&) {
+                return ok(risposta(QStringLiteral("<lastCommand>endNotFiscal</lastCommand>")));
+            }),
+            dir.path());
+        const QString fileRegistro = registro->fileDiOggi();
+        StampanteCustomXml rt(std::move(registro), ConfigurazioneCustom::predefinita());
+        QVERIFY(!rt.modalitaProva());
+        rt.impostaModalitaProva(true);
+        QVERIFY(rt.modalitaProva());
+
+        const auto e = rt.emettiDocumentoCommerciale(carrelloDiProva());
+        QVERIFY2(e.ok, qPrintable(e.errore));
+        QCOMPARE(e.numeroDocumento, 0);
+        QVERIFY(!e.avvisi.isEmpty());   // l'accento di "Caffè"
+        QCOMPARE(richieste.size(), 1);  // niente getInfo né lettura dell'ultimo documento
+        QVERIFY(richieste[0].contains("<printerNotFiscal>"));
+        QVERIFY(!richieste[0].contains("printerFiscalReceipt"));
+
+        const RiferimentoDocumento rif{QStringLiteral("STMTE000123"), QDate::currentDate(), 42, 8};
+        Carrello reso;
+        reso.aggiungiRiga(carrelloDiProva().righe().first());
+        for (const auto& rifiutato : {rt.reso(reso, rif), rt.annullo(rif), rt.chiusuraGiornaliera()}) {
+            QVERIFY(!rifiutato.ok);
+            QVERIFY2(rifiutato.errore.contains(QStringLiteral("Modalità prova")), qPrintable(rifiutato.errore));
+        }
+        QCOMPARE(richieste.size(), 1);   // nessun documento fiscale mandato
+
+        // Scontrino che il registratore rifiuterebbe: non si stampa nemmeno la simulazione
+        Carrello sbagliato = carrelloDiProva();
+        sbagliato.impostaCodiceFiscale(QStringLiteral("XYZ"));
+        const auto no = rt.emettiDocumentoCommerciale(sbagliato);
+        QVERIFY(!no.ok);
+        QVERIFY2(no.errore.contains(QStringLiteral("sarebbe rifiutato")), qPrintable(no.errore));
+        QCOMPARE(richieste.size(), 1);
+
+        // Registro: controllo, scontrino fiscale equivalente (non inviato), richiesta e risposta
+        QFile f(fileRegistro);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString testo = QString::fromUtf8(f.readAll());
+        QVERIFY(testo.contains(QStringLiteral("SIMULAZIONE NON FISCALE - controllo preventivo: 0 errori")));
+        QVERIFY(testo.contains(QStringLiteral("scontrino fiscale equivalente (NON inviato)")));
+        QVERIFY(testo.contains(QStringLiteral("---- richiesta")));
+        QVERIFY(testo.contains(QStringLiteral("<printerNotFiscal>")));
+        QVERIFY(testo.contains(QStringLiteral("<lastCommand>endNotFiscal</lastCommand>")));
+        QVERIFY(testo.contains(QStringLiteral("SIMULAZIONE stampata")));
+        QVERIFY(testo.contains(QStringLiteral("ERRORE: Codice fiscale")));
+        QVERIFY(testo.contains(QStringLiteral("la chiusura Z rifiutato")));
+    }
+
+    void modalita_prova_rifiutata_dal_registratore()
+    {
+        QList<QByteArray> richieste;
+        auto trasporto = std::make_unique<TrasportoFinto>(richieste, [](const QByteArray& xml) {
+            if (xml.contains("resetPrinter"))
+                return ok(risposta({}));
+            return ok(risposta({}, false, 9));
+        });
+        StampanteCustomXml rt(std::move(trasporto), ConfigurazioneCustom::predefinita());
+        rt.impostaModalitaProva(true);
+        const auto e = rt.emettiDocumentoCommerciale(carrelloDiProva());
+        QVERIFY(!e.ok);
+        QVERIFY2(e.errore.startsWith(QStringLiteral("SIMULAZIONE non stampata")), qPrintable(e.errore));
+        QCOMPARE(richieste.size(), 2);   // documento non fiscale rifiutato, poi chiuso con resetPrinter
+        QVERIFY(richieste.last().contains("resetPrinter"));
+    }
+
+    // Utente e password del servizio XML: intestazione Basic a ogni POST; 401 dà un messaggio chiaro.
+    void autenticazione_http()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QByteArray ricevuta;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto* s = server.nextPendingConnection();
+            QObject::connect(s, &QTcpSocket::readyRead, s, [&, s] {
+                ricevuta += s->readAll();
+                const int fine = ricevuta.indexOf("\r\n\r\n");
+                if (fine < 0)
+                    return;
+                const auto m = QRegularExpression(QStringLiteral("Content-Length: *(\\d+)"),
+                                                  QRegularExpression::CaseInsensitiveOption)
+                                   .match(QString::fromLatin1(ricevuta.left(fine)));
+                if (ricevuta.size() < fine + 4 + m.captured(1).toInt())
+                    return;
+                // Qt scrive i nomi delle intestazioni in minuscolo
+                const bool ok = ricevuta.toLower().contains(
+                    "authorization: basic " + QByteArray("STMTE000123:STMTE000123").toBase64().toLower());
+                const QByteArray corpo = ok ? risposta({}) : QByteArray();
+                s->write((ok ? QByteArray("HTTP/1.1 200 OK\r\n") : QByteArray("HTTP/1.1 401 Unauthorized\r\n"))
+                         + "Content-Type: text/xml\r\nConnection: close\r\nContent-Length: "
+                         + QByteArray::number(corpo.size()) + "\r\n\r\n" + corpo);
+                s->disconnectFromHost();
+            });
+        });
+        const QString indirizzo = QStringLiteral("127.0.0.1:%1").arg(server.serverPort());
+
+        TrasportoHttpCustom senza(indirizzo);
+        ricevuta.clear();
+        auto r = senza.invia("<printerCommand><queryPrinterStatus/></printerCommand>", 5000);
+        QVERIFY(!r.ricevuta);
+        QVERIFY(!r.forseEseguita);
+        QVERIFY2(r.errore.contains(QStringLiteral("utente e password")), qPrintable(r.errore));
+
+        TrasportoHttpCustom sbagliata(indirizzo, QStringLiteral("STMTE000123"), QStringLiteral("altra"));
+        ricevuta.clear();
+        r = sbagliata.invia("<printerCommand><queryPrinterStatus/></printerCommand>", 5000);
+        QVERIFY(!r.ricevuta);
+        QVERIFY2(r.errore.contains(QStringLiteral("non accettati")), qPrintable(r.errore));
+
+        TrasportoHttpCustom giusta(indirizzo, QStringLiteral("STMTE000123"), QStringLiteral("STMTE000123"));
+        ricevuta.clear();
+        r = giusta.invia("<printerCommand><queryPrinterStatus/></printerCommand>", 5000);
+        QVERIFY2(r.ricevuta, qPrintable(r.errore));
+        QVERIFY(r.corpo.contains("success=\"true\""));
+
+        // Password corretta nelle Impostazioni: vale subito, senza riavviare
+        sbagliata.impostaAccesso(QStringLiteral("STMTE000123"), QStringLiteral("STMTE000123"));
+        ricevuta.clear();
+        QVERIFY(sbagliata.invia("<printerCommand><queryPrinterStatus/></printerCommand>", 5000).ricevuta);
+    }
+
+    // Registro della K3-F del 24/12/2026: dopo la fine lo scontrino resta aperto (receiptStep 5, senza
+    // fiscalDoc), l'ultimo documento è ancora quello di prima e un'altra apertura è rifiutata con 5
+    // finché resetPrinter non lo chiude.
+    void documento_rimasto_aperto()
+    {
+        QList<QByteArray> richieste;
+        int numero = 29, emessi = 0;
+        bool aperto = true;   // lasciato aperto da qualcun altro
+        bool perdi = false;
+        const auto fine = [](const char* comando, int passo) {
+            return QStringLiteral("<lastCommand>%1</lastCommand><dateTime>2026-12-24T18:13:17</dateTime>"
+                                  "<fpStatus>%2</fpStatus><receiptStep>%3</receiptStep>")
+                .arg(QLatin1String(comando), passo ? QStringLiteral("100") : QStringLiteral("000")).arg(passo);
+        };
+        auto trasporto = std::make_unique<TrasportoFinto>(richieste, [&](const QByteArray& xml) {
+            if (xml.contains("getInfo"))
+                return ok(info(109));
+            if (xml.contains("getVatTotalsOnDemand"))
+                return ok(ultimo(numero, numero == 29 ? QStringLiteral("16.90") : QStringLiteral("7.70")));
+            if (xml.contains("resetPrinter")) {
+                if (aperto)
+                    ++numero;
+                aperto = false;
+                return ok(risposta(QStringLiteral("<responseBuf>ERR05</responseBuf>") + fine("resetPrinter", 0)));
+            }
+            const bool annullo = xml.contains("beginRtDocAnnulment");
+            if (aperto)
+                return ok(risposta(fine(annullo ? "beginRtDocAnnulment" : "beginFiscalReceipt", 5), false, 5));
+            if (annullo)
+                return ok(risposta(QStringLiteral("<responseBuf>0</responseBuf>")));
+            aperto = true;
+            ++emessi;
+            if (perdi) {
+                RispostaTrasporto persa;
+                persa.forseEseguita = true;
+                persa.errore = QStringLiteral("nessuna risposta");
+                return persa;
+            }
+            return ok(risposta(fine("endFiscalReceipt", 5)));
+        });
+        StampanteCustomXml rt(std::move(trasporto), ConfigurazioneCustom::predefinita());
+        rt.impostaPausaRiprova(0);
+
+        auto e = rt.emettiDocumentoCommerciale(carrelloDiProva());
+        QVERIFY2(e.ok, qPrintable(e.errore));
+        QCOMPARE(emessi, 1);
+        QCOMPARE(e.numeroDocumento, 31);   // il 30 è quello rimasto aperto prima
+        QVERIFY(e.avvisi.isEmpty());
+
+        e = rt.emettiDocumentoCommerciale(carrelloDiProva());
+        QVERIFY2(e.ok, qPrintable(e.errore));
+        QCOMPARE(emessi, 2);
+        QCOMPARE(e.numeroDocumento, 32);
+
+        // Risposta persa con lo scontrino in sospeso: chiuderlo lo fa uscire, non si dice "non emesso"
+        perdi = true;
+        e = rt.emettiDocumentoCommerciale(carrelloDiProva());
+        QVERIFY2(e.ok, qPrintable(e.errore));
+        QCOMPARE(emessi, 3);
+        QCOMPARE(e.numeroDocumento, 33);
+
+        // Anche il controllo dell'annullo chiude prima quello rimasto aperto
+        aperto = true;
+        e = rt.annullo({QStringLiteral("STMTE000123"), QDate(2026, 12, 24), 110, 32});
+        QVERIFY(!e.ok);
+        QVERIFY2(e.errore.contains(QStringLiteral("non trovato")), qPrintable(e.errore));
+        QVERIFY(!aperto);
+    }
+
+    // Il registratore non dà il numero e l'ultimo documento è quello di prima: non si salva il numero sbagliato
+    void numero_non_ricevuto()
+    {
+        QList<QByteArray> richieste;
+        auto trasporto = std::make_unique<TrasportoFinto>(richieste, [](const QByteArray& xml) {
+            if (xml.contains("getInfo"))
+                return ok(info(109));
+            if (xml.contains("getVatTotalsOnDemand"))
+                return ok(ultimo(30, QStringLiteral("7.70")));
+            return ok(risposta(QStringLiteral("<receiptStep>0</receiptStep>")));
+        });
+        StampanteCustomXml rt(std::move(trasporto), ConfigurazioneCustom::predefinita());
+        const auto e = rt.emettiDocumentoCommerciale(carrelloDiProva());
+        QVERIFY(e.ok);
+        QCOMPARE(e.numeroDocumento, 0);
+        QCOMPARE(e.avvisi.size(), 1);
+    }
+
     // Con il registratore finto acceso (strumenti/rt-finto/rt_finto.py) e MDR_RT_FINTO=127.0.0.1:8099:
     // vendita, reso, annullo e chiusura passando dall'HTTP vero.
     void rete_finta()
@@ -682,6 +1150,15 @@ private slots:
         QString errore;
         QVERIFY2(rt.leggiInformazioni(&errore), qPrintable(errore));
         QVERIFY(rt.stato().ok);
+
+        // Modalità prova: documento non fiscale su HTTP, nessun documento fiscale in più
+        {
+            StampanteCustomXml prova(std::make_unique<TrasportoHttpCustom>(indirizzo), conf);
+            prova.impostaModalitaProva(true);
+            const auto simulata = prova.emettiDocumentoCommerciale(carrelloDiProva());
+            QVERIFY2(simulata.ok, qPrintable(simulata.errore));
+            QCOMPARE(simulata.numeroDocumento, 0);
+        }
 
         const auto vendita = rt.emettiDocumentoCommerciale(carrelloDiProva());
         QVERIFY2(vendita.ok, qPrintable(vendita.errore));

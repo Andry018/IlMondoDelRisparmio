@@ -29,6 +29,7 @@ endfunction()
 if(TARGET mdr_cassa)
     mdr_test_vista(test_cassa mdr_cassa)
     mdr_test_vista(test_cassa_server mdr_cassa)   # contro il server di sviluppo, se acceso
+    mdr_test_vista(test_giornata mdr_cassa)       # server di sviluppo e registratore finto, se accesi
 endif()
 if(TARGET mdr_cassa AND TARGET mdr_gestione)
     # Cassa e gestione contro un server con i dati veri (si salta senza MDR_PROVA_SERVER).

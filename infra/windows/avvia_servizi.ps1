@@ -67,6 +67,8 @@ function Aspetta-Database {
 
 function Avvia-Postgrest {
     if (Processo "postgrest") { return }
+    # postgrest.exe usa libpq.dll, che sta nella cartella bin di PostgreSQL
+    $env:PATH = $conf["MDR_PGBIN"] + ";" + $env:PATH
     Start-Process (Join-Path $bin "postgrest.exe") -ArgumentList "`"$cfg\postgrest.conf`"" -WindowStyle Hidden `
         -RedirectStandardOutput "$log\postgrest.log" -RedirectStandardError "$log\postgrest.err" | Out-Null
     Scrivi-Log $conf "servizi" "PostgREST avviato"
@@ -78,6 +80,7 @@ function Avvia-Caddy {
     $env:MDR_PORTA = $conf["MDR_PORTA"]
     $env:MDR_POSTGREST = "127.0.0.1:" + $conf["MDR_PORTA_POSTGREST"]
     $env:MDR_ANON_KEY = $conf["MDR_ANON_KEY"]
+    $env:MDR_VERSIONE = $conf["MDR_VERSIONE"]
     $env:MDR_LOG = (Join-Path $log "caddy.log").Replace('\', '/')
     Start-Process (Join-Path $bin "caddy.exe") -ArgumentList "run", "--config", "`"$cfg\Caddyfile`"", "--adapter", "caddyfile" `
         -WindowStyle Hidden -RedirectStandardOutput "$log\caddy.out" -RedirectStandardError "$log\caddy.err" | Out-Null

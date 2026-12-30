@@ -3,11 +3,17 @@
 -- scrive direttamente nelle tabelle, senza RLS. Tutto in una transazione: o entra tutto o niente.
 -- Si può rilanciare: articoli, clienti e fornitori si aggiornano per codice, i barcode per barcode,
 -- le giacenze vengono portate al valore del file, le vendite già presenti non si duplicano.
+-- Con -v solo_storico=true entrano solo le vendite: articoli, prezzi, giacenze, clienti e reparti
+-- restano quelli del gestionale (per aggiungere gli anni vecchi quando il negozio lavora gia' con MDR).
 -- Con -v prova=true fa tutto e alla fine annulla (per vedere i conteggi senza toccare i dati).
 \set ON_ERROR_STOP on
 \if :{?prova}
 \else
     \set prova false
+\endif
+\if :{?solo_storico}
+\else
+    \set solo_storico false
 \endif
 
 begin;
@@ -68,6 +74,9 @@ create temp table s_pagamenti (id_esterno text, progressivo text, tipo text, imp
 \copy s_righe from 'vendite_righe.csv' with (format csv, header true, delimiter ';', encoding 'UTF8')
 \copy s_pagamenti from 'vendite_pagamenti.csv' with (format csv, header true, delimiter ';', encoding 'UTF8')
 
+\if :solo_storico
+create temp table s_art (codice text);   -- vuota: serve solo al riepilogo
+\else
 -- --- Aliquote e reparti --------------------------------------------------------------------------
 -- Aliquote usate (articoli e storico); a 0% senza natura si assume N4 (esente).
 create temp table s_aliquote as
@@ -225,6 +234,8 @@ select x.articolo_id, 'rettifica_inventario', x.differenza, 'Giacenza iniziale d
                  on g.codice = s.codice
           left join giacenze gc on gc.articolo_id = a.id) x
  where x.differenza <> 0;
+
+\endif
 
 -- --- Storico vendite -------------------------------------------------------------------------
 insert into terminali (id, descrizione, attivo)

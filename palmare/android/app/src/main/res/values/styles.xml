@@ -8,7 +8,7 @@
         <item name="colorAccent">@color/colorAccent</item>
     </style>
 
-    <!-- App in esecuzione: barre di sistema nel blu del palmare (le icone chiare le imposta
+    <!-- App in esecuzione: barre di sistema nel verde del palmare (le icone chiare le imposta
          SystemBars in capacitor.config.json). -->
     <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="windowActionBar">false</item>

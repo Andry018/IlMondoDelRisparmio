@@ -1,9 +1,11 @@
 // Prova di mdr-cassa contro il server di sviluppo (strumenti/server-sviluppo/avvia.ps1), come in
-// negozio: account del terminale CASSA1, operatore con codice e PIN, vendita, chiusura Z.
+// negozio: account del terminale CASSA1, operatore con nome e PIN, vendita, chiusura Z.
 // Si salta se MDR_SERVER_SVILUPPO non è impostata (vedi test_gestione_server.cpp).
 
+#include "dialogofattura.h"
 #include "dialogooperatore.h"
 #include "finestracassa.h"
+#include "core/codicefiscale.h"
 #include "fiscal/simulatore.h"
 #include "locale/archiviolocale.h"
 #include "locale/clientserver.h"
@@ -14,6 +16,9 @@
 #include <QApplication>
 #include <QJsonArray>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -100,8 +105,8 @@ private slots:
         QTimer::singleShot(0, this, [&chiesto] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
             QVERIFY(d);
-            QVERIFY(!d->prova("3", "0000"));
-            QVERIFY(d->prova("3", "3333"));
+            QVERIFY(!d->prova("Sara (cassiera)", "0000"));
+            QVERIFY(d->prova("Sara (cassiera)", "3333"));
             d->accept();
             chiesto = true;
         });
@@ -113,9 +118,79 @@ private slots:
         cassa->paga(TipoPagamento::Carta);
         QVERIFY(cassa->carrello().vuoto());
 
+        // Fattura dello scontrino appena fatto, con un cliente nuovo: la cassa manda prima la vendita
+        QCOMPARE(m_archivio->contaDaInviare(), 1);
+        const QUuid venduta = m_archivio->vendite(QDate::currentDate()).first().id;
+        // Partita IVA diversa a ogni giro, con la sua cifra di controllo
+        QString piva = QString::number(1000000000 + QDateTime::currentSecsSinceEpoch() % 899999999).left(10);
+        for (int k = 0; k < 10; ++k)
+            if (codiceFiscaleValido(piva.left(10) + QString::number(k))) {
+                piva = piva.left(10) + QString::number(k);
+                break;
+            }
+        QCOMPARE(piva.size(), 11);
+        QString numero, secondo;
+        int giro = 0;
+        m_finestra->eseguiFattura = [&](QDialog& finestra) {
+            auto* d = qobject_cast<DialogoFattura*>(&finestra);
+            if (!d)
+                return int(QDialog::Accepted);   // "Fattura N"
+            auto campo = [d](const char* nome) { return d->findChild<QLineEdit*>(QLatin1String(nome)); };
+            auto* messaggio = d->findChild<QLabel*>("fattura_messaggio");
+            auto* emetti = d->findChild<QPushButton*>("fattura_emetti");
+            auto* elenco = d->findChild<QListWidget*>("fattura_clienti");
+            auto foto = [d](const char* nome) {
+                if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+                    d->show();
+                    QTest::qWait(80);
+                    d->grab().save(cartella + QLatin1Char('/') + QLatin1String(nome));
+                }
+            };
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(elenco->count() > 0, 8000); }();   // la cassa può leggere i clienti
+            if (++giro == 1) {
+                foto("fattura_cerca.png");
+                d->findChild<QPushButton*>("fattura_nuovo")->click();
+                campo("fattura_ragione_sociale")->setText("Bar della Prova Srl");
+                campo("fattura_partita_iva")->setText(piva);
+                campo("fattura_indirizzo")->setText("Via Roma 1");
+                campo("fattura_comune")->setText("Napoli");
+                campo("fattura_provincia")->setText("na");
+                d->salvaNuovo();
+                [&] { QVERIFY(messaggio->text().contains("CAP")); }();
+                campo("fattura_cap")->setText("80100");
+                foto("fattura_nuovo.png");
+                d->salvaNuovo();
+            } else {
+                campo("fattura_cerca")->setText(piva);   // il cliente salvato si ritrova
+                [&] { QTRY_VERIFY_WITH_TIMEOUT(elenco->count() == 1 && elenco->item(0)->text().contains("Bar della Prova"), 8000); }();
+                emit elenco->itemClicked(elenco->item(0));
+            }
+            [&] { QTRY_VERIFY2_WITH_TIMEOUT(emetti->isEnabled(), qPrintable(messaggio->text()), 8000); }();
+            foto("fattura_pronta.png");
+            emetti->click();
+            if (giro == 1) {
+                [&] { QTRY_VERIFY2_WITH_TIMEOUT(d->result() == QDialog::Accepted, qPrintable(messaggio->text()), 15000); }();
+                numero = d->numero();
+                return d->result();
+            }
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(messaggio->text().contains("fatturata"), 8000); }();
+            secondo = messaggio->text();
+            return int(QDialog::Rejected);
+        };
+        m_finestra->fattura();
+        QVERIFY2(numero.contains(QLatin1Char('/')), qPrintable(numero));
+        QCOMPARE(m_archivio->contaDaInviare(), 0);
+        const auto fatture = leggi(QStringLiteral("v_fatture?select=totale,cliente,stato&vendita_id=eq.") + venduta.toString(QUuid::WithoutBraces));
+        QCOMPARE(fatture.size(), 1);
+        QCOMPARE(fatture[0].toObject().value("totale").toInteger(), 378);
+        QCOMPARE(fatture[0].toObject().value("cliente").toString(), QStringLiteral("Bar della Prova Srl"));
+        // Una seconda volta il server la rifiuta e la cassa lo dice
+        m_finestra->fattura(venduta);
+        QVERIFY(secondo.contains(numero));
+
         // Chiusura Z (dal servizio: il dialogo di conferma è provato in test_cassa).
         QVERIFY(m_op->chiusura().ok);
-        QCOMPARE(m_archivio->contaDaInviare(), 2);   // vendita + chiusura
+        QCOMPARE(m_archivio->contaDaInviare(), 1);   // la chiusura (la vendita è partita con la fattura)
         QVERIFY(sincronizza());
         QCOMPARE(m_archivio->contaDaInviare(), 0);
         QCOMPARE(m_archivio->contaDaVerificare(), 0);

@@ -2,6 +2,7 @@
 
 #include "comune.h"
 #include "locale/archiviolocale.h"
+#include "stile.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -50,8 +51,9 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     auto* form = new QFormLayout(schermo);
     m_tema = new QComboBox(schermo);
     m_tema->setObjectName("aspetto_tema");
-    for (const auto t : {AspettoCassa::Tema::Chiaro, AspettoCassa::Tema::Scuro, AspettoCassa::Tema::Contrasto})
-        m_tema->addItem(nomeTema(t), int(t));
+    for (const auto t : tuttiITemi())
+        m_tema->addItem(campioneTema(t), nomeTema(t), int(t));
+    m_tema->setIconSize(QSize(28, 18));
     m_testo = new QComboBox(schermo);
     m_testo->setObjectName("aspetto_testo");
     m_testo->addItem(QStringLiteral("Normale"), int(AspettoCassa::Testo::Normale));
@@ -63,8 +65,17 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     personalizza->setMinimumHeight(44);
     personalizza->setToolTip(QStringLiteral("Pannelli, colonne, comandi, contanti fissi: si vede subito sulla cassa"));
     connect(personalizza, &QPushButton::clicked, this, &VistaAspetto::personalizza);
+    m_personalizza = personalizza;
+    m_schermata = new QComboBox(schermo);
+    m_schermata->setObjectName("aspetto_schermata");
+    m_schermata->addItem(QStringLiteral("A linguette (scontrino, pagine di tasti, tastierino)"),
+                         int(AspettoCassa::Schermata::Linguette));
+    m_schermata->addItem(QStringLiteral("A colonne (si sposta tutto col dito)"), int(AspettoCassa::Schermata::Colonne));
+    m_schermata->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_schermata->setMinimumContentsLength(18);
+    form->addRow(QStringLiteral("Stile (colori)"), m_tema);
+    form->addRow(QStringLiteral("Schermata"), m_schermata);
     form->addRow(personalizza);
-    form->addRow(QStringLiteral("Tema"), m_tema);
     form->addRow(QStringLiteral("Testo"), m_testo);
     m_cliente = new QCheckBox(QStringLiteral("Schermata per il cliente sul secondo monitor"), schermo);
     m_cliente->setObjectName("aspetto_schermo_cliente");
@@ -74,7 +85,7 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     form->addRow(m_cliente);
     m_blocco = new QComboBox(schermo);
     m_blocco->setObjectName("aspetto_blocco");
-    m_blocco->setToolTip(QStringLiteral("Senza attività l'operatore esce: per vendere si rimettono codice e PIN (F1). "
+    m_blocco->setToolTip(QStringLiteral("Senza attività l'operatore esce: per vendere si rimettono nome e PIN (F1). "
                                         "Gli scontrini in corso restano"));
     m_blocco->addItem(QStringLiteral("Mai"), 0);
     for (const int m : {2, 5, 10, 15, 30})
@@ -116,12 +127,12 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     auto* aggiungi = new QPushButton(style()->standardIcon(QStyle::SP_FileIcon), QStringLiteral("Aggiungi"), gruppoRapidi);
     aggiungi->setObjectName("aspetto_aggiungi");
     auto* togli = new QPushButton(style()->standardIcon(QStyle::SP_TrashIcon), QStringLiteral("Togli"), gruppoRapidi);
-    auto* su = new QPushButton(style()->standardIcon(QStyle::SP_ArrowUp), QString(), gruppoRapidi);
+    auto* su = new QPushButton(QStringLiteral("▲"), gruppoRapidi);
     su->setToolTip(QStringLiteral("Sposta prima"));
-    auto* giu = new QPushButton(style()->standardIcon(QStyle::SP_ArrowDown), QString(), gruppoRapidi);
+    auto* giu = new QPushButton(QStringLiteral("▼"), gruppoRapidi);
     giu->setToolTip(QStringLiteral("Sposta dopo"));
-    auto* shopper = new QPushButton(QStringLiteral("Shopper predefiniti"), gruppoRapidi);
-    shopper->setToolTip(QStringLiteral("Rimette i due tasti shopper da 0,05 e 0,10"));
+    auto* shopper = new QPushButton(QStringLiteral("Rimetti lo shopper"), gruppoRapidi);
+    shopper->setToolTip(QStringLiteral("Rimette il tasto shopper da 0,10"));
     for (auto* b : {aggiungi, togli, su, giu})
         barra->addWidget(b);
     barra->addStretch();
@@ -181,6 +192,12 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
         m_stato->setText(QStringLiteral("Valori iniziali: premere Salva e applica per usarli."));
     });
     connect(annulla, &QPushButton::clicked, this, [this] { mostra(m_salvato); });
+    // Lo stile si vede appena scelto, senza Salva (gli altri campi restano da salvare)
+    connect(m_tema, &QComboBox::activated, this, [this] {
+        m_salvato.tema = AspettoCassa::Tema(m_tema->currentData().toInt());
+        emit aspettoCambiato(m_salvato);
+        m_stato->setText(QStringLiteral("Stile: %1.").arg(nomeTema(m_salvato.tema)));
+    });
     connect(salva, &QPushButton::clicked, this, &VistaAspetto::salva);
 
     mostra(m_salvato);
@@ -191,6 +208,9 @@ void VistaAspetto::mostra(const AspettoCassa& a)
     m_salvato = a;
     m_tema->setCurrentIndex(std::max(0, m_tema->findData(int(a.tema))));
     m_testo->setCurrentIndex(std::max(0, m_testo->findData(int(a.testo))));
+    m_schermata->setCurrentIndex(std::max(0, m_schermata->findData(int(a.schermata))));
+    // Si trascina solo la schermata a colonne: quella a linguette ha i posti fissi
+    m_personalizza->setVisible(a.schermata == AspettoCassa::Schermata::Colonne);
     m_cliente->setChecked(a.schermoCliente);
     m_blocco->setCurrentIndex(std::max(0, m_blocco->findData(a.bloccoMinuti)));
     m_messaggioCliente->setText(a.messaggioCliente);
@@ -245,10 +265,10 @@ void VistaAspetto::controllaRiga(int riga)
     const auto a = codice.isEmpty() ? std::nullopt : m_archivio.cerca(codice);
     const QString prezzo = m_rapidi->item(riga, Prezzo)->text().trimmed();
     const bool prezzoOk = prezzo.isEmpty() || (Money::parse(prezzo) && *Money::parse(prezzo) > Money());
-    m_rapidi->item(riga, Prezzo)->setForeground(prezzoOk ? palette().text() : QBrush(Qt::red));
+    m_rapidi->item(riga, Prezzo)->setForeground(prezzoOk ? palette().text() : QBrush(coloriAttuali().pericolo));
     if (codice.isEmpty()) {
         articolo->setText(QStringLiteral("(manca il codice)"));
-        articolo->setForeground(QBrush(Qt::red));
+        articolo->setForeground(QBrush(coloriAttuali().pericolo));
     } else if (a) {
         articolo->setText(QStringLiteral("%1 — € %2").arg(a->descrizione, a->prezzoVendita.toString()));
         articolo->setForeground(palette().text());
@@ -257,7 +277,7 @@ void VistaAspetto::controllaRiga(int riga)
             m_rapidi->item(riga, Etichetta)->setText(a->descrizione.left(18));
     } else {
         articolo->setText(prezzo.isEmpty() ? QStringLiteral("non in archivio") : QStringLiteral("non in archivio: articolo libero"));
-        articolo->setForeground(prezzo.isEmpty() ? QBrush(QColor(0xc6, 0x28, 0x28)) : QBrush(QColor(0xb2, 0x6a, 0x00)));
+        articolo->setForeground(prezzo.isEmpty() ? QBrush(coloriAttuali().pericolo) : QBrush(coloriAttuali().avviso));
     }
 }
 
@@ -285,6 +305,7 @@ AspettoCassa VistaAspetto::aspettoScelto() const
     a.reparti.clear();
     a.tema = AspettoCassa::Tema(m_tema->currentData().toInt());
     a.testo = AspettoCassa::Testo(m_testo->currentData().toInt());
+    a.schermata = AspettoCassa::Schermata(m_schermata->currentData().toInt());
     a.schermoCliente = m_cliente->isChecked();
     a.bloccoMinuti = m_blocco->currentData().toInt();
     a.messaggioCliente = m_messaggioCliente->text().trimmed().isEmpty() ? AspettoCassa{}.messaggioCliente
@@ -342,6 +363,7 @@ void VistaAspetto::salva()
         }
     }
     m_salvato = scelto;
+    m_personalizza->setVisible(scelto.schermata == AspettoCassa::Schermata::Colonne);
     emit aspettoCambiato(m_salvato);
     m_stato->setText(QStringLiteral("Salvato: la cassa usa già il nuovo aspetto."));
 }

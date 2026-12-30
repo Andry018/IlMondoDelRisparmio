@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QHash>
 #include <QColor>
 #include <QIcon>
+#include <QList>
 #include <QString>
 #include <QTabBar>
 #include <QTabWidget>
@@ -12,7 +14,16 @@ namespace mdr {
 // di stile per tutta l'applicazione, icone disegnate (niente file esterni).
 //
 // I colori del negozio sono qui sotto (coloriNegozio): quando arriva il logo si cambiano solo quelli.
-enum class TemaStile { Chiaro, Scuro, Contrasto };
+enum class TemaStile { Chiaro, Scuro, Contrasto, BluNotte, Azzurro };
+
+QList<TemaStile> tuttiITemi();            // nell'ordine in cui si propongono
+QString nomeTema(TemaStile tema);         // "Chiaro", "Blu notte"...
+QString chiaveTema(TemaStile tema);       // nel file .ini: "chiaro", "blu_notte"...
+TemaStile temaDaChiave(const QString& chiave, TemaStile altrimenti = TemaStile::Chiaro);
+QIcon campioneTema(TemaStile tema);       // quadratino coi suoi colori, per gli elenchi
+// Tema della gestione, nel suo file .ini (quello della cassa sta in AspettoCassa)
+TemaStile caricaTema(const QString& file);
+void salvaTema(const QString& file, TemaStile tema);
 
 struct ColoriStile {
     QColor primario;        // colore del negozio: selezione, tasti principali, fuoco
@@ -32,8 +43,10 @@ struct ColoriStile {
 
 const ColoriStile& coloriStile(TemaStile tema);
 const ColoriStile& coloriAttuali();   // quelli dell'ultimo applicaStile
+TemaStile temaAttuale();
 
-// Palette di Fusion e foglio di stile dell'applicazione.
+// Palette di Fusion e foglio di stile dell'applicazione. Vale subito anche per le finestre aperte:
+// chi ha un foglio di stile suo coi colori del tema di prima (coloriAttuali) prende quelli nuovi.
 void applicaStile(TemaStile tema);
 QString foglioDiStile(const ColoriStile& c);
 
@@ -55,6 +68,10 @@ QString iconaPerTesto(const QString& testo);
 // (quelli della cassa, che scelgono da soli). Si chiama una volta (la gestione all'avvio).
 void installaIconeTasti();
 
+// Tabelle della gestione comode anche col dito: righe alte e testo più grande. Quelle piccole del
+// cruscotto (proprietà "compatta") e quelle con un'altezza loro restano come sono.
+void installaTabelleComode();
+
 // Menu laterale della gestione: le schede a sinistra, una sotto l'altra, con icona e testo
 // orizzontale. È un QTabWidget normale (setTabText, setTabEnabled... funzionano come prima);
 // il nome dell'icona di ogni scheda è in tabBar()->tabData().
@@ -63,14 +80,24 @@ class SchedeLaterali : public QTabWidget {
 public:
     explicit SchedeLaterali(QWidget* parent = nullptr);
     void impostaIcona(int indice, const QString& nome);
+    // Titolo sopra la prima voce visibile di ogni gruppo (le voci di un gruppo stanno di seguito).
+    void impostaGruppo(int indice, const QString& titolo);
+
+protected:
+    void resizeEvent(QResizeEvent* e) override;
 };
 
 class BarraLaterale : public QTabBar {
     Q_OBJECT
 public:
     explicit BarraLaterale(QWidget* parent = nullptr);
+    void impostaGruppo(int indice, const QString& titolo);
+    // Vuoto se sopra questa voce non c'è un titolo (con poche voci i titoli non servono).
+    QString titoloSopra(int indice) const;
+    void rifaiAltezze();   // le voci si stringono se la finestra è bassa, così ci stanno tutte
 
 protected:
+    void mousePressEvent(QMouseEvent* e) override;
     QSize tabSizeHint(int index) const override;
     QSize minimumTabSizeHint(int index) const override { return tabSizeHint(index); }
     void paintEvent(QPaintEvent* e) override;
@@ -78,6 +105,10 @@ protected:
     void leaveEvent(QEvent* e) override;
 
 private:
+    int altezzaVoce() const;
+    int voceIn(const QPoint& punto) const;   // -1 anche sui titoli
+    QHash<int, QString> m_gruppi;
+    int m_altezza = 0;
     int m_sopra = -1;   // voce sotto il mouse
 };
 

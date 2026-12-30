@@ -94,12 +94,12 @@ async function attendiAvviso(parte) {
 }
 const clic = (sel) => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
 const clicTesto = (sel, testo) => js(`[...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.textContent.includes(${JSON.stringify(testo)})).click()`);
-async function accedi(email) {
+async function accedi(nome, pin) {
     await attendi(`document.querySelector("#login")`, "schermata di accesso");
-    await js(`(() => { const f = document.querySelector("#login"); f.email.value = ${JSON.stringify(email)};
-                       f.password.value = "prova"; f.requestSubmit(); })()`);
+    await js(`(() => { const f = document.querySelector("#login"); f.elements.nome.value = ${JSON.stringify(nome)};
+                       f.elements.pin.value = ${JSON.stringify(pin)}; f.requestSubmit(); })()`);
     await attendi(`document.querySelector(".tessera")`, "menu dopo l'accesso");
-    passi.push(` ✔ accesso come ${email}`);
+    passi.push(` ✔ accesso come ${nome}`);
 }
 // Torna al menu (tasto menu dalle schermate interne, Indietro dalla prima di una funzione) e apre la funzione
 async function vai(funzione) {
@@ -133,7 +133,7 @@ try {
         });` });
     await cdp("Page.navigate", { url: URL_APP });
 
-    // Accesso: password sbagliata, poi giusta
+    // Accesso: PIN sbagliato, poi giusta
     await attendi(`document.querySelector("#login")`, "schermata di accesso");
     await foto("accesso");
     // Schermata Server: solo indirizzo (e QR), niente token; la chiave a mano è nascosta
@@ -144,10 +144,10 @@ try {
     await foto("server");
     await clic("#annulla-imp");
     await attendi(`document.querySelector("#login")`, "di nuovo l'accesso");
-    await js(`(() => { const f = document.querySelector("#login"); f.email.value = "magazzino@prova.lan";
-                       f.password.value = "sbagliata"; f.requestSubmit(); })()`);
-    await attendiAvviso("Account o password errati");
-    await accedi("magazzino@prova.lan");
+    await js(`(() => { const f = document.querySelector("#login"); f.elements.nome.value = "Marco";
+                       f.elements.pin.value = "0000"; f.requestSubmit(); })()`);
+    await attendiAvviso("Nome o PIN sbagliati");
+    await accedi("Marco", "4444");
     if (await js(`getComputedStyle(document.querySelector("#indietro")).display !== "none"`)) {
         throw new Error("freccia Indietro visibile sul menu");
     }
@@ -268,7 +268,7 @@ try {
     await pausa(300);
     await foto("profilo");
     await clic("#esci");
-    await accedi("responsabile@prova.lan");
+    await accedi("Laura", "2222");
     await vai("inventario");
     await attendi(`document.querySelector("#riepilogo")`, "inventario");
     await clic("#riepilogo");

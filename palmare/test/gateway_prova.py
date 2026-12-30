@@ -4,7 +4,7 @@
     python -I palmare/test/gateway_prova.py --porta 54360 --postgrest http://127.0.0.1:54330 \
         --segreto <JWT secret di PostgREST> --utenti utenti.json
 
-utenti.json: {"email": {"password": "...", "sub": "<uuid di auth.users>"}}
+utenti.json: {"nome": {"pin": "...", "sub": "<uuid di auth.users>"}}
 """
 
 import argparse
@@ -81,10 +81,10 @@ def crea_gestore(args, utenti):
                 return self.inoltra()
             if parti.path == "/auth/v1/token":
                 corpo = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-                if "grant_type=password" in parti.query:
-                    u = utenti.get(corpo.get("email", ""))
-                    if not u or u["password"] != corpo.get("password"):
-                        return self.rispondi(400, {"error": "invalid_grant", "error_description": "Invalid login credentials"})
+                if "grant_type=pin" in parti.query:
+                    u = utenti.get(corpo.get("nome", "").lower())
+                    if not u or u["pin"] != corpo.get("pin"):
+                        return self.rispondi(400, {"error": "invalid_grant", "error_description": "Nome o PIN non corretti"})
                     return self.rispondi(200, self.token(u["sub"]))
                 sub = sessioni.pop(corpo.get("refresh_token", ""), None)
                 if not sub:

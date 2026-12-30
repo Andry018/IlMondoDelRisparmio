@@ -4,6 +4,7 @@
 #include "dialogooperatore.h"
 #include "locale/payloadvendita.h"
 #include "vistacassa.h"
+#include "stile.h"
 
 #include <QComboBox>
 #include <QDateEdit>
@@ -125,8 +126,7 @@ public:
         m_rimborso = new QComboBox(this);
         m_rimborso->setObjectName("reso_rimborso");
         m_rimborso->setMinimumHeight(40);
-        for (auto t : {TipoPagamento::Contanti, TipoPagamento::Carta, TipoPagamento::Bancomat,
-                       TipoPagamento::Satispay})
+        for (auto t : {TipoPagamento::Contanti, TipoPagamento::Carta, TipoPagamento::Bancomat})
             m_rimborso->addItem(nomePagamento(t), int(t));
         // Di solito si rimborsa come si è pagato
         if (const auto pagamenti = pagamentiDaPayload(v.payload); !pagamenti.isEmpty())
@@ -171,7 +171,7 @@ private:
         for (int i = 0; i < m_righe.size(); ++i) {
             m_valori[i]->setText(m_quanti[i].toString());
             if (m_quanti[i] > Quantita())
-                m_carrello.aggiungiRiga(OperazioniCassa::rigaReso(m_righe[i], m_quanti[i]));
+                m_carrello.aggiungiRiga(OperazioniCassa::rigaReso(m_righe[i], m_quanti[i], m_righe[i].quantita - m_rendibili.value(i)));
         }
         m_carrello.aggiungiPagamento({TipoPagamento(m_rimborso->currentData().toInt()), m_carrello.totale()});
         m_totale->setText(QStringLiteral("Da rimborsare %1").arg(euro(m_carrello.totale())));
@@ -214,13 +214,33 @@ VistaVendite::VistaVendite(ArchivioLocale& archivio, OperazioniCassa& operazioni
     barra->addWidget(m_cerca, 1);
     m_annulla = new QPushButton(QStringLiteral("Annulla vendita"), this);
     m_reso = new QPushButton(QStringLiteral("Reso…"), this);
+    m_fattura = new QPushButton(QStringLiteral("Fattura…"), this);
+    m_fattura->setObjectName("vendite_fattura");
+    m_fattura->setMinimumHeight(40);
     barra->addWidget(m_annulla);
+    barra->addWidget(m_fattura);
     barra->addWidget(m_reso);
     // Sul POS si tocca col dito: comandi alti come gli altri tasti della cassa
     for (QWidget* w : {static_cast<QWidget*>(oggi), static_cast<QWidget*>(m_cerca), static_cast<QWidget*>(m_annulla),
                        static_cast<QWidget*>(m_reso), static_cast<QWidget*>(m_giorno)})
         w->setMinimumHeight(40);
     layout->addLayout(barra);
+
+    m_guida = new QWidget(this);
+    m_guida->setObjectName("reso_guida");
+    auto* guida = new QHBoxLayout(m_guida);
+    guida->setContentsMargins(0, 0, 0, 0);
+    m_istruzioni = new QLabel(m_guida);
+    m_istruzioni->setWordWrap(true);
+    m_istruzioni->setFont(fontGrande(font(), 12));
+    guida->addWidget(m_istruzioni, 1);
+    auto* torna = new QPushButton(QStringLiteral("Torna alla cassa"), m_guida);
+    torna->setObjectName("reso_torna");
+    torna->setMinimumHeight(48);
+    guida->addWidget(torna);
+    connect(torna, &QPushButton::clicked, this, [this] { finePreparazione(); emit finito(); });
+    m_guida->hide();
+    layout->addWidget(m_guida);
 
     auto* divisore = new QSplitter(Qt::Vertical, this);
     m_tabella = nuovaTabella({QStringLiteral("Ora"), QStringLiteral("Documento"), QStringLiteral("Tipo"),
@@ -253,6 +273,10 @@ VistaVendite::VistaVendite(ArchivioLocale& archivio, OperazioniCassa& operazioni
     connect(m_cerca, &QLineEdit::textChanged, this, &VistaVendite::filtra);
     connect(m_annulla, &QPushButton::clicked, this, &VistaVendite::annulla);
     connect(m_reso, &QPushButton::clicked, this, &VistaVendite::reso);
+    connect(m_fattura, &QPushButton::clicked, this, [this] {
+        if (const auto v = selezionata())
+            emit fatturaRichiesta(v->id);
+    });
     aggiorna();
 }
 
@@ -289,11 +313,11 @@ void VistaVendite::aggiorna()
                              : v.daVerificare ? QStringLiteral("RIFIUTATA") : QStringLiteral("In coda"));
         if (v.daVerificare) {
             server->setToolTip(v.erroreServer);
-            server->setForeground(QColor(0xc6, 0x28, 0x28));
+            server->setForeground(coloriAttuali().pericolo);
         }
         m_tabella->setItem(i, 6, server);
         if (annullata || reso) {
-            const QBrush colore = annullata ? QBrush(Qt::gray) : QBrush(QColor(0xc6, 0x28, 0x28));
+            const QBrush colore = annullata ? QBrush(Qt::gray) : QBrush(coloriAttuali().pericolo);
             for (int c = 0; c < m_tabella->columnCount() - 1; ++c)
                 m_tabella->item(i, c)->setForeground(colore);
         }
@@ -411,6 +435,30 @@ void VistaVendite::annulla()
     aggiorna();
 }
 
+void VistaVendite::prepara(Scopo scopo)
+{
+    m_istruzioni->setText(
+        (scopo == Scopo::Reso
+             ? QStringLiteral("<b>RESO</b> — leggere l'articolo reso o scrivere il numero dello scontrino, "
+                              "toccare lo scontrino e poi <b>Reso…</b><br>")
+             : QStringLiteral("<b>FATTURA</b> — toccare lo scontrino da fatturare (o scriverne il numero) e poi <b>Fattura…</b><br>"))
+        + QStringLiteral("Se è di un altro giorno, cambiare prima il <b>Giorno</b> in alto."));
+    m_giorno->setDate(QDate::currentDate());
+    m_tabella->clearSelection();   // niente scontrino già scelto per sbaglio
+    m_cerca->clear();
+    aggiorna();
+    m_guida->show();
+    m_cerca->setFocus();
+}
+
+void VistaVendite::finePreparazione()
+{
+    if (m_guida->isHidden())
+        return;
+    m_guida->hide();
+    m_cerca->clear();
+}
+
 void VistaVendite::reso()
 {
     const auto v = selezionata();
@@ -451,6 +499,10 @@ void VistaVendite::reso()
     }
     emit documentoEmesso();
     aggiorna();
+    if (!m_guida->isHidden()) {
+        finePreparazione();
+        emit finito();
+    }
 }
 
 } // namespace mdr

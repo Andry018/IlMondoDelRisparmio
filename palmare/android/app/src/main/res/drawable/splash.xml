@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Schermata di avvio: blu del palmare con l'icona al centro. -->
+<!-- Schermata di avvio: verde del palmare con l'icona al centro. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/colorPrimary" />
     <item

@@ -73,10 +73,27 @@ do {
 } while ($nuove -gt 0)
 
 # 4. Installazione, disinstallazione, istruzioni, crediti delle immagini.
-Copy-Item (Join-Path $radice "installazione\*") $pacchetto
+Copy-Item (Join-Path $radice "installazione\*") $pacchetto -Exclude "setup.iss"
+
+# 5. Server del negozio (installazione\server_negozio.ps1): gli script di infra\windows con migrazioni,
+#    dati iniziali e connettore SDI, nella stessa disposizione del progetto (installa_server.ps1
+#    li cerca relativi alla sua cartella).
+$server = Join-Path $pacchetto "server"
+New-Item -ItemType Directory -Force (Join-Path $server "infra\windows"), (Join-Path $server "infra\connettore-sdi"), (Join-Path $server "supabase") | Out-Null
+Copy-Item (Join-Path $radice "infra\windows\*") (Join-Path $server "infra\windows") -Include *.ps1, *.sql, Caddyfile, README.md
+Copy-Item (Join-Path $radice "infra\connettore-sdi\connettore_sdi.py") (Join-Path $server "infra\connettore-sdi")
+Copy-Item -Recurse (Join-Path $radice "supabase\migrations") (Join-Path $server "supabase\migrations")
+Copy-Item (Join-Path $radice "supabase\seed.sql") (Join-Path $server "supabase")
+# A capo sempre LF: il server riconosce le migrazioni gia' applicate dall'impronta del file, e con
+# CRLF (copie dei sorgenti fatte su Windows) i server fino alla 0.4.5 le crederebbero cambiate.
+foreach ($f in Get-ChildItem $server -Recurse -Filter *.sql) {
+    $testo = [System.IO.File]::ReadAllText($f.FullName)
+    if ($testo.Contains("`r`n")) { [System.IO.File]::WriteAllText($f.FullName, $testo.Replace("`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false))) }
+}
 Copy-Item (Join-Path $radice "src\cassa\risorse\euro\CREDITI.txt") (Join-Path $app "CREDITI-immagini.txt")
 # Versione accanto ai programmi: installazione e aggiornamento la scrivono in "App installate" di Windows
 Set-Content -Path (Join-Path $app "versione.txt") -Value $versione -Encoding ASCII
+Set-Content -Path (Join-Path $server "versione.txt") -Value $versione -Encoding ASCII
 
 $zip = Join-Path $Uscita "$nome.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
@@ -85,3 +102,15 @@ Compress-Archive -Path $pacchetto -DestinationPath $zip
 $dll = (Get-ChildItem $app -Recurse -File).Count
 $mb = [math]::Round((Get-Item $zip).Length / 1MB, 1)
 Write-Host "Pacchetto pronto: $zip ($mb MB, $dll file)"
+
+# 6. Programma di installazione con le finestre (installazione\setup.iss, Inno Setup 6): stesso
+#    contenuto dello zip. Lo zip resta: lo usa l'aggiornamento automatico.
+$iscc = @((Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"), "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($iscc) {
+    & $iscc /Q "/DVersione=$versione" "/DPacchetto=$pacchetto" "/O$Uscita" (Join-Path $radice "installazione\setup.iss")
+    Verifica "programma di installazione (Inno Setup)"
+    Write-Host "Programma di installazione: $(Join-Path $Uscita "MondoDelRisparmio-Setup-$versione.exe")"
+} else {
+    Write-Host "Inno Setup non trovato: niente programma di installazione (winget install JRSoftware.InnoSetup)" -ForegroundColor Yellow
+}

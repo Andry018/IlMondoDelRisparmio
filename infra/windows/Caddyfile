@@ -4,7 +4,7 @@
 #   /auth/v1/token      → login nel database (schema accesso, vedi accesso.sql)
 # Ogni richiesta deve avere "apikey: <chiave anon>", come su Supabase.
 # Valori da config\server.env (li scrive installa_server.ps1, li passa avvia_servizi.ps1):
-#   MDR_PORTA, MDR_POSTGREST (es. 127.0.0.1:3000), MDR_ANON_KEY, MDR_LOG
+#   MDR_PORTA, MDR_POSTGREST (es. 127.0.0.1:3000), MDR_ANON_KEY, MDR_LOG, MDR_VERSIONE
 {
 	admin off
 	persist_config off
@@ -34,9 +34,10 @@
 	# Presentazione: casse e gestione trovano il server nella rete del negozio ("Cerca il server"
 	# nella prima installazione) e ne leggono la chiave anon, senza copiarla a mano. La chiave anon
 	# è pubblica per costruzione (sta in ogni cassa e palmare): i dati li proteggono gli account.
+	# La versione serve agli aggiornamenti: le casse non passano a una versione più nuova del server.
 	handle /mdr/presentazione {
 		header Content-Type application/json
-		respond `{"servizio": "mondo-del-risparmio", "anon_key": "{$MDR_ANON_KEY}"}` 200
+		respond `{"servizio": "mondo-del-risparmio", "anon_key": "{$MDR_ANON_KEY}", "versione": "{$MDR_VERSIONE}"}` 200
 	}
 
 	# Senza la chiave giusta non si passa (come Kong su Supabase)
@@ -51,17 +52,30 @@
 
 	handle /auth/v1/token {
 		@password query grant_type=password
+		@pin query grant_type=pin
 		@rinnovo query grant_type=refresh_token
 		rewrite @password /rpc/token_password?
+		rewrite @pin /rpc/token_pin?
 		rewrite @rinnovo /rpc/token_rinnovo?
 		reverse_proxy {$MDR_POSTGREST} {
 			header_up Content-Profile accesso
 			header_up Accept application/json
+			# PostgREST chiude le connessioni ferme da 30 secondi: Caddy le lascia prima, altrimenti
+			# la prima richiesta dopo una pausa puo' finire in 502
+			transport http {
+				keepalive 10s
+			}
 		}
 	}
 
 	handle_path /rest/v1/* {
-		reverse_proxy {$MDR_POSTGREST}
+		reverse_proxy {$MDR_POSTGREST} {
+			# PostgREST chiude le connessioni ferme da 30 secondi: Caddy le lascia prima, altrimenti
+			# la prima richiesta dopo una pausa puo' finire in 502
+			transport http {
+				keepalive 10s
+			}
+		}
 	}
 
 	handle {

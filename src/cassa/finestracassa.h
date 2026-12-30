@@ -4,7 +4,11 @@
 #include "aspettocassa.h"
 #include "locale/operazionicassa.h"
 
+#include <QDialog>
 #include <QPointer>
+#include <QUuid>
+
+#include <functional>
 
 class QLabel;
 
@@ -21,6 +25,7 @@ class FinestraCassa : public FinestraBase {
     Q_OBJECT
 
 public:
+    using FinestraBase::vistaImpostazioni;
     FinestraCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, Impostazioni impostazioni,
                   QString fileImpostazioni, QString infoPostazione, QWidget* parent = nullptr);
 
@@ -30,6 +35,9 @@ public:
     SchermoCliente* schermoCliente() const { return m_schermoCliente; }
     // Modalità "Personalizza la schermata": finestra sopra la cassa, anteprima dal vivo.
     void personalizza();
+    // Fattura di uno scontrino emesso (finestra col cliente); senza id: l'ultimo di oggi
+    void fattura(const QUuid& vendita = {});
+    std::function<int(QDialog&)> eseguiFattura = [](QDialog& d) { return d.exec(); };   // sostituibile nei test
     PersonalizzaCassa* finestraPersonalizza() const;
 
 protected:
@@ -41,6 +49,7 @@ protected:
     bool puoInstallareAggiornamento(QString* motivo) override;
 
 private:
+    ArchivioLocale& m_archivioCassa;
     OperazioniCassa& m_op;
 
     VistaCassa* m_cassa = nullptr;

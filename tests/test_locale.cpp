@@ -279,6 +279,85 @@ private slots:
         QCOMPARE(db.statoRt("RT1").azzeramento, 5);
     }
 
+    // Modalità prova: il registratore stampa un documento non fiscale, la vendita non esiste.
+    void modalita_prova_non_registra()
+    {
+        struct RtInProva : StampanteSimulata {
+            bool modalitaProva() const override { return true; }
+        };
+        QTemporaryDir dir;
+        ArchivioLocale db(dir.filePath("cassa.sqlite"));
+        QVERIFY2(db.apri(), qPrintable(db.ultimoErrore()));
+        const auto latte = articolo("3001", {}, 135);
+        QVERIFY(db.salvaArticolo(latte));
+        RtInProva rt;
+        OperazioniCassa op(db, rt, QStringLiteral("CASSA1"));
+        Carrello c;
+        c.aggiungi(latte, Quantita::pezzi(2));
+        c.aggiungiPagamento({TipoPagamento::Contanti, c.totale()});
+        const auto esito = op.vendi(c);
+        QVERIFY2(esito.ok, qPrintable(esito.errore));
+        QVERIFY(esito.prova);
+        QVERIFY(esito.id.isNull());
+        QCOMPARE(db.contaDaInviare(), 0);   // niente verso il server
+    }
+
+    // Due casse in prova sullo stesso server: matricole diverse, sempre le stesse a ogni avvio
+    void matricola_del_simulatore()
+    {
+        QCOMPARE(StampanteSimulata().matricola(), QStringLiteral("99SIM000001"));
+        QCOMPARE(StampanteSimulata(QStringLiteral("CASSA1")).matricola(), QStringLiteral("99SIM000001"));
+        QSet<QString> viste{QStringLiteral("99SIM000001")};
+        for (const char* t : {"CASSA2", "CASSA3", "CASSA4", "PC-UFFICIO", "UFFICIO"}) {
+            const auto m = StampanteSimulata(QString::fromLatin1(t)).matricola();
+            QCOMPARE(m.size(), 11);
+            QCOMPARE(m, StampanteSimulata(QString::fromLatin1(t).toLower()).matricola());
+            QVERIFY2(!viste.contains(m), t);
+            viste << m;
+        }
+    }
+
+    void fondo_prelievo_e_cassetto()
+    {
+        ArchivioLocale db(QStringLiteral(":memory:"));
+        QVERIFY(db.apri());
+        const auto latte = articolo("3001", {}, 135);
+        QVERIFY(db.salvaArticolo(latte));
+        StampanteSimulata rt;
+        OperazioniCassa op(db, rt, QStringLiteral("CASSA1"));
+        const auto vendi = [&](TipoPagamento tipo, int dato) {
+            Carrello c;
+            c.aggiungi(latte, Quantita::pezzi(2));
+            c.aggiungiPagamento({tipo, Money::fromCents(dato)});
+            return op.vendi(c).id;
+        };
+        QString errore;
+        QVERIFY(!op.registraMovimento("prelievo", Money::fromCents(1), {}, &errore));   // cassetto vuoto
+        QVERIFY(!op.registraMovimento("fondo", Money(), {}, &errore));
+        QVERIFY(op.registraMovimento("fondo", Money::fromCents(10000), {}, &errore));
+        const auto prima = vendi(TipoPagamento::Contanti, 500);   // 2,70 col resto
+        vendi(TipoPagamento::Carta, 270);
+        QCOMPARE(op.riepilogo().contantiCassetto().cents(), 10270);
+        QVERIFY(op.registraMovimento("prelievo", Money::fromCents(5000), QStringLiteral("banca"), &errore));
+        QCOMPARE(op.riepilogo().contantiCassetto().cents(), 5270);
+        QVERIFY(!op.registraMovimento("prelievo", Money::fromCents(5271), {}, &errore));
+        QVERIFY2(errore.contains("52,70"), qPrintable(errore));
+        QCOMPARE(op.riepilogo().movimenti.size(), 2);
+        QCOMPARE(op.riepilogo().movimenti[1].motivo, QStringLiteral("banca"));
+        QCOMPARE(db.contaDaInviare(), 2);   // solo le vendite vanno al server
+
+        // Dopo la Z si riparte da zero; il turno chiuso si rivede
+        const int chiuso = op.riepilogo().azzeramento;
+        QVERIFY(op.chiusura().ok);
+        QCOMPARE(op.riepilogo().contantiCassetto(), Money());
+        QCOMPARE(op.riepilogo(chiuso).contantiCassetto().cents(), 5270);
+        // Annullato oggi uno scontrino in contanti di prima della Z: i soldi escono dal cassetto di oggi
+        QVERIFY(op.registraMovimento("fondo", Money::fromCents(2000), {}, &errore));
+        QVERIFY(op.annulla(prima).ok);
+        QCOMPARE(op.riepilogo().rimborsi.cents(), 270);
+        QCOMPARE(op.riepilogo().contantiCassetto().cents(), 1730);
+    }
+
     // Documento uscito dal registratore ma non salvato nell'archivio: non deve andare perso.
     void documenti_non_salvati_recuperati()
     {

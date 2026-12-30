@@ -11,9 +11,11 @@ Cassa e gestione, aperte la prima volta, propongono la **prima installazione gui
 2. Server: si **cerca da solo** nella rete del negozio (il server dev'essere acceso) e compila
    indirizzo e chiave. Se non si trova: scrivere solo l'indirizzo del server (es. `192.168.1.10`),
    la chiave la dà il server; come ultima strada *Apri chiavi.txt…* (`config\chiavi.txt` sul server).
-3. Accesso: per la cassa l'account della cassa (es. `cassa1`), creato in gestione → Operatori;
-   per la gestione il proprio (es. `mario`). Basta il nome: `mario` vale `mario@negozio.lan`.
-4. Solo cassa: codice (CASSA1, CASSA2…) e indirizzo IP del registratore, con *Prova registratore*
+3. Solo cassa: nome e PIN di un amministratore, una volta sola: la cassa si collega e resta collegata.
+   La gestione chiede nome e PIN a ogni apertura. A destra ci sono gli **anni**: è già scelto quello in
+   corso. Con un anno passato si aprono solo Vendite, Fatture e Chiusure, da guardare ed esportare; in alto
+   resta scritto l'anno, con il tasto per tornare a oggi. Si cambia anche dal tasto **Anno** in basso.
+4. Solo cassa: codice (già proposto: CASSA1, CASSA2…) e indirizzo IP del registratore, con *Prova registratore*
    (avvisa se è in addestramento).
 
 *Più tardi* la ripropone al prossimo avvio. Per rifarla: avviare il programma con
@@ -26,12 +28,33 @@ Cassa e gestione, aperte la prima volta, propongono la **prima installazione gui
 ### Inizio giornata
 
 1. Accendere il registratore telematico, poi aprire la cassa.
-2. Premere **F1** (o **Altro… → Operatore**) e inserire codice e PIN. Senza operatore la cassa non vende.
+2. Premere **F1** (o il tasto **Operatore**), toccare il proprio nome e scrivere il PIN. Senza operatore la cassa non vende.
 3. In basso a destra si vede lo stato: operazioni in coda verso il server, terminale, registratore.
    Se compare **OROLOGIO DELLA CASSA SBAGLIATO** sistemare l'ora di Windows prima di vendere.
 
 La cassa vende anche se il server non risponde: le vendite restano in coda e partono da sole
 quando la rete torna (in basso: "N operazioni da inviare").
+
+### La schermata
+
+A **sinistra**, in alto, il riquadro grande: quanto c'è **da pagare**; dopo lo scontrino il **RESTO** (o il
+tipo di pagamento), con **pezzi** e **totale**. Sotto si forma lo scontrino, riga per riga; quello
+appena emesso resta in vista finché non si passa il prossimo articolo.
+
+A **destra**, sopra, i tasti divisi in pagine: si tocca la linguetta e si apre la sua.
+
+| Linguetta | Cosa c'è |
+|---|---|
+| **Pagamenti** | contanti, carta, **reso**, non riscosso, sconto, codice fiscale, annulla e le **banconote**: toccare `€ 20` vuol dire che il cliente ha dato 20 euro, lo scontrino esce e si vede il resto |
+| **Contanti e resto** | banconote e monete da sommare, poi **Incassa contanti** |
+| **Reparti e articoli** | reparti e tasti rapidi |
+| **Scontrino** (di lato) | quantità, storna riga, sconto, articolo libero, verifica prezzo, codice lotteria |
+| **Cassa** (di lato) | fondo cassa, prelievo, rapporto di cassa, ristampa, cambia operatore, chiusura Z |
+| **Fattura** (di lato) | fattura dell'ultimo scontrino, o di uno da scegliere |
+| **Sistema** (di lato) | stile e aspetto, guida dei tasti, giornale del registratore |
+
+Sotto, il **tastierino** e i tasti di sempre: Operatore, Apri cassetto, Shopper, Cerca articolo.
+Chi preferisce la schermata di prima, a colonne, la rimette in **Aspetto → Schermata**.
 
 ### Vendere
 
@@ -52,37 +75,68 @@ quando la rete torna (in basso: "N operazioni da inviare").
 
 ### Due clienti insieme
 
-I tasti **Scontrino 1** e **Scontrino 2** in alto sono due scontrini separati (quello in uso è
+I tasti **Scontrino 1** e **Scontrino 2** (sotto lo scontrino) sono due scontrini separati (quello in uso è
 colorato): si mette in attesa il primo (cliente che cerca il portafoglio), si serve il secondo, poi
 si torna al primo. **F11** passa dall'uno all'altro.
 
 ### Comandi usati di rado
 
-Sullo schermo ci sono i comandi di ogni scontrino. **Altro…** apre una pagina con gli altri
-(chiusura Z, operatore, quantità della riga, storno): un tocco e si torna alla vendita. I tasti F
-funzionano sempre, anche per i comandi che stanno in Altro….
+Stanno nelle linguette **Scontrino**, **Cassa** e **Sistema**. Nella schermata a colonne sono in
+**Cassa…**, sotto le righe: un tocco e si torna alla vendita. I tasti F
+funzionano sempre, anche con un'altra pagina aperta.
 
 ### Pagare
 
-**Contanti (F5)** apre la finestra dei tagli: toccare le banconote ricevute, la cassa mostra il
+Il modo più svelto: nella pagina **Pagamenti** toccare la banconota ricevuta. Un importo più basso del
+totale vale come acconto. **Contanti (F5)** apre la finestra dei tagli: toccare le banconote ricevute, la cassa mostra il
 resto. Con i **contanti fissi** (vedi Aspetto) banconote, monete e resto stanno sempre sullo
 schermo: si toccano mentre si passano gli articoli, poi **Incassa contanti** (o F5). Senza
 toccare niente si incassa l'importo esatto; un importo scritto nel campo (es. `2000` o `20,00`)
-vale come ricevuto. **Carta (F6)**, **Bancomat (F7)**, **Altri pagamenti** (Satispay, buoni pasto, non riscosso).
+vale come ricevuto. **Carta (F6)**, **Bancomat (F7)**, **Non riscosso**.
 Si possono combinare: parte in contanti e il resto con la carta; lo scontrino esce quando il
 totale è coperto. **Ristampa (Ctrl+P)** fa una copia dell'ultimo scontrino.
 
 ### Resi e annulli (scheda Vendite)
 
-1. Scheda **Vendite**: scrivere il numero dello scontrino (es. `12`) o **leggere il barcode
+1. Tasto **Reso** nella pagina Pagamenti, oppure scheda **Vendite**: scrivere il numero dello scontrino (es. `12`) o **leggere il barcode
    dell'articolo reso**: restano solo gli scontrini che lo contengono.
 2. **Reso…**: con **−** e **+** si sceglie quanto rendere di ogni riga, oppure **Tutto**.
    Il rimborso è proposto come il pagamento dello scontrino; in contanti si apre il cassetto.
 3. **Annulla vendita** annulla tutto lo scontrino (solo se non ci sono già resi).
 
+### Fattura dalla cassa
+
+1. Incassare e stampare lo scontrino come sempre.
+2. Linguetta **Fattura → Fattura ultimo scontrino** (per uno di prima: **Fattura di un altro scontrino**, oppure
+   scheda **Vendite → Fattura…**).
+3. Cercare il cliente per nome, partita IVA o codice fiscale e toccarlo. Se non c'è, **Cliente nuovo**.
+4. Controllare i dati e toccare **Emetti fattura**: articoli, importi e pagamento sono quelli dello scontrino.
+
+Serve il server acceso (è lui che dà il numero). La fattura parte da sola se le fatture elettroniche sono
+collegate; lo stato si vede in Gestione, scheda **Fatture**. Uno scontrino si fattura una volta sola.
+
+### Codice lotteria
+
+Passati gli articoli, leggere il codice dal telefono del cliente col lettore, oppure linguetta **Scontrino →
+Codice lotteria**. Vale solo se si paga tutto con carta o bancomat, da 1 euro in su, e non insieme al codice
+fiscale (l'ultimo messo toglie l'altro). Se si paga in contanti lo scontrino esce lo stesso, senza lotteria.
+
+### Fondo cassa, prelievi e rapporto
+
+Linguetta **Cassa**:
+
+- **Fondo cassa**: la mattina, i soldi messi nel cassetto per i resti. Si può ripetere;
+- **Prelievo**: ogni volta che si tolgono soldi (banca, spese);
+- **Rapporto di cassa**: venduto, incassi e quanti contanti devono esserci nel cassetto, senza chiudere la giornata.
+  Scrivendo quanto si è contato dice se torna o quanto manca. **Stampa** fa uscire un foglio non fiscale.
+
+Un fondo sbagliato si corregge con un prelievo, e viceversa. Dopo la **Chiusura Z** si riparte da zero: il fondo va
+rimesso. Il rapporto della giornata chiusa si rivede con **Prima dell'ultima chiusura Z**. Questi dati restano sulla
+cassa: in Gestione non si vedono.
+
 ### Fine giornata
 
-**Chiusura Z** (**Altro… → Chiusura Z**, oppure **F10**): la cassa mostra il riepilogo (vendite, resi, incassi per pagamento, IVA) e
+**Chiusura Z** (linguetta **Cassa**, oppure **F10**): la cassa mostra il riepilogo (vendite, resi, incassi per pagamento, IVA) e
 chiede conferma. Prima vanno chiusi gli scontrini in attesa. Dopo la Z la cassa installa gli
 aggiornamenti, se ce ne sono.
 
@@ -90,9 +144,11 @@ aggiornamenti, se ce ne sono.
 
 Ogni cassa ha il suo aspetto, salvato su quel PC:
 
-- **Tema**: chiaro, scuro, alto contrasto (per luce forte o vista stanca);
+- **Stile (colori)**: chiaro, azzurro, blu notte, scuro, alto contrasto (per luce forte o vista
+  stanca). Cambia appena scelto;
+- **Schermata**: a linguette, oppure a colonne (l'unica che si personalizza trascinando i pezzi);
 - **Testo**: normale, grande, molto grande;
-- **Personalizza la schermata della cassa…**: si apre una finestra sopra la cassa e ogni modifica
+- **Personalizza la schermata della cassa…** (solo a colonne): si apre una finestra sopra la cassa e ogni modifica
   si vede subito. Si scelgono i pannelli (scontrino, giornale, tasti reparto e rapidi, tastierino,
   comandi, **contanti fissi**), in quale colonna stanno e in che ordine, la larghezza delle colonne,
   **Scambia sinistra e destra** (mancini, posizione dello scanner), quali comandi mostrare e in che
@@ -112,7 +168,8 @@ Ogni cassa ha il suo aspetto, salvato su quel PC:
 ## 2. La gestione (`mdr-gestione`)
 
 Si usa su un monitor normale. Si accede dalla voce **Impostazioni** (in fondo al menu a sinistra)
-con l'utente del negozio. Il **menu a sinistra** porta alle varie parti; le voci con un numero tra
+con l'utente del negozio. Il **menu a sinistra** porta alle varie parti: in alto
+quelle di ogni giorno, sotto le altre divise in gruppi; le voci con un numero tra
 parentesi hanno qualcosa da fare (es. "Magazzino (2)"). **Alt+1**, **Alt+2**… passano da una voce
 all'altra. Passando il mouse su titoli e tabelle compare una breve spiegazione; il tasto ⟳ aggiorna.
 
@@ -121,6 +178,10 @@ all'altra. Passando il mouse su titoli e tabelle compare una breve spiegazione; 
 La prima schermata: incasso del giorno (e il confronto con lo stesso giorno della settimana prima),
 scontrini, scontrino medio, incasso del mese, gli ultimi 14 giorni, le ore di punta, i pagamenti,
 gli articoli più venduti e lo stato delle casse. Si può guardare un giorno passato.
+I colori del programma si cambiano in **Impostazioni → Aspetto → Stile**: valgono subito e solo su quel PC.
+
+Se c'è qualcosa da sistemare (copia di sicurezza, fatture elettroniche) compare in alto un avviso con
+il suo tasto: **Vai alle fatture** apre la scheda giusta, **Cosa fare** spiega i passi.
 
 **Da fare**: ogni riga porta alla scheda giusta (carichi da approvare, fatture da controllare, prezzi
 da rivedere, sottoscorta, etichette, resi da verificare, chiusure che non quadrano).
@@ -132,7 +193,8 @@ segnalata subito a chi segue il server.
 
 - A sinistra l'elenco (cerca per codice, descrizione o barcode), a destra la **scheda**: prezzo,
   costo, ricarico e margine, giacenza, ultimo carico. **Salva** (dischetto) per le modifiche;
-  **Anagrafica…** per codice, reparto, barcode, fornitore.
+  **Anagrafica…** per codice, reparto, barcode, fornitore. La linguetta **Vendite** della scheda mostra i pezzi
+  venduti negli ultimi 12 mesi, venduto e guadagno di ogni anno e gli ultimi arrivi.
 - **Movimenti**, **Storico prezzi**, **Etichetta** (mette l'articolo tra quelle da stampare).
 - **Prezzi…**: ricalcolo in blocco dal ricarico per fornitore, reparto o categoria; si spuntano gli
   articoli e si applica. **Lascia i prezzi attuali** conferma un prezzo senza cambiarlo.
@@ -144,7 +206,8 @@ segnalata subito a chi segue il server.
 
 ### Magazzino
 
-- **Fatture in entrata da controllare**: le fatture dei fornitori arrivano da sole dallo SDI.
+- **Fatture in entrata da controllare**: le fatture dei fornitori arrivano da sole dallo SDI (con Aruba *a mano*
+  si importano dalla scheda Fatture, vedi sotto).
   **Controlla fattura…**: si abbinano le righe agli articoli, si correggono confezioni e quantità,
   poi **Approva e carica**. Solo allora le giacenze cambiano.
 - **Carichi da approvare**: la merce ricevuta col palmare contro una fattura; si controlla e si
@@ -156,6 +219,9 @@ segnalata subito a chi segue il server.
   ricontrollarli. **Chiudi e registra…** corregge le giacenze; con **Azzera gli articoli non
   contati** va a zero tutto quello che non è stato contato (inventario completo). **Rettifica un
   articolo…** corregge subito un solo articolo senza aprire un inventario.
+- **Giacenze sotto zero**: se ce ne sono, in alto compare quante sono e **Conta e correggi…**. Si parte dai più
+  venduti: si contano i pezzi, si scrive il numero, Invio e si passa al prossimo. Si può usare il lettore e
+  smettere quando si vuole. **Rifai l'ultima** corregge un numero sbagliato.
 - **Giacenze da file…** (conta da Excel).
 - **Proposta d'ordine…**: per fornitore, quanto ordinare per coprire i prossimi giorni dalle vendite
   recenti, arrotondato ai colli e tolta la merce già ordinata. I giorni sono quelli di **«Si ordina
@@ -206,9 +272,52 @@ adesivo si vede subito se il formato è giusto e se la stampante sposta la stamp
 
 ### Altre schede
 
+**Cerca** (la casella in alto, o **F3**): si scrive un nome, un codice, un barcode, un numero di fattura o di
+scontrino (`42-8`), un importo (`12,50`) o una data (`12/03/2025`) e si sceglie dall'elenco. Invio apre il primo.
+
+In **Vendite** ci sono anche **Confronto anni** (incassi mese per mese; l'anno in corso si confronta fino allo
+stesso giorno) e **Merce ferma** (articoli in giacenza che non si vendono da 3, 6, 12 o 24 mesi, con il valore al costo).
+**Guadagno** dice quanto resta nel periodo scelto (venduto senza IVA meno il costo della merce) per articolo,
+reparto o mese, e quali articoli rendono poco. Affitto, stipendi e altre spese non ci sono; le vendite sui tasti
+dei reparti e gli articoli senza costo restano fuori dal conto, con il totale scritto sopra. Per le vendite
+importate da SystemApp vale il costo che l'articolo aveva all'importazione. Se un articolo risulta venduto sotto
+costo, controllare che il suo costo sia quello di un pezzo e non della confezione intera.
+
 **Vendite** (report), **Fatture** (emesse ai clienti), **Clienti**, **Fornitori**, **Chiusure**
-(confronto con il registratore), **Resi da verificare**, **Operatori** (utenti, PIN, password),
+(confronto con il registratore), **Resi da verificare**, **Operatori** (utenti: nome, PIN e ruolo; casse; *Elimina* per gli uni e le altre),
 **Negozio** (dati per le fatture), **Palmare** (QR per collegare i palmari), **Impostazioni**.
+
+### Fatture elettroniche con Aruba
+
+In **Fatture** → **Collega le fatture…** un amministratore sceglie il servizio:
+
+- **Aruba, da solo**: le fatture partono e arrivano senza fare niente. Serve un account Premium, o uno base con la
+  delega a un Premium; si scrivono nome utente e password di Aruba.
+- **Aruba, a mano**: basta l'account base. Il codice destinatario resta quello di Aruba.
+
+Con *Aruba, a mano* compare il tasto **Aruba**:
+
+1. scegliere la fattura → **Salva il file della fattura scelta…**;
+2. **Apri il sito di Aruba**, usare **Carica fattura** (non *Importa*, che archivia soltanto fatture già inviate),
+   ricontrollare i dati e inviarla, oppure salvarla tra le bozze;
+3. **Segna: caricata sul sito**, e quando Aruba dà l'esito **Segna: consegnata** o **scartata**.
+
+Se sul sito si trova un errore, correggerlo qui (Clienti o Negozio) e salvare di nuovo il file: così i due restano uguali.
+
+**Scarica le fatture dei fornitori…**: si scaricano dal sito, e la finestra riconosce quelle che arrivano nella
+cartella Download (anche dentro uno zip). Non importa niente da sola: **Vedi la fattura**, poi **Importa** o
+**Scarta**. Quelle importate vanno in Magazzino, dove con **Controlla fattura…** si sistemano articoli, pezzi e
+prezzi: giacenze e prezzi cambiano solo confermando il carico.
+
+---
+
+### Entrare e uscire
+
+All'apertura la gestione chiede **chi sei**: si tocca il proprio nome e si scrive il PIN col tastierino; le
+schede compaiono dopo. Funziona anche solo col tocco, sul PC della cassa. Un nome che non c'è si scrive con
+*Altro nome…*; quando entra un amministratore l'elenco si completa da solo (i cassieri non ci sono: lavorano in cassa). *Esci / cambia utente* è in
+basso a destra. PIN dimenticato: *Operatori* → *Cambia PIN…*, o sul PC del server menu Start →
+*PIN della gestione*.
 
 ---
 

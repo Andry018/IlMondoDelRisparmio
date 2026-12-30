@@ -1,5 +1,6 @@
 #include "vistaserver.h"
 
+#include <QDateTime>
 #include <QComboBox>
 #include <QJsonArray>
 #include <QMessageBox>
@@ -88,6 +89,14 @@ void mostraErroreServer(QWidget* parent, const QString& titolo, const RispostaSe
     QMessageBox::warning(parent, titolo,
                          r.stato == 0 ? QStringLiteral("Server non raggiungibile:\n%1").arg(r.errore)
                                       : r.errore);
+}
+
+QString filtroGiorni(const QString& campo, const QDate& dal, const QDate& al)
+{
+    const auto istante = [](const QDate& d) {
+        return ClientServer::valoreFiltro(QDateTime(d, QTime(0, 0)).toUTC().toString(Qt::ISODate));
+    };
+    return QStringLiteral("%1=gte.%2&%1=lt.%3").arg(campo, istante(dal), istante(al.addDays(1)));
 }
 
 } // namespace mdr

@@ -13,10 +13,35 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QIcon>
+#include <QLockFile>
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+namespace {
+
+// La finestra della gestione già aperta (titolo di FinestraGestione) torna in primo piano.
+bool portaDavanti()
+{
+#ifdef Q_OS_WIN
+    const HWND finestra = FindWindowW(nullptr, L"Mondo del Risparmio \u2014 Gestione");
+    if (!finestra || !IsWindowVisible(finestra))
+        return false;
+    if (IsIconic(finestra))
+        ShowWindow(finestra, SW_RESTORE);
+    SetForegroundWindow(finestra);
+    return true;
+#else
+    return false;
+#endif
+}
+
+} // namespace
 
 int main(int argc, char* argv[])
 {
@@ -38,10 +63,12 @@ int main(int argc, char* argv[])
                                 QStringLiteral("Finestra di dimensione fissa, es. 1024x768 (prove)."), QStringLiteral("LxA"));
     QCommandLineOption confermaAvvio(QStringLiteral("conferma-avvio"),
                                      QStringLiteral("Usata da aggiorna.ps1: conferma che la nuova versione parte."));
+    QCommandLineOption dopoAggiornamento(QStringLiteral("dopo-aggiornamento"),
+                                         QStringLiteral("Usata da aggiorna.ps1: aggiornamento non riuscito, non riprovare subito."));
     QCommandLineOption primaInstallazione(QStringLiteral("prima-installazione"),
-                                          QStringLiteral("Rifà la prima installazione guidata (server e accesso)."));
+                                          QStringLiteral("Rifà la prima installazione guidata (server del negozio)."));
     opzioni.addVersionOption();
-    opzioni.addOptions({cartella, finestra, confermaAvvio, primaInstallazione});
+    opzioni.addOptions({cartella, finestra, confermaAvvio, dopoAggiornamento, primaInstallazione});
     opzioni.process(app);
 
     // Cartella e file propri, separati da quelli di mdr-cassa: i due programmi possono girare
@@ -55,15 +82,35 @@ int main(int argc, char* argv[])
         QThread::msleep(100);
     const QString fileArchivio = dati.absoluteFilePath(QStringLiteral("gestione.sqlite"));
     const QString fileImpostazioni = dati.absoluteFilePath(QStringLiteral("mdr-gestione.ini"));
+    mdr::applicaStile(mdr::caricaTema(fileImpostazioni));   // quello scelto nelle Impostazioni
 
     // Aggiornamento già scaricato e verificato: si installa adesso (vedi mdr-cassa).
-    if (!opzioni.isSet(confermaAvvio) && mdr::installaSePronto(dati.absolutePath()))
+    // Non se il server del negozio è ancora alla versione vecchia (vedi serverPronto).
+    if (!opzioni.isSet(confermaAvvio) && !opzioni.isSet(dopoAggiornamento)
+        && mdr::installaSePronto(dati.absolutePath(), QUrl(mdr::Impostazioni::carica(fileImpostazioni).server)))
         return 0;
+
+    // Una sola gestione: sul PC del server parte da sola all'accensione, e chi tocca l'icona intanto
+    // deve ritrovare quella, non aprirne un'altra sullo stesso archivio.
+    QLockFile unaSola(dati.absoluteFilePath(QStringLiteral("mdr-gestione.lock")));
+    unaSola.setStaleLockTime(0);   // vale finché il programma che l'ha preso è vivo
+    if (!unaSola.tryLock(300)) {
+        if (!opzioni.isSet(confermaAvvio) && !opzioni.isSet(cartella) && portaDavanti())
+            return 0;
+        if (!unaSola.tryLock(5000)) {   // dopo un aggiornamento quella di prima può essere in chiusura
+            if (opzioni.isSet(confermaAvvio))
+                return 1;
+            QMessageBox::information(nullptr, QStringLiteral("Gestione già aperta"),
+                                     QStringLiteral("La gestione è già aperta su questo PC: usare quella finestra."));
+            return 0;
+        }
+    }
 
     // Primo avvio o richiesta: procedura guidata (vedi mdr-cassa)
     const bool primoAvvio = !QFileInfo::exists(fileImpostazioni);
     auto impostazioni = mdr::Impostazioni::carica(fileImpostazioni);
-    if ((primoAvvio || opzioni.isSet(primaInstallazione)) && !opzioni.isSet(confermaAvvio)) {
+    // Senza un server non c'è un accesso da fare: si chiede di trovarlo, non si apre il menu
+    if ((primoAvvio || impostazioni.server.isEmpty() || opzioni.isSet(primaInstallazione)) && !opzioni.isSet(confermaAvvio)) {
         mdr::PrimaInstallazione guida(mdr::Postazione::Gestione, impostazioni);
         if (guida.exec() == QDialog::Accepted) {
             impostazioni = guida.impostazioni();
@@ -98,6 +145,8 @@ int main(int argc, char* argv[])
     mdr::avviaServerLocale(&principale, [&principale](bool avviato) {
         if (avviato)
             principale.attendiServer();
+        else
+            principale.serverLocaleAssente();
     });
     if (opzioni.isSet(confermaAvvio)) {
         QTimer::singleShot(3000, &principale, [cartellaDati = dati.absolutePath()] {

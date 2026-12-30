@@ -2,10 +2,12 @@
 
 #include "comune.h"
 #include "core/codicefiscale.h"
+#include "dialogocassa.h"
 #include "dialogocontanti.h"
 #include "dialogooperatore.h"
 #include "modificaschermata.h"
 #include "pannellocontanti.h"
+#include "schermatalinguette.h"
 #include "stile.h"
 
 #include <QApplication>
@@ -90,12 +92,14 @@ VistaCassa::VistaCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, QW
     auto* sinistra = new QVBoxLayout(pannelloScontrino);
     sinistra->setContentsMargins(0, 0, 0, 0);
     m_pannelli[Pannello::Scontrino] = pannelloScontrino;
+    m_postoScontrino = sinistra;
     m_codice = new QLineEdit(this);
     m_codice->setObjectName("codice");
     m_codice->setPlaceholderText(QStringLiteral("Barcode, codice o prezzo + reparto"));
     m_codice->setToolTip(QStringLiteral("3*1001 = 3 pezzi dell'articolo 1001; 250 + reparto = 2,50"));
     caratteri(m_codice, 16);
     auto* rigaCodice = new QHBoxLayout;
+    m_rigaCodice = rigaCodice;
     rigaCodice->addWidget(m_codice, 1);
     // Cerca per descrizione: quando il barcode non si legge e il codice non si ricorda
     auto* cerca = new QPushButton(QStringLiteral("Cerca"), this);
@@ -124,6 +128,11 @@ VistaCassa::VistaCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, QW
     sinistra->addLayout(rigaCodice);
 
     auto* scontrini = new QHBoxLayout;
+    m_rigaScontrini = scontrini;
+    m_dueScontrini = new QWidget(this);
+    auto* dueScontrini = new QHBoxLayout(m_dueScontrini);
+    dueScontrini->setContentsMargins(0, 0, 0, 0);
+    scontrini->addWidget(m_dueScontrini, 4);
     for (int i = 0; i < 2; ++i) {
         auto* b = new QPushButton(this);
         b->setObjectName(QStringLiteral("scontrino_%1").arg(i + 1));
@@ -134,7 +143,7 @@ VistaCassa::VistaCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, QW
         b->setStyleSheet(stileAttivabile());
         connect(b, &QPushButton::clicked, this, [this, i] { cambiaScontrino(i); });
         m_tastiScontrino[i] = b;
-        scontrini->addWidget(b, 2);
+        dueScontrini->addWidget(b);
     }
     m_tastoVerifica = pulsanteComando(QStringLiteral("Verifica prezzo"), Qt::Key_F12, this);
     m_tastoVerifica->setObjectName("verifica_prezzo");
@@ -151,8 +160,13 @@ VistaCassa::VistaCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, QW
     cf->setToolTip(QStringLiteral("Codice fiscale del cliente sullo scontrino, per le spese sanitarie (Ctrl+F)"));
     connect(cf, &QPushButton::clicked, this, &VistaCassa::chiediCodiceFiscale);
     scontrini->addWidget(cf, 1);
-    for (auto* b : {m_tastoVerifica, ristampa, cf})
+    for (auto* b : {m_tastoVerifica, ristampa, cf}) {
         caratteri(b, 11);
+        // Scorciatoia a parte: quella di un pulsante nascosto (schermata a linguette) non funziona
+        auto* s = new QShortcut(b->shortcut(), this);
+        b->setShortcut({});
+        connect(s, &QShortcut::activated, b, &QPushButton::click);
+    }
     sinistra->addLayout(scontrini);
 
     richiestaCodiceFiscale = [this](const QString& spiegazione) -> std::optional<QString> {
@@ -337,7 +351,11 @@ VistaCassa::VistaCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, QW
 
     // Contanti fissi: banconote, monete e resto sempre sullo schermo (se scelto nell'aspetto)
     m_contanti = new PannelloContanti(this);
-    connect(m_contanti, &PannelloContanti::incassa, this, [this] { paga(TipoPagamento::Contanti); });
+    connect(m_contanti, &PannelloContanti::incassa, this, [this] {
+        m_incassaPannello = true;
+        paga(TipoPagamento::Contanti);
+        m_incassaPannello = false;
+    });
     connect(m_contanti, &PannelloContanti::tocco, this, &VistaCassa::attiva);
     m_pannelli[Pannello::Contanti] = m_contanti;
 
@@ -372,8 +390,13 @@ VistaCassa::VistaCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, QW
     m_grigliaReparti = new QGridLayout;
     centro->addLayout(m_grigliaReparti, 1);
     m_pannelli[Pannello::Tasti] = pannelloTasti;
+    m_linguette = new SchermataLinguette(this);
+    connect(m_linguette, &SchermataLinguette::premuto, this, &VistaCassa::premiLinguette);
+    connect(m_linguette, &SchermataLinguette::banconota, this, &VistaCassa::pagaBanconota);
+    m_principale->addWidget(m_linguette, 1);
     aggiornaReparti();
     disponi();
+    m_linguette->applica(m_aspetto);
     icone();
 
     connect(m_codice, &QLineEdit::returnPressed, this, &VistaCassa::leggiCodice);
@@ -420,9 +443,9 @@ void VistaCassa::creaComandi()
             " border-radius: 4px; }"
             "QPushButton:pressed { background: #0d47a1; }"));
     m_comandi["annulla"]->setStyleSheet(QStringLiteral(
-        "QPushButton { background: palette(button); color: #c62828; font-weight: bold; border: 2px solid #c62828;"
+        "QPushButton { background: palette(button); color: %1; font-weight: bold; border: 2px solid %1;"
         " border-radius: 4px; }"
-        "QPushButton:pressed { background: #f8d7d7; }"));
+        "QPushButton:pressed { background: palette(midlight); }").arg(coloriAttuali().pericolo.name()));
     connect(m_comandi["contanti"], &QPushButton::clicked, this, [this] { paga(TipoPagamento::Contanti); });
     connect(m_comandi["carta"], &QPushButton::clicked, this, [this] { paga(TipoPagamento::Carta); });
     connect(m_comandi["bancomat"], &QPushButton::clicked, this, [this] { paga(TipoPagamento::Bancomat); });
@@ -448,6 +471,13 @@ void VistaCassa::altriComandi()
     for (const auto& c : tuttiIComandi())
         if (c.chiave != QLatin1String("altro") && (sempre.contains(c.chiave) || !m_aspetto.comandi.contains(c.chiave)))
             chiavi << c.chiave;
+    // Comandi che nella schermata a colonne stanno solo qui
+    const QList<QPair<QString, QString>> soloQui = {{QStringLiteral("fondo_cassa"), QStringLiteral("Fondo cassa")},
+                                                    {QStringLiteral("prelievo"), QStringLiteral("Prelievo")},
+                                                    {QStringLiteral("rapporto_cassa"), QStringLiteral("Rapporto di cassa")},
+                                                    {QStringLiteral("lotteria"), QStringLiteral("Codice lotteria")}};
+    for (const auto& s : soloQui)
+        chiavi << s.first;
     QDialog d(this);
     d.setWindowTitle(QStringLiteral("Cassa"));
     d.setObjectName("altri_comandi");
@@ -455,7 +485,13 @@ void VistaCassa::altriComandi()
     auto* griglia = new QGridLayout;
     QString scelto;
     for (int i = 0; i < chiavi.size(); ++i) {
-        const auto c = *comando(chiavi[i]);
+        Comando c;
+        if (const auto noto = comando(chiavi[i]))
+            c = *noto;
+        else
+            for (const auto& s : soloQui)
+                if (s.first == chiavi[i])
+                    c = {s.first, s.second, {}};
         auto* b = new QPushButton(c.tasto.isEmpty() ? c.testo : QStringLiteral("%1\n%2").arg(c.testo, c.tasto.toString()), &d);
         b->setObjectName(QStringLiteral("altro_%1").arg(c.chiave));
         b->setMinimumSize(200, 72);
@@ -476,15 +512,15 @@ void VistaCassa::altriComandi()
     layout->addWidget(chiudi);
     esegui(d);
     attiva();
-    if (auto* b = m_comandi.value(scelto))
-        b->click();   // stesso comando del tasto (e del tasto F)
+    if (!scelto.isEmpty())
+        premiLinguette(scelto);   // stesso comando del tasto (e del tasto F)
 }
 
 void VistaCassa::apriCassetto()
 {
     // Senza vendita il cassetto si apre solo con chi è alla cassa identificato; resta nel giornale
     if (!assicuraOperatore(this, m_archivio, m_op)) {
-        messaggio(QStringLiteral("Identificarsi con codice e PIN (tasto Operatore)"), true);
+        messaggio(QStringLiteral("Identificarsi con nome e PIN (tasto Operatore)"), true);
         return;
     }
     const auto esito = m_op.rt().aperturaCassetto();
@@ -500,7 +536,9 @@ void VistaCassa::apriCassetto()
 
 void VistaCassa::altriPagamenti()
 {
-    const QList<TipoPagamento> tipi = {TipoPagamento::Satispay, TipoPagamento::BuonoPasto, TipoPagamento::NonRiscosso};
+    // Niente buono pasto: il negozio non vende alimentari e non può accettarli.
+    // Niente Satispay: il negozio non lo usa (il tipo resta per leggere le vendite vecchie).
+    const QList<TipoPagamento> tipi = {TipoPagamento::NonRiscosso};
     QStringList nomi;
     for (auto t : tipi)
         nomi << nomePagamento(t);
@@ -510,8 +548,106 @@ void VistaCassa::altriPagamenti()
         paga(tipi[nomi.indexOf(scelto)]);
 }
 
+void VistaCassa::premiLinguette(const QString& comando)
+{
+    // Stessa azione dei tasti della schermata a colonne: si preme quello, anche se non si vede
+    static const QHash<QString, QString> altri{
+        {QStringLiteral("quantita_riga"), QStringLiteral("quantita")},
+        {QStringLiteral("sconto_riga"), QStringLiteral("sconto")},
+        {QStringLiteral("operatore_cassa"), QStringLiteral("operatore")},
+    };
+    if (auto* b = m_comandi.value(altri.value(comando, comando)))
+        b->click();
+    else if (comando == QLatin1String("reso"))
+        emit resoRichiesto();
+    else if (comando == QLatin1String("fattura_ultimo"))
+        emit fatturaRichiesta(true);
+    else if (comando == QLatin1String("fattura_altro"))
+        emit fatturaRichiesta(false);
+    else if (comando == QLatin1String("non_riscosso"))
+        paga(TipoPagamento::NonRiscosso);
+    else if (comando == QLatin1String("shopper"))
+        vendiTastoRapido(m_aspetto.tastoShopper());
+    else if (comando == QLatin1String("cerca"))
+        cercaArticolo();
+    else if (comando == QLatin1String("verifica_prezzo"))
+        verificaPrezzo();
+    else if (comando == QLatin1String("codice_fiscale"))
+        chiediCodiceFiscale();
+    else if (comando == QLatin1String("lotteria"))
+        chiediCodiceLotteria();
+    else if (comando == QLatin1String("fondo_cassa"))
+        movimentoCassa(QStringLiteral("fondo"));
+    else if (comando == QLatin1String("prelievo"))
+        movimentoCassa(QStringLiteral("prelievo"));
+    else if (comando == QLatin1String("rapporto_cassa"))
+        rapportoCassa();
+    else if (comando == QLatin1String("ristampa"))
+        ristampaUltimo();
+    else if (comando == QLatin1String("guida"))
+        guidaTasti();
+    else if (comando == QLatin1String("aspetto"))
+        emit aspettoRichiesto();
+}
+
+void VistaCassa::pagaBanconota(int centesimi)
+{
+    if (carr().vuoto()) {
+        messaggio(QStringLiteral("Nessuno scontrino da pagare"), true);
+        return;
+    }
+    paga(TipoPagamento::Contanti, Money::fromCents(centesimi));
+}
+
+void VistaCassa::ospitaLinguette(bool dentro)
+{
+    if (dentro == m_ospitati)
+        return;
+    m_ospitati = dentro;
+    if (dentro) {
+        m_linguette->ospita({m_codice, m_righe, m_dueScontrini, m_messaggio, m_avvisoRt,
+                             m_pannelli[Pannello::Tastierino], m_pannelli[Pannello::Tasti], m_contanti, m_giornale});
+    } else {
+        m_linguette->lascia();
+        // Ognuno al suo posto nel pannello dello scontrino (gli altri pannelli li mette disponi)
+        m_rigaCodice->insertWidget(0, m_codice, 1);
+        m_rigaScontrini->insertWidget(0, m_dueScontrini, 4);
+        m_postoScontrino->insertWidget(2, m_righe, 1);
+        m_postoScontrino->insertWidget(4, m_messaggio);
+        m_postoScontrino->insertWidget(5, m_avvisoRt);
+        for (QWidget* w : {static_cast<QWidget*>(m_codice), m_dueScontrini, static_cast<QWidget*>(m_righe),
+                           static_cast<QWidget*>(m_messaggio)})
+            w->show();
+    }
+    m_giornale->setMaximumHeight(dentro ? QWIDGETSIZE_MAX : 80);
+    m_righe->setHorizontalHeaderLabels(dentro ? QStringList{"DESCRIZIONE", "Q.TÀ", "PREZZO", "SCONTO", "EURO", ""}
+                                              : QStringList{"Descrizione", "Q.tà", "Prezzo", "Sconto", "Totale", ""});
+    m_righe->horizontalHeaderItem(0)->setTextAlignment(dentro ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignCenter);
+    for (int c : {1, 4})
+        m_righe->horizontalHeaderItem(c)->setTextAlignment(dentro ? Qt::AlignRight | Qt::AlignVCenter : Qt::AlignCenter);
+    m_righe->setAlternatingRowColors(!dentro);
+    m_righe->setWordWrap(!dentro);
+}
+
 void VistaCassa::disponi()
 {
+    const bool linguette = aLinguette();
+    ospitaLinguette(linguette);
+    m_linguette->setVisible(linguette);
+    if (linguette) {
+        for (int c = 0; c < AspettoCassa::numeroColonne; ++c) {
+            m_scorrimenti[c]->hide();
+            m_principale->setStretch(c, 0);
+        }
+        for (const auto p : {Pannello::Scontrino, Pannello::Comandi})
+            m_pannelli[p]->hide();   // qui ci sono i tasti delle pagine
+        for (auto* b : std::as_const(m_comandi))
+            b->hide();
+        // Come sulla carta: descrizione, quantità e importo; prezzo e sconto sotto la descrizione
+        m_righe->setColumnHidden(2, true);
+        m_righe->setColumnHidden(3, true);
+        return;
+    }
     // Pannelli nelle colonne, nell'ordine dell'aspetto; i nascosti restano fuori dai layout
     for (auto* w : std::as_const(m_pannelli))
         for (auto* l : m_colonne)
@@ -576,7 +712,7 @@ void VistaCassa::attiva()
 
 void VistaCassa::messaggio(const QString& testo, bool errore)
 {
-    m_messaggio->setStyleSheet(errore ? QStringLiteral("color: #c62828;") : QString());
+    m_messaggio->setStyleSheet(errore ? QStringLiteral("color: %1;").arg(coloriAttuali().pericolo.name()) : QString());
     m_messaggio->setText(testo);
     if (errore) {
         QApplication::beep();
@@ -656,6 +792,13 @@ void VistaCassa::leggi(const QString& input)
             impostaCodiceFiscale(cf);
             return;
         }
+        // Codice lotteria letto dal telefono del cliente (con almeno una lettera: solo cifre
+        // sarebbe un codice a barre corto non in archivio)
+        static const QRegularExpression lettera(QStringLiteral("[A-Za-z]"));
+        if (!quantita && !carr().vuoto() && codiceLotteriaValido(testo.toUpper()) && testo.contains(lettera)) {
+            impostaCodiceLotteria(testo);
+            return;
+        }
         messaggio(QStringLiteral("Articolo non trovato: %1").arg(testo), true);
         return;
     }
@@ -665,9 +808,9 @@ void VistaCassa::leggi(const QString& input)
         verificaPrezzo(testo);
         return;
     }
-    // Con gli operatori sincronizzati dal server, si vende solo dopo codice e PIN.
+    // Con gli operatori sincronizzati dal server, si vende solo dopo nome e PIN.
     if (!assicuraOperatore(this, m_archivio, m_op)) {
-        messaggio(QStringLiteral("Identificarsi con codice e PIN (tasto Operatore)"), true);
+        messaggio(QStringLiteral("Identificarsi con nome e PIN (tasto Operatore)"), true);
         return;
     }
     emit operatoreCambiato();
@@ -730,7 +873,8 @@ void VistaCassa::aggiornaReparti()
         }
         delete item;
     }
-    const int colonne = std::clamp(m_aspetto.colonneTasti, 1, 4);
+    // La pagina delle linguette è larga il doppio di una colonna: quattro tasti per riga
+    const int colonne = aLinguette() ? 4 : std::clamp(m_aspetto.colonneTasti, 1, 4);
     // Reparti scelti nell'aspetto della cassa; se nessuno, quelli al 22% e al 5%: gli articoli hanno
     // già la loro IVA, i tasti servono per gli articoli liberi. Sotto, i tasti rapidi.
     QList<Reparto> reparti;
@@ -857,6 +1001,18 @@ void VistaCassa::applicaAspetto(const AspettoCassa& aspetto)
         w->setStyleSheet(QString());
         w->setStyleSheet(stile);
     }
+    m_linguette->applica(m_aspetto);
+    // Tastierino: C in rosso, X in arancio, Invio pieno (si trovano senza leggerli)
+    const auto& colori = coloriAttuali();
+    const QString bordo = QStringLiteral("QPushButton { color: %1; border: 2px solid %1; border-radius: 6px; }");
+    for (const auto& [nome, stile] : {std::pair{QStringLiteral("tasto_C"), bordo.arg(colori.pericolo.name())},
+                                      std::pair{QStringLiteral("tasto_X"), bordo.arg(colori.avviso.name())},
+                                      std::pair{QStringLiteral("tasto_Invio"),
+                                                QStringLiteral("QPushButton { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; }"
+                                                               "QPushButton:pressed { background: %3; }")
+                                                    .arg(colori.primario.name(), colori.testoSuPrimario.name(), colori.primarioScuro.name())}})
+        if (auto* b = findChild<QPushButton*>(nome))
+            b->setStyleSheet(stile);
     // I tasti reparto e rapidi si rifanno: i loro caratteri non vanno ricordati due volte
     aggiornaReparti();
     // Prima si dispongono i pannelli: spostati in un'altra colonna cambiano genitore, e il foglio di
@@ -873,6 +1029,16 @@ void VistaCassa::applicaAspetto(const AspettoCassa& aspetto)
         vivi.append({w, punti});
     }
     m_caratteri = vivi;
+    // Righe col carattere della carta nella schermata a linguette
+    QFont carta = m_righe->font();
+    carta.setFamily(aLinguette() ? carattereScontrino() : font().family());
+    m_righe->setFont(carta);
+    m_vuoto->setStyleSheet(aLinguette() ? QStringLiteral("color: %1; font-family: '%2';").arg(coloriAttuali().testoSecondario.name(), carattereScontrino())
+                                        : QStringLiteral("color: palette(mid);"));
+    // Un punto in meno: la scritta sta su due righe anche col carattere fisso
+    QFont invito = m_vuoto->font();
+    invito.setPointSize(m_aspetto.punti(aLinguette() ? 11 : 14));
+    m_vuoto->setFont(invito);
     m_contanti->caratteri(m_aspetto.scala());
     m_contanti->impostaTagli(m_aspetto.tagliContanti);
     disponi();
@@ -899,6 +1065,10 @@ QString VistaCassa::nomeIcona(const QString& tasto)
         {QStringLiteral("cassetto"), QStringLiteral("cassetto")},
         {QStringLiteral("operatore"), QStringLiteral("operatore")},
         {QStringLiteral("altro"), QStringLiteral("cassa")},
+        {QStringLiteral("fondo_cassa"), QStringLiteral("contanti")},
+        {QStringLiteral("prelievo"), QStringLiteral("cassetto")},
+        {QStringLiteral("rapporto_cassa"), QStringLiteral("elenco")},
+        {QStringLiteral("lotteria"), QStringLiteral("promozioni")},
         {QStringLiteral("barra_cassa"), QStringLiteral("cassa")},
         {QStringLiteral("barra_cassetto"), QStringLiteral("cassetto")},
         {QStringLiteral("barra_operatore"), QStringLiteral("operatore")},
@@ -919,7 +1089,7 @@ void VistaCassa::icona(QPushButton* b, const QString& tasto)
     const bool colorato = tasto == QLatin1String("contanti") || tasto == QLatin1String("carta")
                        || tasto == QLatin1String("bancomat");
     const QColor colore = colorato ? QColor(Qt::white)
-                        : tasto == QLatin1String("annulla") ? QColor(0xc6, 0x28, 0x28)
+                        : tasto == QLatin1String("annulla") ? coloriAttuali().pericolo
                                                             : palette().color(QPalette::ButtonText);
     const int lato = m_aspetto.punti(22);
     b->setProperty("icona_fissa", true);   // l'icona la sceglie la cassa (installaIconeTasti non la cambia)
@@ -1016,7 +1186,7 @@ bool VistaCassa::vendiReparto(int numero, std::optional<Money> prezzo, const QSt
     if (!r)
         return false;
     if (!assicuraOperatore(this, m_archivio, m_op)) {
-        messaggio(QStringLiteral("Identificarsi con codice e PIN (tasto Operatore)"), true);
+        messaggio(QStringLiteral("Identificarsi con nome e PIN (tasto Operatore)"), true);
         return false;
     }
     emit operatoreCambiato();
@@ -1105,7 +1275,7 @@ void VistaCassa::vendiTastoRapido(int indice)
 QList<VistaCassa::VoceGuida> VistaCassa::vociGuida()
 {
     return {
-        {QStringLiteral("F1"), QStringLiteral("Operatore: codice e PIN di chi vende")},
+        {QStringLiteral("F1"), QStringLiteral("Operatore: nome e PIN di chi vende")},
         {QStringLiteral("F2"), QStringLiteral("Articolo libero con descrizione, prezzo e reparto")},
         {QStringLiteral("F3"), QStringLiteral("Sconto: % sulla riga, % o € sul totale, arrotonda a…")},
         {QStringLiteral("F4"), QStringLiteral("Storna la riga scelta")},
@@ -1599,6 +1769,71 @@ void VistaCassa::chiediCodiceFiscale()
     attiva();
 }
 
+bool VistaCassa::impostaCodiceLotteria(const QString& testo)
+{
+    const auto codice = normalizzaCodiceFiscale(testo);
+    if (!codice.isEmpty() && !codiceLotteriaValido(codice)) {
+        messaggio(QStringLiteral("Codice lotteria non valido: %1").arg(codice), true);
+        return false;
+    }
+    const bool toglieCf = !codice.isEmpty() && !carr().codiceFiscale().isEmpty();
+    carr().impostaCodiceLotteria(codice);
+    aggiorna();
+    messaggio(codice.isEmpty() ? QStringLiteral("Scontrino senza codice lotteria")
+              : toglieCf       ? QStringLiteral("Codice lotteria %1: tolto il codice fiscale, non possono stare insieme").arg(codice)
+                               : QStringLiteral("Codice lotteria %1: vale pagando con la carta").arg(codice));
+    return true;
+}
+
+void VistaCassa::chiediCodiceLotteria()
+{
+    if (carr().vuoto()) {
+        messaggio(QStringLiteral("Passare prima gli articoli, poi il codice lotteria"), true);
+        attiva();
+        return;
+    }
+    DialogoLotteria d(carr().codiceLotteria(), this);
+    if (esegui(d) == QDialog::Accepted)
+        impostaCodiceLotteria(d.codice());
+    attiva();
+}
+
+void VistaCassa::movimentoCassa(const QString& tipo)
+{
+    if (!assicuraOperatore(this, m_archivio, m_op)) {
+        messaggio(QStringLiteral("Identificarsi con nome e PIN (tasto Operatore)"), true);
+        return;
+    }
+    emit operatoreCambiato();
+    const bool prelievo = tipo == QLatin1String("prelievo");
+    DialogoMovimento d(tipo, m_op.riepilogo().contantiCassetto(), this);
+    if (esegui(d) == QDialog::Accepted) {
+        const QString nome = prelievo ? QStringLiteral("Prelievo") : QStringLiteral("Fondo cassa");
+        QString errore;
+        if (m_op.registraMovimento(tipo, d.importo(), d.motivo(), &errore)) {
+            log(QStringLiteral("%1 %2 %3").arg(nome.toUpper(), euro(d.importo()), d.motivo()).trimmed());
+            const auto cassetto = m_op.rt().aperturaCassetto();
+            messaggio(QStringLiteral("%1 di %2 registrato%3").arg(nome, euro(d.importo()),
+                          cassetto.ok ? QString() : QStringLiteral(" (cassetto non aperto: %1)").arg(cassetto.errore)));
+        } else {
+            messaggio(QStringLiteral("%1 NON registrato: %2").arg(nome, errore), true);
+        }
+    }
+    attiva();
+}
+
+void VistaCassa::rapportoCassa()
+{
+    if (!assicuraOperatore(this, m_archivio, m_op)) {
+        messaggio(QStringLiteral("Identificarsi con nome e PIN (tasto Operatore)"), true);
+        return;
+    }
+    emit operatoreCambiato();
+    DialogoRapporto d(m_op, m_archivio, this);
+    esegui(d);
+    attiva();
+}
+
 void VistaCassa::paga(TipoPagamento tipo, std::optional<Money> importo)
 {
     // Una quantità ancora in scrittura vale prima di incassare
@@ -1625,16 +1860,19 @@ void VistaCassa::paga(TipoPagamento tipo, std::optional<Money> importo)
 
     if (!importo) {
         importo = carr().residuo();
-        if (tipo == TipoPagamento::Contanti && m_aspetto.mostrato(Pannello::Contanti)) {
-            // Contanti fissi: quanto toccato nel pannello, o un importo scritto nel campo
-            // ("2000" o "20,00" + Contanti), altrimenti l'importo esatto.
-            if (m_contanti->ricevuto() > Money()) {
-                importo = m_contanti->ricevuto();
-            } else if (const auto scritto = prezzoDaTastierino(m_codice->text()); scritto && *scritto > Money()) {
-                importo = *scritto;
-                m_codice->clear();
-            }
-        } else if (tipo == TipoPagamento::Contanti) {
+        const auto scritto = prezzoDaTastierino(m_codice->text());
+        const bool fissi = m_aspetto.mostrato(Pannello::Contanti) && !aLinguette();
+        if (tipo == TipoPagamento::Contanti && (fissi || aLinguette()) && m_contanti->ricevuto() > Money()) {
+            // Contanti fissi (o pagina Contanti): quanto toccato nel pannello
+            importo = m_contanti->ricevuto();
+        } else if (tipo == TipoPagamento::Contanti && (fissi || aLinguette()) && scritto && *scritto > Money()
+                   && *scritto <= Money::fromCents(1000000)) {
+            // Un importo scritto nel campo: "2000" o "20,00" + Contanti (non un barcode rimasto lì)
+            importo = *scritto;
+            m_codice->clear();
+        } else if (tipo == TipoPagamento::Contanti && m_incassaPannello) {
+            // "Incassa contanti (esatto)" nella pagina Contanti: niente finestra
+        } else if (tipo == TipoPagamento::Contanti && !fissi) {
             DialogoContanti dialogo(carr().residuo(), this, m_aspetto.tagliContanti);
             if (dialogo.exec() != QDialog::Accepted)
                 return;
@@ -1671,12 +1909,23 @@ void VistaCassa::emetti()
     if (!esito.ok) {
         log(QStringLiteral("ERRORE emissione: %1").arg(esito.errore));
         segnalaRt({false, esito.errore});
-        QMessageBox::warning(this, QStringLiteral("Registratore"), esito.errore);
+        QMessageBox::warning(this, QStringLiteral("Registratore"),
+                             carr().codiceLotteriaUtile().isEmpty()
+                                 ? esito.errore
+                                 : esito.errore + QStringLiteral("\n\nSe succede ancora, togliere il codice lotteria "
+                                                                 "(tasto Codice lotteria, lasciare vuoto) e riprovare."));
         azzeraPagamenti();
         aggiorna();
         return;
     }
     segnalaRt({true});
+
+    if (esito.prova) {
+        log(QStringLiteral("SIMULAZIONE stampata (documento NON fiscale, %1): vendita NON registrata")
+                .arg(euro(carr().totale())));
+    }
+    for (const auto& a : esito.fiscale.avvisi)
+        log(QStringLiteral("  avviso: %1").arg(a));
 
     const Money resto = -carr().residuo();
     QStringList pagamenti;
@@ -1701,9 +1950,27 @@ void VistaCassa::emetti()
         m_op.rt().aperturaCassetto();
 
     const Money totale = carr().totale();
+    Emesso emessoOra{carr(), pagamenti.join(QStringLiteral(" + ")).toUpper(), resto > Money() ? resto : totale, resto > Money(), {}};
+    if (emessoOra.resto)
+        emessoOra.titolo = QStringLiteral("RESTO");
+    else if (carr().pagamenti().size() == 1)
+        emessoOra.titolo = nomePagamento(carr().pagamenti().first().tipo).toUpper();
+    if (const auto chi = m_archivio.operatorePerId(m_op.operatore()))
+        emessoOra.piede << QStringLiteral("OPERATORE %1").arg(chi->nome);
+    emessoOra.piede << QStringLiteral("%1   %2").arg(m_op.terminale(), QDateTime::currentDateTime().toString(QStringLiteral("dd/MM/yyyy HH:mm")))
+                    << (esito.prova ? QStringLiteral("SIMULAZIONE, NON FISCALE")
+                                    : QStringLiteral("DOC. %1-%2").arg(esito.fiscale.numeroAzzeramento, 4, 10, QChar('0'))
+                                                                  .arg(esito.fiscale.numeroDocumento, 4, 10, QChar('0')));
+    const bool lotteriaPersa = !carr().codiceLotteria().isEmpty() && carr().codiceLotteriaUtile().isEmpty();
+    if (lotteriaPersa)
+        emessoOra.carrello.impostaCodiceLotteria({});   // non è sullo scontrino
     carr().svuota();
-    QString testo = resto > Money() ? QStringLiteral("Scontrino emesso — RESTO %1").arg(euro(resto))
-                                    : QStringLiteral("Scontrino emesso");
+    m_emesso = emessoOra;
+    const QString emesso = esito.prova ? QStringLiteral("Simulazione stampata (NON fiscale)")
+                                       : QStringLiteral("Scontrino emesso");
+    QString testo = resto > Money() ? QStringLiteral("%1 — RESTO %2").arg(emesso, euro(resto)) : emesso;
+    if (lotteriaPersa)
+        testo += QStringLiteral(" · senza lotteria: vale solo con la carta, da 1 euro");
     const int altro = 1 - m_attivo;
     if (!m_carrelli[altro].vuoto()) {
         m_attivo = altro;
@@ -1748,10 +2015,16 @@ void VistaCassa::chiusuraGiornaliera()
     rigaTab(QStringLiteral("Vendite"), QStringLiteral("%1 — %2").arg(r.vendite).arg(euro(r.totaleVendite)));
     rigaTab(QStringLiteral("Resi"), QStringLiteral("%1 — %2").arg(r.resi).arg(euro(r.totaleResi)));
     rigaTab(QStringLiteral("Annullate"), QString::number(r.annullate));
+    if (r.annulliDiPrima > 0)
+        rigaTab(QStringLiteral("Annulli di scontrini di prima"), QStringLiteral("%1 — %2").arg(r.annulliDiPrima).arg(euro(-r.totaleAnnulliDiPrima)));
     rigaTab(QStringLiteral("<b>Totale giornata</b>"), QStringLiteral("<b>%1</b>").arg(euro(r.netto())));
     testo += QStringLiteral("<tr><td colspan=2><br><b>Incassi</b></td></tr>");
     for (auto it = r.perPagamento.cbegin(); it != r.perPagamento.cend(); ++it)
         rigaTab(nomePagamento(it.key()), euro(it.value()));
+    testo += QStringLiteral("<tr><td colspan=2><br><b>Cassetto</b></td></tr>");
+    rigaTab(QStringLiteral("Fondo cassa"), euro(r.fondi));
+    rigaTab(QStringLiteral("Prelievi"), euro(-r.prelievi));
+    rigaTab(QStringLiteral("<b>Contanti che devono esserci</b>"), QStringLiteral("<b>%1</b>").arg(euro(r.contantiCassetto())));
     testo += QStringLiteral("<tr><td colspan=2><br><b>Per aliquota IVA</b></td></tr>");
     for (auto it = r.perAliquota.cbegin(); it != r.perAliquota.cend(); ++it)
         rigaTab(QStringLiteral("%1%").arg(it.key() / 100.0, 0, 'f', it.key() % 100 ? 2 : 0), euro(it.value()));
@@ -1778,6 +2051,15 @@ void VistaCassa::chiusuraGiornaliera()
                               QStringLiteral("Chiusura eseguita sul registratore ma NON salvata:\n%1\n\n%2")
                                   .arg(esito.errore, testoNonSalvata(esito.daParte)));
     }
+    // Il registratore fa fede: se ha contato altro, si dice subito e non fra una settimana
+    if (const auto& t = esito.fiscale.totali; t.presenti && t.totale != r.netto()) {
+        log(QStringLiteral("ATTENZIONE: il registratore ha chiuso con %1, la cassa con %2").arg(euro(t.totale), euro(r.netto())));
+        QMessageBox::warning(this, QStringLiteral("Chiusura Z"),
+                             QStringLiteral("La chiusura è stata fatta, ma i totali non sono uguali:\n\n"
+                                            "registratore %1\ncassa %2\n\nVale il totale del registratore. "
+                                            "Controllare gli scontrini di oggi (Gestione > Chiusure).")
+                                 .arg(euro(t.totale), euro(r.netto())));
+    }
     messaggio(QStringLiteral("Chiusura Z %1 eseguita").arg(esito.fiscale.numeroAzzeramento));
     emit documentoEmesso();
     emit chiusuraEseguita();
@@ -1789,10 +2071,13 @@ void VistaCassa::azzeraPagamenti()
         return;
     const auto righe = carr().righe();
     const auto cf = carr().codiceFiscale();
+    const auto lotteria = carr().codiceLotteria();
     carr().svuota();
     for (const auto& r : righe)
         carr().aggiungiRiga(r);
     carr().impostaCodiceFiscale(cf);
+    if (!lotteria.isEmpty())
+        carr().impostaCodiceLotteria(lotteria);
 }
 
 void VistaCassa::aggiornaPromozioni()
@@ -1803,21 +2088,37 @@ void VistaCassa::aggiornaPromozioni()
 
 void VistaCassa::aggiorna()
 {
-    m_messaggio->setFont(fontGrande(font(), m_aspetto.punti(12)));
+    QFont sotto = fontGrande(font(), m_aspetto.punti(12));
+    if (aLinguette())
+        sotto.setFamily(carattereScontrino());
+    m_messaggio->setFont(sotto);
     // Promozioni ricalcolate a ogni cambio: diventano sconti sulle righe (stesso risultato se nulla cambia)
     applicaPromozioni(carr(), m_promozioni, QDate::currentDate());
     const auto& righe = carr().righe();
     m_righe->setRowCount(righe.size());
     for (int i = 0; i < righe.size(); ++i) {
         const auto& r = righe[i];
-        auto* descrizione = cella(r.promozione.isEmpty() ? r.descrizione : QStringLiteral("%1  · %2").arg(r.descrizione, r.promozione));
+        QString testo = r.promozione.isEmpty() ? r.descrizione : QStringLiteral("%1  · %2").arg(r.descrizione, r.promozione);
+        if (aLinguette()) {
+            // Sotto la descrizione, come sulla carta: prezzo di un pezzo se sono di più, sconto
+            testo = testo.toUpper();
+            QStringList sotto;
+            if (r.quantita != Quantita::pezzi(1))
+                sotto << QStringLiteral("%1 x %2").arg(r.quantita.toString(), r.prezzoUnitario.toString());
+            if (!r.sconto.isZero())
+                sotto << QStringLiteral("SCONTO -%1").arg(r.sconto.toString());
+            if (!sotto.isEmpty())
+                testo += QStringLiteral("\n  ") + sotto.join(QStringLiteral("  "));
+        }
+        auto* descrizione = cella(testo);
         auto* sconto = cella(r.sconto.isZero() ? QString() : QStringLiteral("-") + r.sconto.toString(), true);
         if (!r.promozione.isEmpty()) {
             // Righe in promozione in verde: il cliente vede subito il risparmio
             descrizione->setToolTip(QStringLiteral("In promozione: %1").arg(r.promozione));
             sconto->setToolTip(descrizione->toolTip());
-            sconto->setForeground(QColor(0x2e, 0x7d, 0x32));
-            descrizione->setForeground(QColor(0x2e, 0x7d, 0x32));
+            const QColor verde = coloriAttuali().successo;
+            sconto->setForeground(verde);
+            descrizione->setForeground(verde);
         }
         m_righe->setItem(i, 0, descrizione);
         auto* quantita = cella(r.quantita.toString(), true);
@@ -1833,20 +2134,25 @@ void VistaCassa::aggiorna()
         m_righe->setItem(i, 1, quantita);
         m_righe->setItem(i, 2, cella(r.prezzoUnitario.toString(), true));
         m_righe->setItem(i, 3, sconto);
-        m_righe->setItem(i, 4, cella(r.totale().toString(), true));
+        // Uno spazio davanti: l'importo non si attacca alla quantità («2 0,20»)
+        m_righe->setItem(i, 4, cella((aLinguette() ? QStringLiteral("  ") : QString()) + r.totale().toString(), true));
         // ✕ sulla riga: storno con un tocco (dopo il clic, perché il tasto sta nella riga che sparisce)
         auto* storna = new QPushButton(QStringLiteral("✕"));
         storna->setObjectName(QStringLiteral("storna_%1").arg(i));
         storna->setToolTip(QStringLiteral("Storna questa riga (F4 per la riga scelta)"));
         storna->setFocusPolicy(Qt::NoFocus);
         storna->setFixedWidth(m_aspetto.punti(36));
-        storna->setStyleSheet(QStringLiteral("QPushButton { color: #c62828; font-weight: bold; border: none; background: transparent; }"
-                                             "QPushButton:pressed { background: #f8d7d7; }"));
+        storna->setStyleSheet(QStringLiteral("QPushButton { color: %1; font-weight: bold; border: none; background: transparent; }"
+                                             "QPushButton:pressed { background: %2; }")
+                                  .arg(coloriAttuali().pericolo.name(), coloriAttuali().primarioTenue.name()));
         caratteri(storna, 13);
         connect(storna, &QPushButton::clicked, this, [this, i] {
             QTimer::singleShot(0, this, [this, i] { stornaRiga(i); });
         });
         m_righe->setCellWidget(i, 5, storna);
+        const int alta = m_righe->fontMetrics().height();
+        m_righe->setRowHeight(i, aLinguette() ? std::max(38, alta * int(testo.count(QLatin1Char('\n')) + 1) + 8)
+                                              : m_righe->verticalHeader()->defaultSectionSize());
     }
 
     for (int i = 0; i < 2; ++i) {
@@ -1863,6 +2169,9 @@ void VistaCassa::aggiorna()
                   .arg(euro(c.totale())));
     }
     m_vuoto->setVisible(righe.isEmpty());
+    if (!carr().vuoto())
+        m_emesso.reset();
+    aggiornaLinguette();
     // Resto dell'ultimo scontrino in grande, finché non si comincia il prossimo
     if (!carr().vuoto() && !m_resto.isZero()) {
         m_resto = Money();
@@ -1871,7 +2180,7 @@ void VistaCassa::aggiorna()
     if (carr().vuoto() && !m_resto.isZero()) {
         m_titoloTotale->setText(QStringLiteral("Resto da dare"));
         m_totale->setText(euro(m_resto));
-        m_totale->setStyleSheet(QStringLiteral("color: #2e7d32;"));
+        m_totale->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().successo.name()));
     } else {
         m_titoloTotale->setText(QStringLiteral("Totale"));
         m_totale->setText(euro(carr().totale()));
@@ -1888,6 +2197,8 @@ void VistaCassa::aggiorna()
         stato << (pezzi == 1 ? QStringLiteral("1 pezzo") : QStringLiteral("%1 pezzi").arg(pezzi));
     if (!carr().codiceFiscale().isEmpty())
         stato << QStringLiteral("C.F. %1").arg(carr().codiceFiscale());
+    if (!carr().codiceLotteria().isEmpty())
+        stato << QStringLiteral("Lotteria %1").arg(carr().codiceLotteria());
     if (!carr().pagamenti().isEmpty())
         stato << QStringLiteral("Pagato %1 — da pagare %2").arg(euro(carr().pagato()), euro(carr().residuo()));
     m_residuo->setText(stato.join(QStringLiteral(" · ")).replace(QStringLiteral("€ "), QStringLiteral("€ ")));
@@ -1899,6 +2210,24 @@ void VistaCassa::aggiorna()
             area->setMinimumWidth(area->widget()->minimumSizeHint().width() + barra);
     m_codice->setFocus();
     emit scontrinoCambiato(carr());
+}
+
+void VistaCassa::aggiornaLinguette()
+{
+    const auto& c = carr();
+    if (c.vuoto() && m_emesso) {
+        const auto& e = *m_emesso;
+        m_linguette->mostraRiquadro(e.titolo, e.importo, SchermataLinguette::pezzi(e.carrello), e.carrello.totale(), e.resto);
+        m_linguette->mostraEmesso(e.carrello, e.piede);
+        return;
+    }
+    QString titolo = QStringLiteral("DA PAGARE");
+    if (!c.pagamenti().isEmpty()) {
+        const auto& p = c.pagamenti().last();
+        titolo = QStringLiteral("%1 %2 · RESTA").arg(nomePagamento(p.tipo).toUpper(), p.importo.toString());
+    }
+    m_linguette->mostraRiquadro(titolo, c.residuo(), SchermataLinguette::pezzi(c), c.totale(), false);
+    m_linguette->mostraInCorso(c);
 }
 
 void VistaCassa::cambiaScontrino(int indice)
@@ -1922,7 +2251,7 @@ void VistaCassa::cambiaScontrino(int indice)
 void VistaCassa::cambiaOperatore()
 {
     if (m_archivio.contaOperatori() == 0) {
-        messaggio(QStringLiteral("Nessun operatore: si configurano sul server (gestione > Operatori)"), true);
+        messaggio(QStringLiteral("Nessun operatore: si creano in gestione, scheda Operatori"), true);
         return;
     }
     DialogoOperatore d(m_archivio, this);
@@ -1957,7 +2286,7 @@ void VistaCassa::verificaPrezzo(const QString& codice)
     messaggio(QStringLiteral("PREZZO  %1  %2%3")
                   .arg(a->descrizione, euro(a->prezzoVendita),
                        a->unita == UnitaMisura::Pezzo ? QString() : QStringLiteral(" al %1").arg(nomeUnita(a->unita))));
-    m_messaggio->setStyleSheet(QStringLiteral("color: #64b5f6;"));
+    m_messaggio->setStyleSheet(QStringLiteral("color: %1;").arg(coloriAttuali().primario.name()));
     m_messaggio->setFont(fontGrande(font(), m_aspetto.punti(18), true));
     m_codice->setFocus();
 }

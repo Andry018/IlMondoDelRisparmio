@@ -34,12 +34,25 @@ if ($applicate.Count -eq 0 -and (Esegui-Sql $conf "select to_regclass('public.ar
     throw "Il database ha gia' lo schema ma nessuna migrazione registrata: non si procede."
 }
 
+# Stesso contenuto a parte gli a capo (LF o CRLF secondo come sono stati copiati i sorgenti, e nel
+# pacchetto 0.4.5 erano mescolati): la migrazione non e' cambiata.
+function Stessa-Migrazione([string]$File, [string]$Attesa) {
+    if ((Impronta $File) -eq $Attesa) { return $true }
+    $lf = [System.IO.File]::ReadAllText($File).Replace("`r`n", "`n")
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    foreach ($testo in $lf, $lf.Replace("`n", "`r`n")) {
+        $byte = $sha.ComputeHash((New-Object System.Text.UTF8Encoding($false)).GetBytes($testo))
+        if (([BitConverter]::ToString($byte) -replace '-', '').ToLower() -eq $Attesa) { return $true }
+    }
+    return $false
+}
+
 $nuove = @()
 $modificate = $false
 foreach ($f in (Get-ChildItem "$supabase\migrations" -Filter *.sql | Sort-Object Name)) {
     $v = $f.Name.Split('_')[0]
     if ($applicate.ContainsKey($v)) {
-        if ($applicate[$v] -ne (Impronta $f.FullName)) {
+        if (-not (Stessa-Migrazione $f.FullName $applicate[$v])) {
             Write-Host "ATTENZIONE: $($f.Name) e' cambiata dopo essere stata applicata (le migrazioni non si modificano)"
             $modificate = $true
         }

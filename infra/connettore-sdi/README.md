@@ -1,4 +1,4 @@
-# Connettore SDI (Openapi)
+# Connettore SDI (Openapi o Aruba)
 
 Porta allo SDI le fatture emesse dal gestionale e ne riporta lo stato, tramite le API
 Invoice di Openapi (`https://invoice.openapi.com`, sandbox `https://test.invoice.openapi.com`).
@@ -41,7 +41,34 @@ circa ogni 60 secondi, quindi non serve andare più veloci.
    `fatture_passive_righe`, da cui il gestionale prepara il carico di magazzino
    (`proposta_carico`). Se il download fallisce riprova al ciclo dopo, al massimo 5 volte.
 
-## Prima configurazione su Openapi
+## Collegamento dalla gestione (consigliato)
+
+Gestione → scheda **Fatture** → **Collega le fatture…** → Openapi (solo amministratore): ambiente (prova o
+produzione), email e APIKey dell'account Openapi. La gestione crea un token con i soli permessi per
+le fatture (valido un anno), controlla l'azienda su Openapi e se manca la registra
+(`/IT-configurations`, con le fatture attive), prova il token e lo salva sul server
+(`salva_configurazione_sdi`). L'APIKey non viene salvata. Il connettore legge il token a ogni ciclo
+(`sdi_configurazione`), senza riavvio, e registra l'esito (`sdi_registra_ciclo`): il riquadro in
+alto nella scheda Fatture mostra collegamento, scadenza del token e avvisi (`stato_sdi`).
+In alternativa si incolla un token creato dalla console. Il token di `OPENAPI_TOKEN` resta valido
+come riserva quando la gestione non ne ha salvato uno; senza nessuno dei due il connettore resta
+acceso in attesa.
+
+## Aruba
+
+Gestione → scheda **Fatture** → **Collega le fatture…**:
+
+- **Aruba, da solo**: nome utente e password dell'account. I web service di Aruba sono aperti solo agli account
+  Premium (o base con delega a un Premium). Il connettore entra (`auth.` e `ws.fatturazioneelettronica.aruba.it`),
+  carica l'XML, che firma Aruba, chiede gli esiti e ogni 10 minuti scarica le fatture ricevute nuove.
+  L'ambiente di prova (`demoauth.`, `demows.`) va chiesto ad Aruba.
+- **Aruba, a mano**: per l'account base. Il connettore non invia niente: i file si salvano e si importano dalla gestione.
+
+La password sta in `configurazione_sdi`, leggibile solo dal connettore, e quindi anche nelle copie di sicurezza del
+database. Limiti rispettati: un accesso al minuto, 10 ricerche al minuto (Aruba ne ammette 12); dopo un 429 si aspetta.
+**Mai provato con un account vero**: solo con il finto Aruba di `test_connettore_sdi.py`.
+
+## Prima configurazione su Openapi (a mano, dalla console)
 
 1. Account su [console.openapi.com](https://console.openapi.com), credito sul wallet.
 2. Creare la configurazione IT dell'azienda (`POST /IT-configurations`) con

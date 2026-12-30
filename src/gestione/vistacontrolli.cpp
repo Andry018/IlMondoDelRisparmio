@@ -91,7 +91,11 @@ VistaChiusure::VistaChiusure(ClientServer& client, QWidget* parent)
 
 void VistaChiusure::aggiorna()
 {
-    QString risorsa = QStringLiteral("v_riconciliazione_chiusure?order=data_ora.desc&limit=200");
+    QString risorsa = QStringLiteral("v_riconciliazione_chiusure?order=data_ora.desc&limit=%1").arg(m_anno ? 1000 : 200);
+    if (m_anno)
+        risorsa += QLatin1Char('&') + filtroGiorni(QStringLiteral("data_ora"), QDate(m_anno, 1, 1), QDate(m_anno, 12, 31));
+    m_chiusure->testoVuoto = m_anno ? QStringLiteral("Nessuna chiusura nel %1 (prima di MDR erano in SystemApp)").arg(m_anno)
+                                    : QStringLiteral("Nessuna chiusura registrata");
     if (m_soloDifferenze->isChecked())
         risorsa += QStringLiteral("&quadra=is.false");
     m_chiusure->carica(m_client, risorsa);

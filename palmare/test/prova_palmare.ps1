@@ -54,7 +54,8 @@ $postgrest = if ($env:POSTGREST) { $env:POSTGREST } else { (Get-Command postgres
 $python = (Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 $chrome = @("C:\Program Files\Google\Chrome\Application\chrome.exe",
             "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            "C:\Program Files\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+            "C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\Application\brave.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $postgrest -or -not $python) { Write-Host "Servono PostgREST e Python" -ForegroundColor Red; exit 1 }
 
 $processi = @()
@@ -99,14 +100,14 @@ try {
     Attendi-Http "http://127.0.0.1:$portaApi/"
 
     @{
-        "magazzino@prova.lan"    = @{ password = "prova"; sub = "00000000-0000-0000-00aa-0000000000c1" }
-        "responsabile@prova.lan" = @{ password = "prova"; sub = "00000000-0000-0000-00aa-0000000000a1" }
+        "marco" = @{ pin = "4444"; sub = "00000000-0000-0000-00aa-0000000000c1" }
+        "laura" = @{ pin = "2222"; sub = "00000000-0000-0000-00aa-0000000000a1" }
     } | ConvertTo-Json | Set-Content -Encoding ascii "$dati\utenti.json"
     $ascolta = if ($Rete) { "0.0.0.0" } else { "127.0.0.1" }
     $processi += Start-Process $python -ArgumentList "-I -B `"$PSScriptRoot\gateway_prova.py`" --ascolta $ascolta --porta $PortaApp --postgrest http://127.0.0.1:$portaApi --segreto $segreto --utenti `"$dati\utenti.json`"" `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput "$dati\gateway.log" -RedirectStandardError "$dati\gateway.err"
     Attendi-Http "http://127.0.0.1:$PortaApp/config.json"
-    Write-Host "Palmare di prova su http://127.0.0.1:$PortaApp  (magazzino@prova.lan / responsabile@prova.lan, password: prova)"
+    Write-Host "Palmare di prova su http://127.0.0.1:$PortaApp  (marco, PIN 4444 / laura, PIN 2222)"
 
     if ($Rete) {
         Get-NetIPAddress -AddressFamily IPv4 -PrefixOrigin Dhcp, Manual -ErrorAction SilentlyContinue |

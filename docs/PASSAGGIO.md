@@ -9,7 +9,7 @@ Lista di controllo, in ordine. Le parti tecniche sono spiegate in
 Su un PC qualsiasi (anche quello che farà da server), **senza toccare SystemApp**. Serve a
 trovare i problemi adesso e non il giorno del passaggio.
 
-- [ ] Installare PostgreSQL e il server: `installa_server.ps1 -BackupCopia <disco> -Amministratore <email>`
+- [ ] Installare PostgreSQL e il server: `installa_server.ps1 -BackupCopia <disco> -Amministratore <nome>`
       (da PowerShell come amministratore). Annotare indirizzo e chiave che stampa alla fine.
 - [ ] Spegnere e riaccendere il PC: il server deve ripartire da solo (aprire la gestione: in basso
       "Collegato come …"). Fermare PostgreSQL dai Servizi di Windows e riaprire la gestione: deve
@@ -17,17 +17,16 @@ trovare i problemi adesso e non il giorno del passaggio.
 - [ ] Copia dei database di SystemApp (a programma chiuso, o la copia della sera), estrazione e
       caricamento: `estrai.ps1`, poi `carica.ps1 -Prova` (solo conteggi) e `carica.ps1` sul server.
       I conteggi finali devono essere uguali ai file.
-- [ ] Gestione: creare gli utenti (scheda Operatori) con codice e PIN, un account per ogni cassa.
-- [ ] **Prova del registratore** (col tecnico, in modalità addestramento), prima ancora della cassa:
+- [ ] Gestione: creare gli utenti (scheda Operatori): nome, PIN e ruolo. Le casse si aggiungono dal loro PC.
+- [ ] **Prova del registratore** (già in servizio: solo prove senza scontrini), prima ancora della cassa:
       doppio clic su `ProvaRegistratore.bat` (nello zip estratto o nella cartella del programma).
-      Chiede l'indirizzo IP: prima solo letture, poi 4 vendite, un reso, un annullo, ristampa,
-      cassetto e, se si vuole, la chiusura Z. Se il registratore non è in addestramento si ferma da
-      solo. Tenere il registro (`Documenti\prova-rt`) e una foto delle stampe: servono per
-      correggere il programma se qualche passo dà errore.
-- [ ] Una cassa con il **registratore in modalità addestramento** (col tecnico): al primo avvio la
-      cassa apre la **prima installazione guidata** (il server si trova da solo, account della
-      cassa `cassa1`, codice CASSA1, indirizzo del registratore con *Prova registratore*), poi vendite in contanti e carta, uno sconto, un reso, un annullo, una chiusura Z.
-      In gestione → Chiusure la Z deve quadrare.
+      Indirizzo IP, stampa non fiscale e, sotto *Reso e annullo*, numero e data di uno scontrino già
+      fatto: il registratore dice se lo conosce, senza annullarlo. Tenere il registro
+      (`Documenti\prova-rt`): serve per correggere il programma se qualche passo dà errore.
+- [ ] Una cassa in **modalità prova** (Impostazioni > Registratore: stampa non fiscale): al primo avvio la
+      cassa apre la **prima installazione guidata** (il server si trova da solo, nome e PIN di
+      un amministratore, codice CASSA1, indirizzo del registratore con *Prova registratore*), poi vendite in contanti e carta, uno sconto. Resi, annulli e chiusura Z in modalità prova non si fanno: si
+      provano il giorno del passaggio.
 - [ ] Staccare il cavo di rete della cassa, fare due vendite, riattaccarlo: devono arrivare al
       server (gestione → Vendite) senza doppioni.
 - [ ] Palmare: QR dalla scheda Palmare della gestione, una conta di prova in un inventario,
@@ -58,7 +57,7 @@ Alla fine il database di prova si butta: il giorno del passaggio si ricarica tut
 4. [ ] `estrai.ps1` e `carica.ps1` sul server. Controllare i conteggi e `anomalie.txt`.
 5. [ ] Backup subito (`backup.ps1`), prima di qualsiasi vendita.
 6. [ ] Casse: prima installazione guidata (o `mdr-cassa --prima-installazione` se la cassa era
-       già configurata) con l'account di ogni cassa, prima sincronizzazione (14.000 articoli:
+       già configurata) con nome e PIN di un amministratore, prima sincronizzazione (14.000 articoli:
        una decina di secondi), *Prova collegamento* col registratore **vero** (non addestramento).
        In basso a sinistra **non** deve esserci nessuna striscia rossa (né "ADDESTRAMENTO" né
        "SIMULATORE"): con la striscia gli scontrini non sono fiscali.

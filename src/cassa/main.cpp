@@ -9,6 +9,7 @@
 #include "locale/operazionicassa.h"
 #include "primainstallazione.h"
 #include "stile.h"
+#include "vistaimpostazioni.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -45,10 +46,12 @@ int main(int argc, char* argv[])
                                 QStringLiteral("Finestra di dimensione fissa, es. 1024x768 (prove)."), QStringLiteral("LxA"));
     QCommandLineOption confermaAvvio(QStringLiteral("conferma-avvio"),
                                      QStringLiteral("Usata da aggiorna.ps1: conferma che la nuova versione parte."));
+    QCommandLineOption dopoAggiornamento(QStringLiteral("dopo-aggiornamento"),
+                                         QStringLiteral("Usata da aggiorna.ps1: aggiornamento non riuscito, non riprovare subito."));
     QCommandLineOption primaInstallazione(QStringLiteral("prima-installazione"),
                                           QStringLiteral("Rifà la prima installazione guidata (server, accesso, registratore)."));
     opzioni.addVersionOption();
-    opzioni.addOptions({terminale, cartella, schermoIntero, finestra, confermaAvvio, primaInstallazione});
+    opzioni.addOptions({terminale, cartella, schermoIntero, finestra, confermaAvvio, dopoAggiornamento, primaInstallazione});
     opzioni.process(app);
 
     QDir dati(opzioni.isSet(cartella)
@@ -63,7 +66,9 @@ int main(int argc, char* argv[])
 
     // Aggiornamento già scaricato e verificato: si installa adesso, prima di aprire la cassa.
     // aggiorna.ps1 la riavvia con la nuova versione (o con questa, se la nuova non parte).
-    if (!opzioni.isSet(confermaAvvio) && mdr::installaSePronto(dati.absolutePath()))
+    // Non se il server del negozio è ancora alla versione vecchia (vedi serverPronto).
+    if (!opzioni.isSet(confermaAvvio) && !opzioni.isSet(dopoAggiornamento)
+        && mdr::installaSePronto(dati.absolutePath(), QUrl(mdr::Impostazioni::carica(fileImpostazioni).server)))
         return 0;
 
     // Una sola cassa per cartella dati: due programmi sullo stesso archivio e sullo stesso
@@ -111,14 +116,18 @@ int main(int argc, char* argv[])
     // numerazione salvata nell'archivio). Con USB per ora non c'è un driver.
     std::unique_ptr<mdr::StampanteFiscale> rt;
     QString registratore;
+    mdr::TrasportoHttpCustom* reteRt = nullptr;   // per cambiare utente e password senza riavviare
     if (impostazioni.rtConnessione == mdr::ConnessioneRt::Rete && !impostazioni.rtIndirizzo.isEmpty()) {
         // Ogni scambio col registratore finisce in <dati>/registratore/rt-AAAAMMGG.log (30 giorni)
+        auto http = std::make_unique<mdr::TrasportoHttpCustom>(impostazioni.rtIndirizzo, impostazioni.rtUtente,
+                                                               impostazioni.rtPassword);
+        reteRt = http.get();
         auto custom = std::make_unique<mdr::StampanteCustomXml>(
-            std::make_unique<mdr::TrasportoConRegistro>(std::make_unique<mdr::TrasportoHttpCustom>(
-                                                            impostazioni.rtIndirizzo, impostazioni.rtUtente, impostazioni.rtPassword),
+            std::make_unique<mdr::TrasportoConRegistro>(std::move(http),
                                                         dati.absoluteFilePath(QStringLiteral("registratore"))),
             mdr::ConfigurazioneCustom::daTesto(impostazioni.rtPagamenti, impostazioni.rtAliquote),
             impostazioni.rtMatricola);
+        custom->impostaModalitaProva(impostazioni.rtProva);
         QString errore;
         if (custom->leggiInformazioni(&errore, 3000) && custom->matricola() != impostazioni.rtMatricola) {
             impostazioni.rtMatricola = custom->matricola();
@@ -131,7 +140,7 @@ int main(int argc, char* argv[])
             registratore += QStringLiteral(" — all'avvio: %1").arg(errore);
         rt = std::move(custom);
     } else {
-        auto simulatore = std::make_unique<mdr::StampanteSimulata>();
+        auto simulatore = std::make_unique<mdr::StampanteSimulata>(impostazioni.terminale);
         const auto stato = archivio.statoRt(simulatore->matricola());
         simulatore->riprendi(stato.azzeramento, stato.documento, stato.totaleGiorno);
         registratore = QStringLiteral("%1 (%2)").arg(simulatore->nome(), simulatore->matricola());
@@ -164,6 +173,9 @@ int main(int argc, char* argv[])
                                   registratore);
 
     mdr::FinestraCassa principale(archivio, operazioni, impostazioni, fileImpostazioni, info);
+    if (reteRt)
+        QObject::connect(principale.vistaImpostazioni(), &mdr::VistaImpostazioni::impostazioniCambiate, &principale,
+                         [reteRt](const mdr::Impostazioni& i) { reteRt->impostaAccesso(i.rtUtente, i.rtPassword); });
     const auto dimensione = opzioni.value(finestra).split(QLatin1Char('x'));
     if (dimensione.size() == 2 && dimensione[0].toInt() > 0 && dimensione[1].toInt() > 0) {
         principale.resize(dimensione[0].toInt(), dimensione[1].toInt());

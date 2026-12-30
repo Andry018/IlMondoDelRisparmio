@@ -2,8 +2,10 @@
 # quelle dei fornitori (connettore_sdi.py, lo stesso della versione Linux), a ciclo continuo.
 # Lo avvia l'attivita' pianificata "MDR Connettore SDI" all'accensione (installa_server.ps1).
 #
-# Configurazione in config\server.env (la scrive installa_server.ps1 -Sdi):
-#   MDR_OPENAPI_TOKEN   token OAuth di Openapi (senza: il connettore non parte, nessun errore)
+# Il token Openapi di solito lo salva la gestione nel database (scheda Fatture, "Collega
+# Openapi"): il connettore lo legge a ogni ciclo e senza token resta acceso in attesa.
+# Configurazione in config\server.env (la scrive installa_server.ps1):
+#   MDR_OPENAPI_TOKEN   facoltativo, solo installa_server.ps1 -Sdi: usato se la gestione non ne ha salvato uno
 #   MDR_OPENAPI_URL     https://test.invoice.openapi.com (prove) o https://invoice.openapi.com
 #   MDR_OPENAPI_PIVA    partita IVA del negozio (fatture passive, invii sospesi)
 #   MDR_SERVICE_KEY     chiave service_role del database (la genera installa_server.ps1)
@@ -21,10 +23,6 @@ param(
 . "$PSScriptRoot\comune.ps1"
 
 $conf = Leggi-Configurazione $Cartella
-if (-not $conf["MDR_OPENAPI_TOKEN"]) {
-    Scrivi-Log $conf "connettore-sdi" "Fatture elettroniche non configurate (installa_server.ps1 -Sdi): connettore fermo"
-    exit 0
-}
 foreach ($k in @("MDR_SERVICE_KEY", "MDR_ANON_KEY", "MDR_PYTHON", "MDR_PORTA")) {
     if (-not $conf[$k]) {
         Scrivi-Log $conf "connettore-sdi" "ERRORE: manca $k in config\server.env: rilanciare installa_server.ps1"
@@ -54,7 +52,7 @@ Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction Silentl
 $env:SUPABASE_URL = "http://127.0.0.1:$($conf['MDR_PORTA'])"
 $env:SUPABASE_SERVICE_KEY = $conf["MDR_SERVICE_KEY"]
 $env:SUPABASE_ANON_KEY = $conf["MDR_ANON_KEY"]
-$env:OPENAPI_TOKEN = $conf["MDR_OPENAPI_TOKEN"]
+if ($conf["MDR_OPENAPI_TOKEN"]) { $env:OPENAPI_TOKEN = $conf["MDR_OPENAPI_TOKEN"] }
 $env:OPENAPI_URL = $conf["MDR_OPENAPI_URL"]
 if (-not $env:OPENAPI_URL) { $env:OPENAPI_URL = "https://test.invoice.openapi.com" }
 if ($conf["MDR_OPENAPI_PIVA"]) { $env:OPENAPI_FISCAL_ID = $conf["MDR_OPENAPI_PIVA"] }
@@ -62,8 +60,12 @@ if ($conf["MDR_OPENAPI_PIVA"]) { $env:OPENAPI_FISCAL_ID = $conf["MDR_OPENAPI_PIV
 # Log: oltre 10 MB si tiene la copia precedente e si riparte
 $log = Join-Path $Cartella "log\connettore-sdi.log"
 if ((Test-Path $log) -and (Get-Item $log).Length -gt 10MB) { Move-Item $log "$log.1" -Force }
-$ambiente = if ($env:OPENAPI_URL -like "*test.*") { "PROVA (sandbox)" } else { "PRODUZIONE" }
-Scrivi-Log $conf "connettore-sdi" "Avvio del connettore SDI verso $($env:OPENAPI_URL) [$ambiente]"
+if ($conf["MDR_OPENAPI_TOKEN"]) {
+    $ambiente = if ($env:OPENAPI_URL -like "*test.*") { "PROVA (sandbox)" } else { "PRODUZIONE" }
+    Scrivi-Log $conf "connettore-sdi" "Avvio del connettore SDI (token di server.env verso $($env:OPENAPI_URL) [$ambiente], se la gestione non ne collega uno)"
+} else {
+    Scrivi-Log $conf "connettore-sdi" "Avvio del connettore SDI (account Openapi collegato dalla gestione)"
+}
 
 # Python in UTF-8 (-X utf8) e PowerShell che legge in UTF-8: le lettere accentate restano giuste nel log
 $argomenti = @("-I", "-B", "-X", "utf8", $connettore)

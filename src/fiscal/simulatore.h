@@ -10,8 +10,12 @@ namespace mdr {
 // chiusura Z restituisce i totali come un registratore vero.
 class StampanteSimulata : public StampanteFiscale {
 public:
+    // Ogni cassa ha la sua matricola finta: con la stessa, due casse in prova sullo stesso server
+    // avrebbero gli stessi numeri di documento, e il server rifiuterebbe le vendite della seconda.
+    explicit StampanteSimulata(const QString& terminale = {});
+
     QString nome() const override { return QStringLiteral("Simulatore"); }
-    QString matricola() const override { return QStringLiteral("99SIM000001"); }
+    QString matricola() const override { return m_matricola; }
     bool simulato() const override { return true; }
 
     EsitoFiscale stato() override;
@@ -21,6 +25,7 @@ public:
     EsitoFiscale chiusuraGiornaliera() override;
     EsitoFiscale aperturaCassetto() override;
     EsitoFiscale ristampaUltimoDocumento() override;
+    EsitoFiscale stampaNonFiscale(const QStringList& righe) override;
 
     // Riprende la numerazione salvata (dopo un riavvio del programma). Con documenti già emessi
     // nell'azzeramento il simulatore non li conosce: alla Z dichiara i totali non disponibili.
@@ -38,11 +43,13 @@ private:
 
     EsitoFiscale esitoOk();
 
+    QString m_matricola;
     int m_azzeramento = 1;
     int m_documento = 0;
     Money m_totaleGiorno;
     QStringList m_giornale;
     QMap<int, Documento> m_vendite;   // documenti di vendita dell'azzeramento, per numero
+    QMap<QPair<int, int>, Documento> m_precedenti;   // quelli delle chiusure prima (azzeramento, numero)
     TotaliChiusura m_totali;
     bool m_totaliCompleti = true;
     QString m_ultimoDocumento;   // riga di giornale dell'ultimo documento, per la copia

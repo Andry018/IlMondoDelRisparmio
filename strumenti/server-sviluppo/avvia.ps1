@@ -1,7 +1,7 @@
 # Server di sviluppo: un "Supabase" in miniatura su questo PC per provare cassa e gestione.
 #   PostgreSQL (migrazioni + seed + dati di prova) -> PostgREST -> gateway.py (login + /rest/v1)
 # Indirizzo per i programmi: http://127.0.0.1:8000, chiave in <dati>\chiavi.txt.
-# Utenti (password "prova"): admin@, responsabile@, cassiera@, magazzino@, cassa1@negozio.lan
+# Si entra con nome e PIN: admin 1111, responsabile 2222, cassiera 3333, magazzino 4444
 #
 #   .\strumenti\server-sviluppo\avvia.ps1            avvia (crea il database la prima volta), Invio per fermare
 #   .\strumenti\server-sviluppo\avvia.ps1 -Nuovo     ricrea il database da zero
@@ -167,8 +167,7 @@ Write-Host ""
 Write-Host "Server di sviluppo pronto" -ForegroundColor Green
 Write-Host "  Server:     http://127.0.0.1:$Porta"
 Write-Host "  Chiave API: $anon"
-Write-Host "  Utenti (password 'prova'): admin@negozio.lan, responsabile@negozio.lan,"
-Write-Host "             cassiera@negozio.lan, magazzino@negozio.lan, cassa1@negozio.lan"
+Write-Host "  Nome e PIN: admin 1111, responsabile 2222, cassiera 3333, magazzino 4444"
 Write-Host "  Dati e log: $dati"
 
 if ($Rete) {

@@ -8,6 +8,8 @@
 # mattina in negozio: apertura inventario, conte, prezzo ed etichetta, ricevimento e carico,
 # chiusura dell'inventario. ATTENZIONE: cambia davvero giacenze e movimenti di quel database
 # (il backup indica come tornare indietro).
+# DALLA 0.4.7 NON VA: il palmare entra con nome e PIN (accesso.token_pin del server Windows), che il
+# login di Supabase non ha. Resta per lo storico; la prova che vale e' prova_palmare.ps1.
 # (file in solo ASCII: PowerShell 5.1 legge i .ps1 senza BOM come ANSI)
 param(
     [string]$Distribuzione = "Ubuntu-MDR",

@@ -51,6 +51,8 @@ public:
     // Quello che la tabella mostra (intestazioni e testi delle celle) come foglio Excel
     FoglioXlsx foglio(const QString& nome) const;
     std::optional<QJsonObject> selezionata() const;
+    // Alla prossima lettura sceglie la riga con questo valore (es. arrivando da una ricerca).
+    void scegliAllArrivo(const QString& campo, const QString& valore) { m_daScegliere = {campo, valore}; }
     QTableWidget* tabella() const { return m_tabella; }
 
     // Riga evidenziata (es. fatture scartate, chiusure che non quadrano).
@@ -69,6 +71,7 @@ private:
     QLabel* m_vuoto;       // dentro la tabella vuota: testoVuoto, caricamento o errore
     void mostraVuoto(const QString& testo, bool errore = false);   // testo vuoto: nascosto
     int m_richiesta = 0;   // scarta risposte arrivate fuori ordine
+    QPair<QString, QString> m_daScegliere;
     int m_limite = 0;      // "limit=" dell'ultima richiesta (0 = nessuno)
 };
 

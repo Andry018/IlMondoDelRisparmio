@@ -4,6 +4,9 @@
 //   $env:MDR_CHIAVE_SVILUPPO = (chiave in %LOCALAPPDATA%\Mondo del Risparmio\server-sviluppo\chiavi.txt)
 // Con MDR_SCREENSHOT=cartella salva un'immagine di ogni scheda a 1280x800 (monitor normale).
 
+#include "dialogoaruba.h"
+#include "vistafatture.h"
+#include "collegamentocassa.h"
 #include "core/quantita.h"
 #include "core/promozioni.h"
 #include "dialoginventari.h"
@@ -17,6 +20,13 @@
 #include "locale/clientserver.h"
 #include "tabellaserver.h"
 
+#include "gestione/vistareport.h"
+#include "gestione/vistamagazzino.h"
+#include <QCheckBox>
+#include <QSettings>
+#include <QTableWidget>
+#include <QTextBrowser>
+#include <QCheckBox>
 #include <QApplication>
 #include <QComboBox>
 #include <QDateEdit>
@@ -28,7 +38,10 @@
 
 #include <algorithm>
 #include <QDialogButtonBox>
+#include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
+#include <QRadioButton>
 #include <QPushButton>
 #include <QRadioButton>
 
@@ -42,6 +55,12 @@
 
 using namespace mdr;
 
+static QSize misuraFinestra()
+{
+    const auto misura = qEnvironmentVariable("MDR_FINESTRA", "1280x800").split(QLatin1Char('x'));
+    return {misura.value(0).toInt(), misura.value(1).toInt()};
+}
+
 class TestGestioneServer : public QObject {
     Q_OBJECT
 
@@ -49,6 +68,7 @@ class TestGestioneServer : public QObject {
     std::unique_ptr<ArchivioLocale> m_archivio;
     std::unique_ptr<FinestraGestione> m_finestra;
 
+    int m_righeScontrino = 0;
     QTabWidget* schede() { return m_finestra->findChild<QTabWidget*>(); }
 
     void apri(const QString& email)
@@ -61,17 +81,25 @@ class TestGestioneServer : public QObject {
         imp.apiKey = qEnvironmentVariable("MDR_CHIAVE_SVILUPPO");
         m_finestra = std::make_unique<FinestraGestione>(*m_archivio, imp, m_dir.filePath(email + ".ini"),
                                                         QStringLiteral("prova"));
-        m_finestra->resize(1280, 800);   // monitor normale (la gestione non va sul POS)
+        // Monitor normale; MDR_FINESTRA=1024x700 per vederla sullo schermo della cassa
+        m_finestra->resize(misuraFinestra());
         m_finestra->show();
         QSignalSpy verificato(m_finestra.get(), &FinestraGestione::accessoVerificato);
         m_finestra->findChild<ClientServer*>()->accedi(email, QStringLiteral("prova"));
         QTRY_VERIFY_WITH_TIMEOUT(!verificato.isEmpty() && !m_finestra->ruolo().isEmpty(), 10000);
     }
 
+    // Il titolo può avere accanto il numero degli avvisi, se sono già arrivati: "Magazzino (2)".
+    bool seScheda(int i, const QString& titolo)
+    {
+        const auto testo = schede()->tabText(i);
+        return testo == titolo || testo.startsWith(titolo + QStringLiteral(" ("));
+    }
+
     bool abilitata(const QString& titolo)
     {
         for (int i = 0; i < schede()->count(); ++i)
-            if (schede()->tabText(i) == titolo)
+            if (seScheda(i, titolo))
                 return schede()->isTabEnabled(i);
         return false;
     }
@@ -80,7 +108,7 @@ class TestGestioneServer : public QObject {
     QList<TabellaServer*> vai(const QString& titolo)
     {
         for (int i = 0; i < schede()->count(); ++i)
-            if (schede()->tabText(i) == titolo)
+            if (seScheda(i, titolo))
                 schede()->setCurrentIndex(i);
         auto tabelle = schede()->currentWidget()->findChildren<TabellaServer*>();
         QTest::qWait(1500);
@@ -101,7 +129,8 @@ private slots:
         if (!qEnvironmentVariableIsEmpty("MDR_SCREENSHOT")) {
             QApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
             QApplication::setStyle(QStringLiteral("Fusion"));
-            applicaStile(TemaStile::Chiaro);   // come main.cpp di mdr-gestione
+            // come main.cpp di mdr-gestione; MDR_TEMA=blu_notte per guardare un altro stile
+            applicaStile(temaDaChiave(qEnvironmentVariable("MDR_TEMA")));
         }
     }
 
@@ -261,8 +290,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(passive->righe().size() >= 1 && passive->righe().size() <= 2, 5000);
         foto(QStringLiteral("magazzino"));
 
-        auto vendite = vai(QStringLiteral("Vendite"));
-        QTRY_VERIFY_WITH_TIMEOUT(!vendite[0]->righe().isEmpty(), 5000);
+        vai(QStringLiteral("Vendite"));
+        QTRY_VERIFY_WITH_TIMEOUT(!m_finestra->findChild<TabellaServer*>("incassi")->righe().isEmpty(), 5000);
         foto(QStringLiteral("vendite"));
 
         vai(QStringLiteral("Chiusure"));
@@ -374,8 +403,9 @@ private slots:
         QTest::qWait(500);
         const int prima = fatture->righe().size();
 
+        QString fatturata;
         bool fatto = false;
-        QTimer::singleShot(0, this, [&fatto] {
+        QTimer::singleShot(0, this, [&fatto, &fatturata] {
             auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             QVERIFY(d);
             auto* cliente = d->findChildren<QComboBox*>().first();
@@ -383,6 +413,7 @@ private slots:
             cliente->setCurrentIndex(cliente->findText("Bar Centrale Snc"));
             auto* vendite = d->findChild<TabellaServer*>();
             QTRY_VERIFY_WITH_TIMEOUT(!vendite->righe().isEmpty(), 5000);
+            fatturata = vendite->righe().first().toObject().value("id").toString();
             vendite->tabella()->selectRow(0);
             d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
             QTRY_VERIFY_WITH_TIMEOUT(!d->isVisible(), 5000);
@@ -390,6 +421,20 @@ private slots:
         });
         m_finestra->findChild<QPushButton*>("nuova_fattura")->click();
         QVERIFY(fatto);
+        // Uno scontrino già fatturato (anche dalla cassa) non si propone più
+        bool sparito = false;
+        QTimer::singleShot(0, this, [&sparito, &fatturata] {
+            auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            QTest::qWait(1500);
+            const auto righe = d->findChild<TabellaServer*>()->righe();
+            sparito = !fatturata.isEmpty() && std::none_of(righe.begin(), righe.end(), [&](const QJsonValue& v) {
+                return v.toObject().value("id").toString() == fatturata;
+            });
+            d->reject();
+        });
+        m_finestra->findChild<QPushButton*>("nuova_fattura")->click();
+        QVERIFY(sparito);
         QTRY_COMPARE_WITH_TIMEOUT(fatture->righe().size(), prima + 1, 5000);
         const auto f = fatture->righe().first().toObject();
         QCOMPARE(f.value("cliente").toString(), QStringLiteral("Bar Centrale Snc"));
@@ -440,11 +485,12 @@ private slots:
         QVERIFY(fatto);
     }
 
-    void prima_installazione_senza_chiave_e_nome_breve()
+    void prima_installazione_della_cassa()
     {
-        // Come la farà chi installa: "Cerca il server" (lo trova su questo PC), poi account breve
+        // Come la farà chi installa: "Cerca il server" (lo trova su questo PC), poi nome e
+        // PIN di un amministratore. La gestione li chiede nella sua schermata di accesso
         const QUrl sviluppo(qEnvironmentVariable("MDR_SERVER_SVILUPPO"));
-        PrimaInstallazione guida(Postazione::Gestione, Impostazioni{});
+        PrimaInstallazione guida(Postazione::Cassa, Impostazioni{});
         guida.show();
         auto* server = guida.findChild<QLineEdit*>("guida_server");
         auto* chiave = guida.findChild<QLineEdit*>("guida_chiave");
@@ -461,24 +507,84 @@ private slots:
         QCOMPARE(chiave->text(), qEnvironmentVariable("MDR_CHIAVE_SVILUPPO"));
 
         guida.next();
-        guida.findChild<QLineEdit*>("guida_email")->setText("Responsabile");   // = responsabile@negozio.lan
-        guida.findChild<QLineEdit*>("guida_password")->setText("prova");
-        guida.accedi();
-        QTRY_VERIFY_WITH_TIMEOUT(guida.autenticato(), 8000);
-        QCOMPARE(guida.impostazioni().email, QStringLiteral("responsabile@negozio.lan"));
+        QVERIFY(!guida.button(QWizard::NextButton)->isEnabled());
+        auto* nome = guida.findChild<QLineEdit*>("guida_nome");
+        auto* pin = guida.findChild<QLineEdit*>("guida_pin");
+        auto* esito = guida.findChild<QLabel*>("guida_stato_accesso");
+        nome->setText("Andrea (amministratore)");
+        pin->setText("0000");
+        guida.next();
+        QTRY_COMPARE_WITH_TIMEOUT(esito->text(), QStringLiteral("Nome o PIN non corretti"), 8000);
+        QCOMPARE(guida.currentId(), int(PrimaInstallazione::Accesso));
+        // Il responsabile non collega le casse
+        nome->setText("responsabile");
+        pin->setText("2222");
+        guida.next();
+        QTRY_VERIFY_WITH_TIMEOUT(esito->text().contains("serve un amministratore"), 8000);
+        nome->setText("Andrea (amministratore)");
+        pin->setText("1111");
+        guida.next();
+        QTRY_COMPARE_WITH_TIMEOUT(guida.currentId(), int(PrimaInstallazione::Cassa), 8000);
+        QVERIFY(guida.amministratoreEntrato());
+
+        // CASSA1 ha già il suo PC: si propone la prossima; scegliendola lo stesso si chiede la spunta
+        auto* terminale = guida.findChild<QLineEdit*>("guida_terminale");
+        auto* sostituisci = guida.findChild<QCheckBox*>("guida_sostituisci");
+        QVERIFY(terminale->text() != QLatin1String("CASSA1") && terminale->text().startsWith("CASSA"));
+        auto* connessione = guida.findChild<QComboBox*>("guida_rt_connessione");
+        connessione->setCurrentIndex(connessione->findData(int(ConnessioneRt::Simulatore)));
+        terminale->setText("cassa1");
+        QVERIFY(!sostituisci->isVisible());
+        guida.next();
+        QTRY_VERIFY_WITH_TIMEOUT(sostituisci->isVisible(), 8000);
+        QCOMPARE(guida.currentId(), int(PrimaInstallazione::Cassa));
+        QVERIFY(guida.impostazioni().refreshToken.isEmpty());   // CASSA1 resta al suo PC: serve agli altri test
         if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
-            guida.back();
             QTest::qWait(100);
-            guida.grab().save(cartella + "/guida_server_trovato.png");
-            guida.next();
-            QTest::qWait(100);
-            guida.grab().save(cartella + "/guida_accesso.png");
+            guida.grab().save(cartella + "/guida_cassa_gia_collegata.png");
         }
+
+        // Una cassa solo per la prova: collegata, sostituita, eliminata
+        const QString prova = QStringLiteral("PROVA-GUIDA");
+        terminale->setText(prova);
+        guida.next();
+        QTRY_COMPARE_WITH_TIMEOUT(guida.currentId(), int(PrimaInstallazione::Fine), 8000);
+        const auto imp = guida.impostazioni();
+        QCOMPARE(imp.terminale, prova);
+        QVERIFY(guida.cassaCollegata() && !imp.refreshToken.isEmpty());
+
+        DialogoCollegaCassa d(QUrl(imp.server), imp.apiKey, prova);
+        d.show();
+        d.findChild<QLineEdit*>("collega_nome")->setText("admin");   // il vecchio nome utente vale ancora
+        d.findChild<QLineEdit*>("collega_pin")->setText("1111");
+        d.findChild<QPushButton*>("collega_ok")->click();
+        auto* spunta = d.findChild<QCheckBox*>("collega_sostituisci");
+        QTRY_VERIFY_WITH_TIMEOUT(spunta->isVisible(), 8000);
+        if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+            QTest::qWait(100);
+            d.grab().save(cartella + "/collega_cassa.png");
+        }
+        spunta->setChecked(true);
+        d.findChild<QPushButton*>("collega_ok")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(d.result(), int(QDialog::Accepted), 8000);
+        QCOMPARE(d.codice(), prova);
+        QVERIFY(!d.refreshToken().isEmpty() && d.refreshToken() != imp.refreshToken);
+
+        ClientServer admin;
+        admin.configura(QUrl(imp.server), imp.apiKey);
+        QSignalSpy entrato(&admin, &ClientServer::accessoRiuscito);
+        admin.accediConPin("ANDREA (amministratore)", "1111");
+        QVERIFY(entrato.wait(8000));
+        QCOMPARE(entrato.first().first().toString(), QStringLiteral("Andrea (amministratore)"));
+        std::optional<RispostaServer> eliminata;
+        admin.rpc("elimina_cassa", {{"p_codice", prova}}, [&](const RispostaServer& r) { eliminata = r; });
+        QTRY_VERIFY_WITH_TIMEOUT(eliminata, 8000);
+        QVERIFY2(eliminata->ok(), qPrintable(eliminata->errore));
     }
 
     void prima_installazione_col_server()
     {
-        // Tutta la procedura contro il server di sviluppo: chiave sbagliata, poi giusta, accesso
+        // Tutta la procedura contro il server di sviluppo: chiave sbagliata, poi giusta; accesso col PIN
         PrimaInstallazione guida(Postazione::Gestione, Impostazioni{});
         guida.show();
         guida.next();
@@ -494,34 +600,25 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(guida.collegato(), 8000);
         QVERIFY(guida.button(QWizard::NextButton)->isEnabled());
         guida.next();
-        QCOMPARE(guida.currentId(), int(PrimaInstallazione::Accesso));
-        auto* esito = guida.findChild<QLabel*>("guida_stato_accesso");
-        guida.findChild<QLineEdit*>("guida_email")->setText("responsabile@negozio.lan");
-        guida.findChild<QLineEdit*>("guida_password")->setText("sbagliata");
-        guida.accedi();
-        QTRY_VERIFY_WITH_TIMEOUT(esito->text().contains("non riuscito"), 8000);
-        QVERIFY(!guida.button(QWizard::NextButton)->isEnabled());
-        guida.findChild<QLineEdit*>("guida_password")->setText("prova");
-        guida.accedi();
-        QTRY_VERIFY_WITH_TIMEOUT(guida.autenticato(), 8000);
-        if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty())
-        {
-            QTest::qWait(100);   // prima si ridisegna (testi cambiati)
-            guida.grab().save(cartella + "/guida_accesso.png");
-        }
-        guida.next();
-        QCOMPARE(guida.currentId(), int(PrimaInstallazione::Fine));
+        QCOMPARE(guida.currentId(), int(PrimaInstallazione::Fine));   // niente account: nome e PIN dopo
         const auto imp = guida.impostazioni();
-        QCOMPARE(imp.email, QStringLiteral("responsabile@negozio.lan"));
-        QVERIFY(!imp.refreshToken.isEmpty());
         QVERIFY(imp.server.startsWith("http"));
 
-        // La gestione aperta con queste impostazioni e' gia' collegata, senza rifare l'accesso
+        // La gestione aperta con queste impostazioni chiede nome e PIN
         m_archivio = std::make_unique<ArchivioLocale>(QStringLiteral(":memory:"));
         QVERIFY(m_archivio->apri());
         m_finestra = std::make_unique<FinestraGestione>(*m_archivio, imp, m_dir.filePath("guida.ini"), QStringLiteral("prova"));
         m_finestra->show();
+        QVERIFY(!schede()->isVisible());
+        m_finestra->findChild<QLineEdit*>("accesso_nome")->setText("responsabile");
+        m_finestra->findChild<QLineEdit*>("accesso_pin")->setText("0000");
+        auto* entra = m_finestra->findChild<QPushButton*>("accesso_entra");
+        entra->click();
+        QTRY_COMPARE_WITH_TIMEOUT(m_finestra->findChild<QLabel*>("accesso_esito")->text(), QStringLiteral("Nome o PIN non corretti"), 10000);
+        m_finestra->findChild<QLineEdit*>("accesso_pin")->setText("2222");
+        entra->click();
         QTRY_VERIFY_WITH_TIMEOUT(m_finestra->ruolo() == QLatin1String("responsabile"), 10000);
+        QVERIFY(schede()->isVisible());
     }
 
     void amministratore_operatori()
@@ -618,9 +715,11 @@ private slots:
             auto nome = titolo.toLower();
             nome.replace(QRegularExpression("[^a-z0-9]+"), "_");
             m_finestra->grab().save(cartella + QStringLiteral("/gestione_%1_%2.png").arg(i, 2, 10, QChar('0')).arg(nome));
-            // Con i dati veri ogni scheda deve stare accanto al menu su un monitor normale (1280)
-            QVERIFY2(m_finestra->width() <= 1280,
+            // Con i dati veri ogni scheda deve stare accanto al menu
+            QVERIFY2(m_finestra->width() <= misuraFinestra().width(),
                      qPrintable(QStringLiteral("%1 allarga la finestra a %2").arg(titolo).arg(m_finestra->width())));
+            QVERIFY2(m_finestra->height() <= misuraFinestra().height(),
+                     qPrintable(QStringLiteral("%1 allunga la finestra a %2").arg(titolo).arg(m_finestra->height())));
         }
     }
 
@@ -633,12 +732,415 @@ private slots:
         QVERIFY(!abilitata(QStringLiteral("Chiusure")));
     }
 
+    // Aruba a mano: si sceglie dalla finestra, si segna una fattura e si carica quella di un fornitore
+    void fatture_con_aruba()
+    {
+        apri(QStringLiteral("admin@negozio.lan"));
+        auto* client = m_finestra->findChild<ClientServer*>();
+        auto rpc = [client](const QString& nome, const QJsonObject& p) {
+            auto esito = std::make_shared<std::optional<RispostaServer>>();
+            client->rpc(nome, p, [esito](const RispostaServer& r) { *esito = r; });
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(esito->has_value(), 8000); }();
+            return esito->value_or(RispostaServer{});
+        };
+        rpc(QStringLiteral("rimuovi_configurazione_sdi"), {});
+        auto* tabella = vai(QStringLiteral("Fatture")).constFirst();
+        auto* aruba = m_finestra->findChild<QPushButton*>("aruba");
+        auto* collega = m_finestra->findChild<QPushButton*>("collega_openapi");
+        QVERIFY(!aruba->isVisible());
+
+        // La finestra è modale, e alla fine c'è il messaggio di conferma
+        bool vista = false;
+        QTimer chiudi;
+        connect(&chiudi, &QTimer::timeout, this, [&] {
+            if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                m->accept();
+            } else if (auto* d = qobject_cast<DialogoServizioFatture*>(QApplication::activeModalWidget()); d && !vista) {
+                vista = true;
+                QVERIFY(d->findChild<QRadioButton*>("aruba_a_mano")->isChecked());   // la scelta senza password
+                QVERIFY(!d->findChild<QLineEdit*>("password_aruba")->isEnabled());
+                if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty())
+                    d->grab().save(cartella + "/gestione_collega_fatture.png");
+                d->findChild<QPushButton*>("salva_servizio")->click();
+            }
+        });
+        chiudi.start(400);
+        collega->click();
+        chiudi.stop();
+        QVERIFY(vista);
+        QTRY_VERIFY_WITH_TIMEOUT(aruba->isVisible(), 5000);
+
+        const auto clienti = [&] {
+            auto r = std::make_shared<std::optional<RispostaServer>>();
+            client->leggi(QStringLiteral("clienti?select=id&indirizzo=not.is.null&comune=not.is.null&cap=not.is.null"
+                                         "&partita_iva=not.is.null&limit=1"), [r](const RispostaServer& x) { *r = x; });
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(r->has_value(), 8000); }();
+            return r->value_or(RispostaServer{}).json().array();
+        }();
+        if (clienti.isEmpty())
+            QSKIP("Nessun cliente completo sul server di sviluppo");
+        const auto emessa = rpc(QStringLiteral("emetti_fattura"), {{"p", QJsonObject{
+            {"cliente_id", clienti.first().toObject().value("id")},
+            {"righe", QJsonArray{QJsonObject{{"descrizione", "Prova Aruba"}, {"quantita", 1000}, {"prezzo_unitario", 1220}, {"aliquota_bp", 2200}}}}}}});
+        QVERIFY2(emessa.ok(), qPrintable(emessa.errore));
+        const QString id = QJsonDocument::fromJson("[" + emessa.corpo + "]").array().first().toString();
+        auto* scheda = m_finestra->findChild<VistaFatture*>();
+        auto riga = [&](const QString& stato) {
+            scheda->trova(id);
+            scheda->aggiorna();
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(tabella->selezionata() && tabella->selezionata()->value("id").toString() == id
+                                               && tabella->selezionata()->value("stato").toString() == stato, 8000); }();
+        };
+        auto voce = [&](const char* nome) { return aruba->menu()->findChild<QAction*>(QLatin1String(nome)); };
+        riga(QStringLiteral("da_inviare"));
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(voce("aruba_salva")->isEnabled() && voce("aruba_caricata")->isEnabled());
+        QVERIFY(!voce("aruba_consegnata")->isEnabled());
+        foto(QStringLiteral("aruba_a_mano"));
+        if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty())
+            aruba->menu()->grab().save(cartella + "/gestione_menu_aruba.png");
+        voce("aruba_caricata")->trigger();
+        QTest::qWait(800);
+        riga(QStringLiteral("inviata"));
+        QVERIFY(voce("aruba_consegnata")->isEnabled() && !voce("aruba_salva")->isEnabled());
+        voce("aruba_consegnata")->trigger();
+        QTest::qWait(800);
+        riga(QStringLiteral("consegnata"));
+
+        // Fattura di un fornitore dal file, due volte, insieme a un file che non c'entra
+        const auto stato = rpc(QStringLiteral("stato_sdi"), {}).json().object();
+        const QString piva = stato.value("partita_iva").toString().remove(QLatin1String("IT")).trimmed();
+        const QString numero = QStringLiteral("AR-%1").arg(QDateTime::currentSecsSinceEpoch());
+        auto scrivi = [&](const QString& nome, const QString& testo) {
+            QFile f(m_dir.filePath(nome));
+            [&] { QVERIFY(f.open(QIODevice::WriteOnly)); }();
+            f.write(testo.toUtf8());
+            return f.fileName();
+        };
+        const auto soggetto = [](const QString& tag, const QString& p) {
+            return QStringLiteral("<%1><DatiAnagrafici><IdFiscaleIVA><IdPaese>IT</IdPaese><IdCodice>%2</IdCodice></IdFiscaleIVA>"
+                                  "<Anagrafica><Denominazione>Prova Aruba</Denominazione></Anagrafica></DatiAnagrafici></%1>").arg(tag, p);
+        };
+        const QString xml = QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?><p:FatturaElettronica xmlns:p=\"urn:x\"><FatturaElettronicaHeader>")
+            + soggetto(QStringLiteral("CedentePrestatore"), QStringLiteral("22222222222")) + soggetto(QStringLiteral("CessionarioCommittente"), piva)
+            + QStringLiteral("</FatturaElettronicaHeader><FatturaElettronicaBody><DatiGenerali><DatiGeneraliDocumento><TipoDocumento>TD01</TipoDocumento>"
+                             "<Data>2026-12-05</Data><Numero>%1</Numero></DatiGeneraliDocumento></DatiGenerali><DatiBeniServizi><DettaglioLinee>"
+                             "<NumeroLinea>1</NumeroLinea><Descrizione>Merce</Descrizione><Quantita>1.00</Quantita><PrezzoUnitario>1.00</PrezzoUnitario>"
+                             "<PrezzoTotale>1.00</PrezzoTotale><AliquotaIVA>22.00</AliquotaIVA></DettaglioLinee><DatiRiepilogo><AliquotaIVA>22.00</AliquotaIVA>"
+                             "<ImponibileImporto>1.00</ImponibileImporto><Imposta>0.22</Imposta></DatiRiepilogo></DatiBeniServizi>"
+                             "</FatturaElettronicaBody></p:FatturaElettronica>").arg(numero);
+        const QString a = scrivi(QStringLiteral("a.xml"), xml);
+        std::optional<FattureTrovate> trovate;
+        auto controlla = [&](const QStringList& file) {
+            trovate.reset();
+            controllaFattureFornitori(*client, file, m_finestra.get(), [&](const FattureTrovate& t) { trovate = t; });
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(trovate, 8000); }();
+        };
+        controlla({a, scrivi(QStringLiteral("c.xml"), QStringLiteral("<ciao/>"))});
+        QVERIFY2(trovate && trovate->problemi.isEmpty(), "controllo dei file");
+        QCOMPARE(trovate->nuove.size(), 1);
+        QCOMPARE(trovate->nuove.first().toObject().value("fornitore").toString(), QStringLiteral("Prova Aruba"));
+        QCOMPARE(trovate->nuove.first().toObject().value("totale").toInt(), 122);
+        QCOMPARE(trovate->saltate, 1);
+
+        // La finestra si accorge di quello che arriva nella cartella Download, ma non importa niente da sola
+        QTemporaryDir scaricati;
+        const QString ini = m_dir.filePath(QStringLiteral("scartate.ini"));
+        DialogoFornitoriAruba fornitori(*client, scaricati.path(), ini, m_finestra.get());
+        fornitori.show();
+        auto* elenco = fornitori.findChild<TabellaServer*>("elenco_fornitori");
+        QTest::qWait(2500);
+        QCOMPARE(elenco->righe().size(), 0);
+        QVERIFY(!fornitori.findChild<QPushButton*>("importa_fornitore")->isEnabled());
+        QString seconda = xml;
+        seconda.replace(numero, numero + QStringLiteral("-B"));
+        QVERIFY(QFile::copy(a, scaricati.filePath(QStringLiteral("a.xml"))));
+        QVERIFY(QFile::copy(a, scaricati.filePath(QStringLiteral("a (1).xml"))));   // scaricata due volte
+        QVERIFY(QFile::copy(scrivi(QStringLiteral("d.xml"), seconda), scaricati.filePath(QStringLiteral("d.xml"))));
+        QTRY_COMPARE_WITH_TIMEOUT(elenco->righe().size(), 2, 12000);
+        controlla({a});
+        QCOMPARE(trovate->nuove.size(), 1);   // ancora non registrata
+        if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty())
+            fornitori.grab().save(cartella + "/gestione_fornitori_aruba.png");
+
+        // Scarta la seconda: sparisce, si ricorda anche riaprendo e si può rimettere
+        auto scegli = [&](const QString& n) {
+            for (int i = 0; i < elenco->righe().size(); ++i)
+                if (elenco->righe().at(i).toObject().value("numero").toString() == n)
+                    elenco->tabella()->selectRow(i);
+        };
+        auto* scarta = fornitori.findChild<QPushButton*>("scarta_fornitore");
+        scegli(numero + QStringLiteral("-B"));
+        scarta->click();
+        QCOMPARE(elenco->righe().size(), 1);
+        QCOMPARE(QSettings(ini, QSettings::IniFormat).value("fatture/fornitori_scartate").toStringList().size(), 1);
+        fornitori.findChild<QCheckBox*>("anche_scartate")->setChecked(true);
+        QCOMPARE(elenco->righe().size(), 2);
+        scegli(numero + QStringLiteral("-B"));
+        QCOMPARE(scarta->text(), QStringLiteral("Rimetti tra le nuove"));
+        fornitori.findChild<QCheckBox*>("anche_scartate")->setChecked(false);
+
+        // Anteprima, Importa, e sì al controllo di pezzi e prezzi
+        scegli(numero);
+        bool anteprima = false;
+        QTimer rispondi;
+        connect(&rispondi, &QTimer::timeout, this, [&] {
+            auto* w = QApplication::activeModalWidget();
+            if (auto* m = qobject_cast<QMessageBox*>(w)) {
+                if (auto* si = m->button(QMessageBox::Yes))
+                    si->click();
+                else
+                    m->accept();
+            } else if (auto* fai = w ? w->findChild<QPushButton*>("azione_fattura") : nullptr) {
+                anteprima = w->findChild<QTextBrowser*>()->toPlainText().contains(numero);
+                if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty())
+                    w->grab().save(cartella + "/gestione_anteprima_fornitore.png");
+                fai->click();
+            }
+        });
+        rispondi.start(400);
+        fornitori.findChild<QPushButton*>("vedi_fornitore")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!fornitori.daControllare.isEmpty(), 8000);
+        rispondi.stop();
+        QVERIFY(anteprima);
+        controlla({a});
+        QCOMPARE(trovate->presenti, 1);
+
+        // Si apre il controllo in Magazzino; chiudendolo il carico non è fatto
+        bool aperto = false;
+        QTimer controllo;
+        connect(&controllo, &QTimer::timeout, this, [&] {
+            if (auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+                aperto = true;
+                if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty())
+                    d->grab().save(cartella + "/gestione_controlla_fornitore.png");
+                d->reject();
+            }
+        });
+        controllo.start(1500);
+        emit scheda->controllaFattura(fornitori.daControllare);
+        QTRY_VERIFY_WITH_TIMEOUT(aperto, 8000);
+        controllo.stop();
+        QCOMPARE(schede()->tabText(schede()->currentIndex()).left(9), QStringLiteral("Magazzino"));
+        vai(QStringLiteral("Fatture"));
+
+        // Aruba da solo: la password non si rilegge e lasciandola vuota resta quella di prima
+        const auto auto1 = rpc(QStringLiteral("salva_configurazione_sdi"), {{"p", QJsonObject{
+            {"fornitore", "aruba"}, {"utente", "negozio"}, {"password", "finta-di-prova"}, {"ambiente", "prova"}}}});
+        QVERIFY2(auto1.ok() && !auto1.corpo.contains("finta-di-prova"), auto1.corpo.constData());
+        scheda->aggiorna();
+        QTRY_VERIFY_WITH_TIMEOUT(m_finestra->findChild<QLabel*>("stato_sdi")->text().contains(QStringLiteral("Aruba collegata")), 5000);
+        QVERIFY(!aruba->isVisible());
+        QVERIFY(!m_finestra->findChild<QWidget*>("consumi_openapi")->isVisible());
+        foto(QStringLiteral("aruba_automatica"));
+        rpc(QStringLiteral("rimuovi_configurazione_sdi"), {});
+    }
+
+    void anno_passato_da_consultare()
+    {
+        // Con i dati di prova l'anno passato è vuoto; con quelli importati si vede quanto ci mette.
+        apri(QStringLiteral("responsabile@negozio.lan"));
+        const int anno = qEnvironmentVariableIntValue("MDR_ANNO") ? qEnvironmentVariableIntValue("MDR_ANNO")
+                                                                  : QDate::currentDate().year() - 1;
+        QElapsedTimer t;
+        t.start();
+        m_finestra->impostaAnno(anno);
+        auto* vista = m_finestra->findChild<VistaReport*>();
+        QVERIFY(vista->isVisible());
+        const auto finito = [vista] {
+            for (auto* e : vista->findChildren<QLabel*>())
+                if (e->text().startsWith(QStringLiteral("Incassato")))
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(finito(), 20000);
+        QTest::qWait(300);
+        // Scontrini pagati in due modi contati una volta sola
+        int contate = -2;
+        m_finestra->findChild<ClientServer*>()->conta(
+            QStringLiteral("vendite?stato=eq.completata&tipo=eq.vendita&") + filtroGiorni(QStringLiteral("data_ora"), QDate(anno, 1, 1), QDate(anno, 12, 31)),
+            [&contate](const RispostaServer& r) { contate = r.conteggio; });
+        QTRY_VERIFY(contate >= -1);
+        QVERIFY(contate >= 0);
+        bool giusto = false;
+        for (auto* e : vista->findChildren<QLabel*>())
+            giusto = giusto || e->text().contains(QStringLiteral(" %1 vendite,").arg(contate));
+        QVERIFY2(giusto, qPrintable(QString::number(contate)));
+        qInfo("anno %d: %lld ms", anno, t.elapsed());
+        foto(QStringLiteral("anno_vendite"));
+        auto* scontrini = m_finestra->findChild<TabellaServer*>("scontrini");
+        vista->findChild<QTabWidget*>()->setCurrentWidget(scontrini);
+        QTest::qWait(1500);
+        for (const auto& v : scontrini->righe())
+            QCOMPARE(v.toObject().value("data_ora").toString().left(4).toInt(), anno);
+        foto(QStringLiteral("anno_scontrini"));
+        vai(QStringLiteral("Fatture"));
+        foto(QStringLiteral("anno_fatture"));
+        vai(QStringLiteral("Chiusure"));
+        foto(QStringLiteral("anno_chiusure"));
+        // Tornando all'anno in corso il collegamento Openapi si rivede
+        m_finestra->impostaAnno(0);
+        vai(QStringLiteral("Fatture"));
+        QVERIFY(m_finestra->findChild<QPushButton*>("nuova_fattura")->isVisible());
+        QVERIFY(m_finestra->findChild<QPushButton*>("collega_openapi")->isVisible());
+        vai(QStringLiteral("Vendite"));
+        vista->findChild<QTabWidget*>()->setCurrentWidget(scontrini);
+        QTRY_VERIFY_WITH_TIMEOUT(!scontrini->righe().isEmpty(), 5000);
+        auto* d = new QTimer(this);
+        connect(d, &QTimer::timeout, this, [this, d] {
+            auto* s = m_finestra->findChild<QDialog*>("dialogo_scontrino");
+            auto* righe = s ? s->findChild<TabellaServer*>("righe_scontrino") : nullptr;
+            if (!righe || righe->righe().isEmpty())
+                return;
+            m_righeScontrino = int(righe->righe().size());
+            d->deleteLater();
+            s->reject();
+        });
+        d->start(50);
+        m_righeScontrino = 0;
+        emit scontrini->attivata(scontrini->righe().first().toObject());
+        QVERIFY(m_righeScontrino > 0);
+    }
+
+    void ricerca_confronto_ferma()
+    {
+        apri(QStringLiteral("responsabile@negozio.lan"));
+        auto* casella = m_finestra->findChild<QLineEdit*>("cerca_ovunque");
+        auto* lista = m_finestra->findChild<QListWidget*>("cerca_risultati");
+        QVERIFY(casella->isVisible());
+        const auto cerca = [&](const QString& testo) {
+            casella->setFocus();
+            casella->setText(testo);
+            QTRY_VERIFY_WITH_TIMEOUT(lista->isVisible(), 5000);
+        };
+        const QString parola = qEnvironmentVariable("MDR_CERCA", QStringLiteral("pasta"));
+        cerca(parola);
+        foto(QStringLiteral("cerca"));
+        QVERIFY(lista->count() > 1);
+        const QString articolo = lista->currentItem()->text();
+        QTest::keyClick(casella, Qt::Key_Return);
+        auto tabelle = schede()->currentWidget()->findChildren<TabellaServer*>();
+        QVERIFY(schede()->tabText(schede()->currentIndex()).startsWith("Articoli"));
+        TabellaServer* articoli = nullptr;
+        for (auto* t : tabelle)
+            if (t->isVisible() && !articoli)
+                articoli = t;
+        QVERIFY(articoli);
+        QTRY_VERIFY_WITH_TIMEOUT(articoli->selezionata().has_value(), 5000);
+        QVERIFY(articolo.startsWith(articoli->selezionata()->value("descrizione").toString()));
+        foto(QStringLiteral("cerca_articolo"));
+
+        vai(QStringLiteral("Vendite"));
+        QTest::qWait(600);
+        foto(QStringLiteral("vendite_grafico"));
+        auto* vista = m_finestra->findChild<VistaReport*>();
+        auto* linguette = vista->findChild<QTabWidget*>();
+        const auto apriLinguetta = [&](const QString& nome) {
+            for (int i = 0; i < linguette->count(); ++i)
+                if (linguette->tabText(i) == nome)
+                    linguette->setCurrentIndex(i);
+        };
+        apriLinguetta(QStringLiteral("Confronto anni"));
+        auto* titolo = m_finestra->findChild<QLabel*>("confronto_titolo");
+        QTRY_VERIFY_WITH_TIMEOUT(titolo->text().startsWith("20"), 5000);
+        QTest::qWait(100);
+        foto(QStringLiteral("confronto"));
+        apriLinguetta(QStringLiteral("Merce ferma"));
+        auto* ferma = m_finestra->findChild<QLabel*>("ferma_riepilogo");
+        QTRY_VERIFY_WITH_TIMEOUT(ferma->text().contains("ferm"), 5000);
+        QTest::qWait(100);
+        foto(QStringLiteral("merce_ferma"));
+        // Una data: gli scontrini di quel giorno
+        cerca(QDate::currentDate().toString("dd/MM/yyyy"));
+        QTest::keyClick(casella, Qt::Key_Return);
+        QCOMPARE(linguette->tabText(linguette->currentIndex()), QStringLiteral("Scontrini"));
+    }
+
+    void giacenze_guadagno_scheda()
+    {
+        apri(QStringLiteral("responsabile@negozio.lan"));
+        vai(QStringLiteral("Vendite"));
+        auto* linguette = m_finestra->findChild<VistaReport*>()->findChild<QTabWidget*>();
+        for (int i = 0; i < linguette->count(); ++i)
+            if (linguette->tabText(i) == QLatin1String("Guadagno"))
+                linguette->setCurrentIndex(i);
+        const QDate oggi = QDate::currentDate();
+        m_finestra->findChild<VistaReport*>()->impostaPeriodo(QDate(oggi.year(), 1, 1), oggi);
+        auto* guadagno = m_finestra->findChild<QLabel*>("guadagno_riepilogo");
+        QTRY_VERIFY_WITH_TIMEOUT(guadagno->text().contains("uadagno"), 5000);
+        QTest::qWait(300);
+        auto* vista = m_finestra->findChild<QComboBox*>("guadagno_vista");
+        for (int i = 0; i < vista->count(); ++i) {
+            vista->setCurrentIndex(i);
+            QTest::qWait(50);
+            foto(QStringLiteral("guadagno_%1").arg(i));
+        }
+
+        // La scheda articolo, linguetta Vendite
+        auto* casella = m_finestra->findChild<QLineEdit*>("cerca_ovunque");
+        casella->setFocus();
+        casella->setText(qEnvironmentVariable("MDR_CERCA", QStringLiteral("pasta")));
+        QTRY_VERIFY_WITH_TIMEOUT(m_finestra->findChild<QListWidget*>("cerca_risultati")->isVisible(), 5000);
+        QTest::keyClick(casella, Qt::Key_Return);
+        auto* scheda = m_finestra->findChild<QTabWidget*>("scheda_linguette");
+        QTRY_VERIFY_WITH_TIMEOUT(scheda->isVisible() && scheda->isEnabled(), 5000);
+        QTest::qWait(200);
+        foto(QStringLiteral("scheda_magazzino"));
+        scheda->setCurrentIndex(1);
+        auto* andamento = m_finestra->findChild<QLabel*>("andamento_titolo");
+        QTRY_VERIFY_WITH_TIMEOUT(andamento->text().contains("12 mesi"), 5000);
+        QTest::qWait(100);
+        foto(QStringLiteral("scheda_vendite"));
+
+        vai(QStringLiteral("Magazzino"));
+        QTest::qWait(500);
+        foto(QStringLiteral("magazzino_avviso"));
+        // Articolo fuori dall'elenco, col codice: si registra la quantità che c'è già
+        bool fatto = false;
+        QTimer::singleShot(0, this, [&] {
+            auto* d = QApplication::activeModalWidget();
+            if (!d)
+                return;
+            QTest::qWait(1500);
+            if (const QString cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty())
+                d->grab().save(cartella + QStringLiteral("/giacenze.png"));
+            auto* codice = d->findChild<QLineEdit*>("giacenze_codice");
+            auto* articolo = d->findChild<QLabel*>("giacenze_articolo");
+            auto* contati = d->findChild<QLineEdit*>("giacenze_contati");
+            codice->setText(QStringLiteral("2001"));
+            QTest::keyClick(codice, Qt::Key_Return);
+            QTest::qWait(800);
+            const QString quanti = articolo->text().section(QLatin1Char(' '), -1);
+            contati->setText(quanti);
+            QTest::keyClick(contati, Qt::Key_Return);
+            QTest::qWait(800);
+            fatto = !quanti.isEmpty() && d->findChild<QLabel*>("giacenze_esito")->text().endsWith(QStringLiteral("da %1 a %1").arg(quanti));
+            d->close();
+        });
+        m_finestra->findChild<VistaMagazzino*>()->apriGiacenze();
+        if (!qEnvironmentVariableIsSet("MDR_CERCA"))   // con i dati veri il 2001 può essere sotto zero
+            QVERIFY(fatto);
+    }
+
     void cassiera_niente()
     {
-        apri(QStringLiteral("cassiera@negozio.lan"));
-        QCOMPARE(m_finestra->ruolo(), QStringLiteral("cassiere"));
-        QVERIFY(!abilitata(QStringLiteral("Magazzino")));
-        QVERIFY(!abilitata(QStringLiteral("Vendite")));
+        // Entra nel server (serve al palmare) ma non nella gestione, che dice perché
+        Impostazioni imp;
+        imp.server = qEnvironmentVariable("MDR_SERVER_SVILUPPO");
+        imp.apiKey = qEnvironmentVariable("MDR_CHIAVE_SVILUPPO");
+        m_archivio = std::make_unique<ArchivioLocale>(QStringLiteral(":memory:"));
+        QVERIFY(m_archivio->apri());
+        m_finestra = std::make_unique<FinestraGestione>(*m_archivio, imp, m_dir.filePath("cassiera.ini"), QStringLiteral("prova"));
+        m_finestra->show();
+        m_finestra->findChild<QLineEdit*>("accesso_nome")->setText("Sara (cassiera)");
+        m_finestra->findChild<QLineEdit*>("accesso_pin")->setText("3333");
+        m_finestra->findChild<QPushButton*>("accesso_entra")->click();
+        auto* esito = m_finestra->findChild<QLabel*>("accesso_esito");
+        QTRY_VERIFY_WITH_TIMEOUT(esito->text().contains("solo in cassa"), 10000);
+        QTest::qWait(200);
+        QVERIFY(esito->isVisible());
+        QVERIFY(m_finestra->ruolo().isEmpty() && !schede()->isVisible());
     }
 };
 

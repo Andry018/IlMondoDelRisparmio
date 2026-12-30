@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <optional>
 
+class QButtonGroup;
 class QLabel;
 class QLineEdit;
 
@@ -12,8 +13,8 @@ namespace mdr {
 
 class OperazioniCassa;
 
-// Identificazione dell'operatore alla cassa: codice e PIN con il tastierino, verificati sulla
-// copia locale di v_operatori_cassa (funziona anche senza rete).
+// Chi è alla cassa: si tocca il proprio nome e si scrive il PIN con il tastierino. Il PIN si
+// verifica sulla copia locale di v_operatori_cassa (funziona anche senza rete).
 class DialogoOperatore : public QDialog {
     Q_OBJECT
 
@@ -22,22 +23,20 @@ public:
 
     std::optional<OperatoreCassa> operatore() const { return m_operatore; }
 
-    // Per i test e l'automazione.
-    bool prova(const QString& codice, const QString& pin);
+    // Per i test e l'automazione: come toccare il nome e scrivere il PIN.
+    bool prova(const QString& nome, const QString& pin);
 
 private:
-    void tasto(const QString& t);
-    void conferma();
+    bool verifica();
 
-    ArchivioLocale& m_archivio;
-    QLineEdit* m_codice = nullptr;
+    QList<OperatoreCassa> m_operatori;
+    QButtonGroup* m_nomi = nullptr;   // id = posizione in m_operatori
     QLineEdit* m_pin = nullptr;
-    QLineEdit* m_attivo = nullptr;   // campo in cui scrive il tastierino
     QLabel* m_errore = nullptr;
     std::optional<OperatoreCassa> m_operatore;
 };
 
-// Se la cassa ha operatori (sincronizzati dal server) e nessuno è identificato, chiede codice e
+// Se la cassa ha operatori (sincronizzati dal server) e nessuno è identificato, chiede nome e
 // PIN. true = si può procedere (operatore impostato, o cassa senza operatori).
 bool assicuraOperatore(QWidget* parent, ArchivioLocale& archivio, OperazioniCassa& operazioni);
 

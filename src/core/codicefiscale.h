@@ -14,4 +14,7 @@ QString normalizzaCodiceFiscale(const QString& testo);
 // Formato e carattere (o cifra) di controllo. Il testo va prima normalizzato.
 bool codiceFiscaleValido(const QString& codice);
 
+// Codice della lotteria degli scontrini: 8 fra lettere e cifre (testo già normalizzato).
+bool codiceLotteriaValido(const QString& codice);
+
 } // namespace mdr
