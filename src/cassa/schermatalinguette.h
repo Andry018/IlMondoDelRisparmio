@@ -69,14 +69,14 @@ public:
     void ospita(const Pezzi& p);
     void lascia();   // stacca i reparti dalla pagina che scorre, senza cancellarli
 
-    // Caratteri, colori del tema, tagli e tasto shopper secondo l'aspetto
+    // Caratteri, colori del tema, linguette coi loro tasti e tasto shopper secondo l'aspetto
     void applica(const AspettoCassa& a);
 
     // Riquadro in alto. "evidenza" colora l'importo (resto da dare)
     void mostraRiquadro(const QString& titolo, Money importo, qint64 pezzi, Money totale, bool evidenza);
     // Scontrino in corso: le righe sono la tabella di VistaCassa, sotto il conto
     void mostraInCorso(const Carrello& c);
-    // Scontrino appena emesso, com'è uscito: resta finché non si passa il prossimo articolo
+    // Scontrino appena emesso, com'è uscito
     void mostraEmesso(const Carrello& c, const QStringList& piede);
 
     // Chiave di una linguetta di AspettoCassa::pagine
@@ -86,10 +86,10 @@ public:
     static qint64 pezzi(const Carrello& c);   // gli articoli a peso valgono uno
 
 signals:
-    void premuto(const QString& comando);   // chiave di tuttiIComandi() o una di quelle di VistaCassa::premiLinguette
-    void banconota(int centesimi);          // pagina Pagamenti: il cliente ha dato quella banconota
-    void articolo(const QString& codice, const QString& scritta);   // tasti delle linguette dell'utente
-    void reparto(int numero);
+    void premuto(const QString& comando);   // chiave di azioniCassa()
+    void banconota(int centesimi);          // il cliente ha dato quella banconota
+    void articolo(const QString& codice, const QString& scritta);
+    void reparto(const TastoPagina& tasto);   // numero o aliquota
 
 private:
     enum class Tinta { Normale, Verde, Blu, Arancio, Rosso };
@@ -98,17 +98,19 @@ private:
         QString icona;
         Tinta tinta;
         int punti;
-        QColor sfondo = {};    // tasti dell'utente: pieni di questo colore
+        QColor sfondo = {};    // tasti delle linguette: pieni di questo colore
+        bool iconaScelta = false;   // scelta dall'utente: resta anche col testo molto grande
     };
     QPushButton* tasto(const QString& chiave, const QString& testo, const QString& icona, Tinta tinta, int punti = 12);
     QWidget* aggiungiPagina(const QString& chiave);
     void aggiornaPagine(const QList<PaginaCassa>& pagine);   // linguette dell'utente, ordine, posto, nascoste
-    void riempi(const PaginaCassa& pagina);                    // i tasti di una linguetta dell'utente
+    void riempi(const PaginaCassa& pagina);                    // i tasti di una linguetta (non "reparti")
+    static QString scrittaDi(const TastoPagina& t, int lettere);   // con il tasto F, se la scritta è quella solita
     struct RigaConto {
         QString nome, valore;
         bool forte = false;
     };
-    QList<RigaConto> conto(const Carrello& c) const;   // totale, pagamenti, resto, pezzi   // totale, pagamenti, resto e pezzi in HTML
+    QList<RigaConto> conto(const Carrello& c) const;   // totale, pagamenti, resto, pezzi
 
     int m_scala = 100;
     QString m_pagina;
@@ -117,7 +119,6 @@ private:
     QHash<QString, QWidget*> m_pagine;
     QHash<QString, Linguetta*> m_linguette;
     QList<Tasto> m_tasti;
-    QHash<int, QPushButton*> m_banconote;
     QPushButton* m_shopper = nullptr;
 
     QFrame* m_riquadro = nullptr;
@@ -138,6 +139,7 @@ private:
     QVBoxLayout* m_postoTastierino = nullptr;
     QVBoxLayout* m_postoGiornale = nullptr;
     QHash<QString, QVBoxLayout*> m_postiPagina;
+    QHash<QString, QWidget*> m_postiTasti;   // dove stanno i tasti di ogni linguetta
     QScrollArea* m_scorriReparti = nullptr;
     QFrame* m_cornice = nullptr;
     QStackedWidget* m_pila = nullptr;

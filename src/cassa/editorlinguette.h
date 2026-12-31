@@ -2,6 +2,7 @@
 
 #include "aspettocassa.h"
 
+#include <QPoint>
 #include <QDialog>
 #include <QWidget>
 #include <functional>
@@ -12,13 +13,14 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QFrame;
 class QStackedWidget;
 
 namespace mdr {
 
 class ArchivioLocale;
 
-// Un tasto di una linguetta: prima cosa fa (funzione, articolo, reparto, banconota), poi scritta e colore.
+// Un tasto di una linguetta: prima cosa fa (funzione, articolo, reparto, banconota), poi scritta, colore e icona.
 class DialogoTasto : public QDialog {
     Q_OBJECT
 
@@ -32,6 +34,7 @@ private:
     void scegli(TastoPagina::Tipo tipo, const QString& valore, const QString& scritta, const QString& colore);
     void cerca(const QString& testo);
     void mostraAnteprima();
+    QWidget* creaIcone();
 
     ArchivioLocale& m_archivio;
     TastoPagina m_tasto;
@@ -46,7 +49,7 @@ private:
 };
 
 // Pagina "Linguette" dell'Aspetto: le linguette della schermata di vendita (nome, colore, posto, ordine,
-// nascoste) e quelle fatte dall'utente, coi loro tasti. Ogni modifica vale subito (segnale cambiate).
+// nascoste, tasti) e quelle fatte dall'utente. Ogni modifica vale subito (segnale cambiate).
 class EditorLinguette : public QWidget {
     Q_OBJECT
 
@@ -64,6 +67,10 @@ public:
 
     std::function<int(QDialog&)> esegui = [](QDialog& d) { return d.exec(); };   // i test ci mettono il loro
 
+protected:
+    // Trascinamento di un tasto su un altro, col dito o col mouse: i due si scambiano
+    bool eventFilter(QObject* oggetto, QEvent* evento) override;
+
 signals:
     void cambiate(const QList<PaginaCassa>& pagine);
 
@@ -72,9 +79,11 @@ private:
     bool prova(QList<PaginaCassa> pagine);   // false (e spiega) se non si può
     void modifica(const std::function<void(PaginaCassa&)>& f);
     void sposta(int verso);
-    void elimina();
+    void elimina();         // quelle del programma tornano ai tasti di partenza
     void apriTasto(int posto);
-    void spostaTasto(int verso);
+    void scambiaTasti(int da, int a);       // il tasto scelto segue lo spostamento
+    void spostaRiga(int verso);             // sopra o sotto
+    int postoSotto(const QPoint& punto) const;   // in m_tasti; -1 = fuori dai tasti
     void aggiorna();
     QString chiediNome(const QString& titolo, const QString& attuale);
 
@@ -96,6 +105,10 @@ private:
     QWidget* m_barraTasti;
     QList<QPushButton*> m_azioniTasto;
     QLabel* m_messaggio;
+    QPoint m_premuto;                  // dove è cominciato il tocco, sullo schermo
+    int m_trascinato = -1;
+    QLabel* m_ombra = nullptr;         // il tasto che segue il dito
+    QFrame* m_segno = nullptr;         // bordo sul posto dove andrebbe
 };
 
 } // namespace mdr

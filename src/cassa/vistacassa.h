@@ -7,6 +7,7 @@
 #include "core/promozioni.h"
 #include "locale/operazionicassa.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QMap>
 #include <QPointer>
@@ -259,15 +260,20 @@ private:
     QHBoxLayout* m_rigaScontrini = nullptr;
     QWidget* m_dueScontrini = nullptr;
     QVBoxLayout* m_postoScontrino = nullptr;
-    // Ultimo scontrino emesso: resta in vista finché non si passa il prossimo articolo
+    // Ultimo scontrino emesso: in vista fino al prossimo articolo, o per i secondi scelti nell'aspetto
     struct Emesso {
         Carrello carrello;
         QString titolo;
         Money importo;
         bool resto = false;
         QStringList piede;
+        bool pulito = false;   // passati i secondi: via il foglio, il resto da dare rimane ancora un po'
     };
     std::optional<Emesso> m_emesso;
+    QTimer* m_pulisci = nullptr;
+    void avviaPulizia();
+    QElapsedTimer m_dallaRistampa;   // tocchi ripetuti: una copia sola
+    bool m_ristampo = false;
     int m_margineBasso = -1;                 // margine inferiore normale del layout principale
     QTimer* m_inattivita = nullptr;
 };

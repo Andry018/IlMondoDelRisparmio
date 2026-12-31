@@ -51,6 +51,7 @@ private:
     QComboBox* m_testo;
     QCheckBox* m_cliente;
     QComboBox* m_blocco;
+    QComboBox* m_pulisci;
     QLineEdit* m_messaggioCliente;
     QListWidget* m_reparti;
     QTableWidget* m_rapidi;

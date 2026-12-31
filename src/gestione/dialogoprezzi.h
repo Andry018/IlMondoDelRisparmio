@@ -28,11 +28,12 @@ public:
 
     int applicati() const { return m_applicati; }
 
+    void mostra(const QJsonArray& righe);   // risposta di ricalcola_prezzi
+
 private:
     enum Colonna { Scelta, Codice, Descrizione, Fornitore, Costo, Ricarico, Attuale, Nuovo, Differenza, NumeroColonne };
 
     void cerca();
-    void mostra(const QJsonArray& righe);
     void ricalcolaRiga(int riga);
     void aggiornaTotale();
     void spunta(bool tutte);

@@ -187,7 +187,7 @@ VistaEtichette::VistaEtichette(ClientServer& client, QWidget* parent)
 void VistaEtichette::impostaFileImpostazioni(const QString& file)
 {
     const QSettings s(file, QSettings::IniFormat);
-    impostaSuMisura(formatoSuMisura(s.value("etichette/larghezza", 105).toDouble(), s.value("etichette/altezza", 48).toDouble(),
+    impostaSuMisura(formatoSuMisura(s.value("etichette/larghezza", 60).toDouble(), s.value("etichette/altezza", 33).toDouble(),
                                     s.value("etichette/spazio_colonne", 0).toDouble(), s.value("etichette/spazio_righe", 0).toDouble()));
     const QString scelto = s.value("etichette/formato").toString();
     if (scelto == QLatin1String("su misura"))

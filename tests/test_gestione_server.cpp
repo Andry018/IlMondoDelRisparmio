@@ -239,7 +239,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(tabella->rowCount(), 3, 8000);
         QCOMPARE(tabella->item(0, 2)->text(), QStringLiteral("8000000000019"));   // letto il codice: il barcode arriva dal server
         QCOMPARE(qobject_cast<QSpinBox*>(tabella->cellWidget(0, 3))->value(), 2);
-        QVERIFY(m_finestra->findChild<QLabel*>("etichette_conto")->text().startsWith("4 su 12"));
+        QVERIFY(m_finestra->findChild<QLabel*>("etichette_conto")->text().startsWith("4 su 24"));
         lettore->setText("99999999");
         QTest::keyClick(lettore, Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(m_finestra->findChild<QLabel*>("etichette_esito")->text().contains("non trovato"), 5000);

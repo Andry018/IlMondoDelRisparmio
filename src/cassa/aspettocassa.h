@@ -80,16 +80,28 @@ std::optional<AzioneCassa> azioneCassa(const QString& chiave);
 struct TastoPagina {
     enum class Tipo { Azione, Articolo, Reparto, Banconota };
     Tipo tipo = Tipo::Azione;
-    QString valore;    // chiave dell'azione, codice dell'articolo, numero del reparto, centesimi
+    QString valore;    // chiave dell'azione, codice dell'articolo, reparto, centesimi
+                       // Reparto: il numero, oppure "iva2200" = quello con quell'aliquota (punti base)
     QString scritta;   // vuota = quella solita
     QString colore;    // di coloriTasti(); vuoto = quello del tema
+    QString icona;     // di iconeTasti(); vuota = quella solita, senzaIcona = nessuna
 
+    static constexpr auto senzaIcona = "nessuna";
     QString testo() const;   // la scritta, o quella solita
+    std::optional<int> ivaReparto() const;   // punti base, se il reparto è scelto con l'aliquota
+    QString iconaMostrata() const;   // nome per iconaMenu; vuoto = nessuna
     bool operator==(const TastoPagina&) const = default;
 };
 
-// Linguetta della schermata di vendita. Quelle del programma hanno i loro tasti: si possono spostare,
-// nascondere, rinominare e copiare. Quelle dell'utente hanno i tasti che vuole lui.
+// Icone fra cui scegliere per un tasto: nome per iconaMenu e come si chiama.
+struct IconaTasto {
+    QString nome;
+    QString titolo;
+};
+const QList<IconaTasto>& iconeTasti();
+
+// Linguetta della schermata di vendita. Quelle del programma partono coi loro tasti (tastiDelProgramma)
+// e non si eliminano; i tasti si cambiano come nelle altre. Solo "reparti" li prende dall'aspetto.
 struct PaginaCassa {
     QString chiave;          // "pagamenti", "reparti"... oppure "mia_N"
     QString nome;
@@ -100,10 +112,11 @@ struct PaginaCassa {
     QList<TastoPagina> tasti;
 
     bool delProgramma() const { return !chiave.startsWith(QLatin1String("mia_")); }
+    bool tastiModificabili() const { return chiave != QLatin1String("reparti"); }
     int colonne() const;     // tasti per riga da usare
     bool operator==(const PaginaCassa&) const = default;
 };
-// Tasti di una linguetta del programma, per farne una copia (senza "reparti", che dipendono dall'aspetto)
+// Tasti di partenza di una linguetta del programma (senza "reparti", che dipendono dall'aspetto)
 QList<TastoPagina> tastiDelProgramma(const QString& chiave);
 const QList<QColor>& coloriLinguetta();
 
@@ -126,8 +139,9 @@ struct AspettoCassa {
     Testo testo = Testo::Normale;
     bool schermoCliente = false;        // schermata per il cliente sul secondo monitor
     int bloccoMinuti = 0;               // senza attività per tanti minuti l'operatore esce (0 = mai)
+    int pulisciEmesso = 20;             // lo scontrino emesso si toglie dopo tanti secondi (0 = al prossimo prodotto)
     QString messaggioCliente = QStringLiteral("Benvenuti al Mondo del Risparmio");
-    QList<int> reparti;                 // numeri RT dei tasti reparto; vuoto = 5% e 22%
+    QList<int> reparti;                 // numeri RT dei tasti reparto; vuoto = 22%, 10% e 5%
     QList<TastoRapido> tastiRapidi = predefiniti();
 
     // Disposizione: ordine dall'alto in basso dentro ogni colonna; ogni pannello una volta sola.

@@ -176,6 +176,52 @@ private slots:
         QCOMPARE(d.applicati(), 0);
     }
 
+    // Le righe da rivedere, in arancio, si leggono con ogni stile
+    void ricalcolo_prezzi_leggibile()
+    {
+        const auto luce = [](const QColor& c) {
+            const auto l = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * l(c.redF()) + 0.7152 * l(c.greenF()) + 0.0722 * l(c.blueF());
+        };
+        const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        const auto prima = temaAttuale();
+        const auto rimetti = qScopeGuard([&] { applicaStile(prima); });
+        const auto righe = QJsonDocument::fromJson(R"([
+            {"codice": "1001", "descrizione": "Deodorante elettrico ricarica fiori", "fornitore": "Fornitore prova", "costo_ultimo": 215,
+             "prezzo_attuale": 350, "prezzo_proposto": 358, "aliquota_bp": 2200, "da_rivedere": true},
+            {"codice": "1002", "descrizione": "Detersivo piatti", "fornitore": "Fornitore prova", "costo_ultimo": 100,
+             "prezzo_attuale": 199, "prezzo_proposto": 189, "aliquota_bp": 2200, "da_rivedere": true},
+            {"codice": "1003", "descrizione": "Spugne", "fornitore": "Fornitore prova", "costo_ultimo": 50,
+             "prezzo_attuale": 99, "prezzo_proposto": 109, "aliquota_bp": 2200, "da_rivedere": false}])").array();
+        QStringList male;
+        for (const auto t : tuttiITemi()) {
+            applicaStile(t);
+            ClientServer client;
+            DialogoRicalcoloPrezzi d(client);
+            d.mostra(righe);
+            auto* tabella = d.findChild<QTableWidget*>("prezzi_tabella");
+            QCOMPARE(tabella->rowCount(), 3);
+            for (int r = 0; r < 2; ++r)
+                for (int c = 0; c < tabella->columnCount(); ++c) {
+                    const auto* v = tabella->item(r, c);
+                    const QColor velo = v->background().color(), sotto = coloriAttuali().superficie;
+                    const auto misto = [&](double a, double b) { return a * velo.alphaF() + b * (1 - velo.alphaF()); };
+                    const double fondo = luce(QColor::fromRgbF(misto(velo.redF(), sotto.redF()), misto(velo.greenF(), sotto.greenF()),
+                                                               misto(velo.blueF(), sotto.blueF())));
+                    const double scritta = luce(v->foreground().style() == Qt::NoBrush ? coloriAttuali().testo : v->foreground().color());
+                    const double contrasto = (std::max(fondo, scritta) + 0.05) / (std::min(fondo, scritta) + 0.05);
+                    if (contrasto < 3.5)   // era 1,3 con le scritte bianche
+                        male << QStringLiteral("%1 riga %2 colonna %3: %4").arg(nomeTema(t)).arg(r).arg(c).arg(contrasto, 0, 'f', 1);
+                }
+            if (!cartella.isEmpty()) {
+                d.show();
+                QTest::qWait(40);
+                d.grab().save(cartella + QStringLiteral("/ricalcolo_%1.png").arg(chiaveTema(t)));
+            }
+        }
+        QVERIFY2(male.isEmpty(), qPrintable(male.join(QStringLiteral(", "))));
+    }
+
     void cruscotto_mostra_la_giornata()
     {
         ClientServer client;
@@ -262,7 +308,7 @@ private slots:
         QVERIFY(moduliEan("4006381333932").isEmpty());        // cifra di controllo sbagliata
         QVERIFY(moduliEan("ABC123").isEmpty());
         // Foglio 3x8: la quarta etichetta è la prima della seconda riga
-        const auto& f = formatiEtichette()[2];
+        const auto& f = formatiEtichette()[3];
         QCOMPARE(f.perFoglio(), 24);
         QCOMPARE(f.posizioneMm(3), QRectF(0, 37.5, 70, 37));
     }
@@ -275,7 +321,7 @@ private slots:
         QVERIFY(barcodeValido("8001234567880"));
         QPdfWriter pdf(m_dir.filePath("etichette.pdf"));
         pdf.setResolution(150);
-        QCOMPARE(stampaEtichette(pdf, formatiEtichette()[2], elenco, 4), 2);
+        QCOMPARE(stampaEtichette(pdf, formatiEtichette()[3], elenco, 4), 2);
         QVERIFY(QFileInfo(m_dir.filePath("etichette.pdf")).size() > 1000);
         // Pagina di prova di ogni formato
         for (const auto& formato : formatiEtichette()) {
@@ -346,6 +392,9 @@ private slots:
         const QString file = m_dir.filePath("etichette.ini");
         VistaEtichette v(client);
         v.impostaFileImpostazioni(file);
+        // Di base quella da scaffale, 6 x 3,3 cm
+        QVERIFY(v.findChild<QComboBox*>("etichette_formato")->currentText().contains("60×33"));
+        v.findChild<QComboBox*>("etichette_formato")->setCurrentIndex(1);
         v.resize(1050, 700);
         v.show();
         auto testo = [&](const char* nome) { return v.findChild<QLabel*>(nome)->text(); };
@@ -366,7 +415,7 @@ private slots:
         if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
             QTest::qWait(100);
             v.grab().save(cartella + "/etichette_passa.png");
-            for (int k = 0; k < 2; ++k) {   // il foglio stampato, nei due formati da 12
+            for (int k = 0; k < 3; ++k) {   // il foglio stampato: scaffale e i due formati da 12
                 QPdfWriter pdf(cartella + QStringLiteral("/etichette_foglio_%1.pdf").arg(k));
                 pdf.setResolution(300);
                 QCOMPARE(stampaEtichette(pdf, formatiEtichette()[k], v.lette(), 0, true), 1);
@@ -386,11 +435,11 @@ private slots:
         QTRY_COMPARE(tabella->rowCount(), 12);
         QCOMPARE(v.lette().first().descrizione, nomi[1]);
         // Il formato scelto si ritrova alla prossima apertura
-        v.findChild<QComboBox*>("etichette_formato")->setCurrentIndex(1);
+        v.findChild<QComboBox*>("etichette_formato")->setCurrentIndex(2);
         v.findChild<QCheckBox*>("etichette_linee")->setChecked(false);
         VistaEtichette altra(client);
         altra.impostaFileImpostazioni(file);
-        QCOMPARE(altra.findChild<QComboBox*>("etichette_formato")->currentIndex(), 1);
+        QCOMPARE(altra.findChild<QComboBox*>("etichette_formato")->currentIndex(), 2);
         QVERIFY(!altra.findChild<QCheckBox*>("etichette_linee")->isChecked());
     }
 
@@ -409,7 +458,7 @@ private slots:
                     QVERIFY2(QRectF(-0.01, -0.01, 210.02, 297.02).contains(f.posizioneMm(0).united(f.posizioneMm(f.perFoglio() - 1))),
                              qPrintable(f.nome));
                 }
-        const QList<QSizeF> misure{{30, 20}, {38, 21}, {50, 30}, {60, 40}, {80, 30}, {105, 48}, {70, 100}, {100, 100}, {200, 30}, {200, 140}};
+        const QList<QSizeF> misure{{30, 20}, {38, 21}, {50, 30}, {60, 33}, {60, 40}, {80, 30}, {105, 48}, {70, 100}, {100, 100}, {200, 30}, {200, 140}};
         const QList<Etichetta> prova{
             {QStringLiteral("Bagnoschiuma muschio bianco e vaniglia 500 ml"), "1001", "8001234567880", Money::fromCents(12999)},
             {QStringLiteral("Pane"), "3002", {}, Money::fromCents(320), QStringLiteral("KG")}};

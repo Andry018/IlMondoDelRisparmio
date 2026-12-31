@@ -104,7 +104,7 @@ void disegnaInColonna(QPainter& p, const QRectF& r, const Etichetta& e, double p
     p.drawText(nome, Qt::AlignHCenter | (alta ? Qt::AlignTop : Qt::AlignVCenter) | Qt::TextWordWrap, descrizione);
 
     const QString unita = unitaPrezzo(e.unita);
-    const QString prezzo = QStringLiteral("€ %1").arg(e.prezzo.toString());
+    const QString prezzo = QStringLiteral("€. %1").arg(e.prezzo.toString());
     QRectF zona(dentro.left(), nome.bottom(), dentro.width(), barre.top() - nome.bottom());
     if (!unita.isEmpty()) {
         QFont fu = f;
@@ -143,6 +143,8 @@ QRectF FormatoEtichette::posizioneMm(int indice) const
 const QList<FormatoEtichette>& formatiEtichette()
 {
     static const QList<FormatoEtichette> elenco{
+        // Otto righe e non nove: i bordi del foglio la stampante non li raggiunge
+        {QStringLiteral("Scaffale 3×8 — 60×33 mm (24 per foglio)"), 3, 8, 60, 33, 15, 16.5},
         {QStringLiteral("A4 2×6 — 105×48 mm (12 per foglio)"), 2, 6, 105, 48, 0, 4.5},
         {QStringLiteral("A4 3×4 — 63,5×72 mm (12 per foglio)"), 3, 4, 63.5, 72, 7.25, 4.5, 2.5, 0},
         {QStringLiteral("A4 3×8 — 70×37 mm (24 per foglio)"), 3, 8, 70, 37, 0, 0.5},
@@ -250,64 +252,115 @@ bool disegnaEan(QPainter& p, const QRectF& r, const QString& codice, bool centra
     return true;
 }
 
+QRectF disegnaBarre(QPainter& p, const QRectF& r, const QString& codice)
+{
+    const QString moduli = moduliEan(codice);
+    if (moduli.isEmpty())
+        return {};
+    // Bianco ai lati: 10 moduli a sinistra e 4 a destra, dove c'è già il bordo dell'etichetta
+    const int tutti = int(moduli.size()) + 14;
+    double modulo = r.width() / tutti;
+    if (modulo >= 2)
+        modulo = std::floor(modulo);   // barre tutte uguali: lette meglio dagli scanner
+    const double x0 = std::round(r.right() - (moduli.size() + 4) * modulo);
+    p.save();
+    p.setPen(Qt::NoPen);
+    p.setBrush(Qt::black);
+    for (int i = 0; i < moduli.size(); ++i)
+        if (moduli[i] == QLatin1Char('1'))
+            p.drawRect(QRectF(x0 + i * modulo, r.top(), modulo, r.height()));
+    p.restore();
+    return {x0, r.top(), moduli.size() * modulo, r.height()};
+}
+
 void disegnaEtichetta(QPainter& p, const QRectF& r, const Etichetta& e, double perMm)
 {
-    // Accanto al prezzo le barre hanno circa metà della larghezza: sotto i 65 mm sarebbero troppo fitte
-    if (r.height() > r.width() * 0.8 || r.width() < 65 * perMm) {
+    p.save();
+    QFont f = p.font();
+    f.setFamilies({QStringLiteral("Verdana"), QStringLiteral("DejaVu Sans"), f.family()});
+    p.setFont(f);
+    if (r.height() > r.width() * 0.8) {
         disegnaInColonna(p, r, e, perMm);
+        p.restore();
         return;
     }
-    p.save();
-    const double h = r.height();
-    const double bordo = std::clamp(h * 0.06, perMm, 5 * perMm);
-    const QRectF dentro = r.adjusted(bordo, bordo, -bordo, -bordo);
     p.setPen(Qt::black);
+    const double bordo = std::clamp(std::min(r.width(), r.height()) * 0.05, perMm, 4 * perMm);
+    const QRectF dentro = r.adjusted(bordo, bordo, -bordo, -bordo);
+    const double h = dentro.height(), w = dentro.width();
+    auto carattere = [&f](double alto, bool grassetto) {
+        QFont x = f;
+        x.setBold(grassetto);
+        x.setPixelSize(std::max(4, int(alto)));
+        return x;
+    };
+    auto largo = [](const QFont& x, const QString& testo) { return QFontMetricsF(x).horizontalAdvance(testo); };
+    auto stringi = [&](QFont& x, const QString& testo, double posto, int minimo) {
+        while (x.pixelSize() > minimo && largo(x, testo) > posto)
+            x.setPixelSize(x.pixelSize() - 1);
+    };
 
-    // Descrizione in alto, fino a due righe
-    const QRectF nome(dentro.left(), dentro.top(), dentro.width(), dentro.height() * 0.36);
-    const QString descrizione = e.descrizione.toUpper();
-    QFont fd = p.font();
-    fd.setBold(true);
-    fd = carattereCheEntra(fd, descrizione, nome, 1, std::min(h * 0.17, r.width() * 0.07));
+    // Descrizione su una riga: se è lunga si stringe un po', poi si taglia
+    const QRectF nome(dentro.left(), dentro.top(), w, h * 0.18);
+    const QString descrizione = e.descrizione.simplified().toUpper();
+    QFont fd = carattere(std::min(nome.height() * 0.78, w * 0.085), false);
+    stringi(fd, descrizione, w, std::max(4, int(fd.pixelSize() * 0.72)));
     p.setFont(fd);
-    p.drawText(nome, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, descrizione);
+    p.drawText(nome, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
+               QFontMetricsF(fd).elidedText(descrizione, Qt::ElideRight, w));
 
-    // Prezzo grande in basso a destra; a sinistra il codice a barre (o il codice)
-    const QRectF basso(dentro.left(), nome.bottom(), dentro.width(), dentro.bottom() - nome.bottom());
+    // Prezzo grande
+    const QRectF zona(dentro.left(), nome.bottom(), w, h * 0.42);
     const QString unita = unitaPrezzo(e.unita);
-    QFont fp = p.font();
-    fp.setBold(true);
-    fp.setPixelSize(std::max(6, int(basso.height() * (unita.isEmpty() ? 0.75 : 0.6))));
-    const QString prezzo = QStringLiteral("€ %1").arg(e.prezzo.toString());
-    // Se non sta nella metà destra si rimpicciolisce: le barre restano leggibili
-    while (fp.pixelSize() > 6 && QFontMetricsF(fp).horizontalAdvance(prezzo) > basso.width() * 0.52)
-        fp.setPixelSize(fp.pixelSize() - 1);
+    const QFont fu = carattere(zona.height() * 0.27, false);
+    const double perUnita = unita.isEmpty() ? 0 : largo(fu, unita) + perMm;
+    const QString prezzo = QStringLiteral("€. %1").arg(e.prezzo.toString());
+    QFont fp = carattere(zona.height() * 0.84, true);
+    const double rientro = std::min(w * 0.04, 4 * perMm);
+    stringi(fp, prezzo, w - rientro - perUnita, 5);
     p.setFont(fp);
-    const double larghezzaPrezzo = QFontMetricsF(fp).horizontalAdvance(prezzo);
-    QRectF zonaPrezzo(basso.right() - larghezzaPrezzo, basso.top(), larghezzaPrezzo, basso.height());
+    p.drawText(zona.adjusted(rientro, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine | Qt::TextDontClip, prezzo);
     if (!unita.isEmpty()) {
-        QFont fu = p.font();
-        fu.setBold(false);
-        fu.setPixelSize(std::max(4, int(basso.height() * 0.2)));
         p.setFont(fu);
-        const double alto = QFontMetricsF(fu).height();
-        p.drawText(QRectF(basso.left(), basso.bottom() - alto, basso.width(), alto), Qt::AlignRight | Qt::AlignBottom, unita);
-        zonaPrezzo.setBottom(basso.bottom() - alto);
-        p.setFont(fp);
+        p.drawText(QRectF(zona.left() + rientro + largo(fp, prezzo) + perMm, zona.top(), perUnita, zona.height() * 0.86),
+                   Qt::AlignLeft | Qt::AlignBottom | Qt::TextSingleLine | Qt::TextDontClip, unita);
     }
-    p.drawText(zonaPrezzo, Qt::AlignRight | Qt::AlignVCenter | Qt::TextDontClip, prezzo);
 
-    // Sempre larghe uguali, qualunque sia il prezzo; nelle etichette lunghe e basse non si allargano a dismisura
-    const double altoBarre = basso.height() * 0.88;
-    const QRectF zonaCodice(basso.left(), basso.bottom() - altoBarre,
-                            std::min(basso.width() * 0.44, altoBarre * 2.6), altoBarre);
-    if (e.barcode.isEmpty() || !disegnaEan(p, zonaCodice, e.barcode)) {
-        QFont fc = p.font();
-        fc.setBold(false);
-        fc.setPixelSize(std::max(4, int(h * 0.1)));
-        p.setFont(fc);
-        p.drawText(QRectF(basso.left(), basso.top(), basso.width() * 0.46, basso.height()), Qt::AlignLeft | Qt::AlignBottom,
-                   QStringLiteral("Cod. %1").arg(e.codice));
+    // In basso a destra il codice a barre col numero sopra. Moduli fra 0,26 e 0,5 mm, se ci stanno
+    const QRectF basso(dentro.left(), zona.bottom(), w, dentro.bottom() - zona.bottom());
+    const QString barcode = !moduliEan(e.barcode).isEmpty() ? e.barcode.trimmed() : e.codice.trimmed();
+    const int moduli = int(moduliEan(barcode).size());
+    const QFont fn = carattere(basso.height() * 0.25, false);
+    const double altoNumero = basso.height() * 0.3;
+    double sinistraBarre = basso.right();
+    if (moduli > 0) {
+        const double larghe = std::min(w, std::clamp(w * 0.68, (moduli + 14) * 0.26 * perMm, (moduli + 14) * 0.5 * perMm));
+        const QRectF barre = disegnaBarre(p, {basso.right() - larghe, basso.top() + altoNumero, larghe, basso.height() - altoNumero}, barcode);
+        sinistraBarre = barre.left() - perMm * 0.7;
+        QFont numero = fn;
+        stringi(numero, barcode, barre.width(), 4);
+        p.setFont(numero);
+        p.drawText(QRectF(barre.left(), basso.top(), barre.width(), altoNumero), Qt::AlignCenter | Qt::TextSingleLine | Qt::TextDontClip, barcode);
+        sinistraBarre = std::min(sinistraBarre, barre.center().x() - largo(numero, barcode) / 2);
+    } else if (!e.codice.isEmpty()) {
+        const QString testo = QStringLiteral("Cod. %1").arg(e.codice);
+        QFont numero = fn;
+        stringi(numero, testo, w * 0.6, 4);
+        p.setFont(numero);
+        p.drawText(basso, Qt::AlignRight | Qt::AlignBottom | Qt::TextSingleLine | Qt::TextDontClip, testo);
+        sinistraBarre = basso.right() - largo(numero, testo);
+    }
+
+    // In basso a sinistra la data, se resta posto per leggerla
+    if (e.data.isValid()) {
+        const QString data = e.data.toString(QStringLiteral("dd/MM/yyyy"));
+        QFont fg = carattere(basso.height() * 0.27, false);
+        const double posto = sinistraBarre - basso.left() - perMm * 0.5;
+        stringi(fg, data, posto, std::max(4, int(1.4 * perMm)));
+        if (largo(fg, data) <= posto) {
+            p.setFont(fg);
+            p.drawText(QRectF(basso.left(), basso.top(), posto, basso.height() * 0.62), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine | Qt::TextDontClip, data);
+        }
     }
     p.restore();
 }

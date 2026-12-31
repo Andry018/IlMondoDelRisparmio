@@ -176,8 +176,8 @@ private slots:
         QCOMPARE(cassa()->carrello().righe()[1].prezzoUnitario.cents(), 120);
         QCOMPARE(cassa()->carrello().righe()[1].iva.basisPoints, 500);
 
-        // A schermo solo i reparti al 22% e al 5% (gli altri restano in Articolo libero, F2).
-        QVERIFY(!m_finestra->findChild<QPushButton*>("reparto_2"));
+        // A schermo solo i reparti al 22%, 10% e 5% (gli altri restano in Articolo libero, F2).
+        QVERIFY(m_finestra->findChild<QPushButton*>("reparto_2"));
         QVERIFY(!m_finestra->findChild<QPushButton*>("reparto_3"));
         QVERIFY(!m_finestra->findChild<QPushButton*>("reparto_4"));
 
@@ -361,9 +361,41 @@ private slots:
         QVERIFY(cassa()->aLinguette() && l->isVisible());
         QVERIFY(!cassa()->colonnaSchermo(0)->isVisible());
         QCOMPARE(l->pagina(), QStringLiteral("pagamenti"));
-        for (const char* k : {"codice", "righe", "scontrino_1", "tasto_7", "l_contanti", "l_shopper", "l_banconota_2000"})
+        for (const char* k : {"codice", "righe", "scontrino_1", "tasto_7", "l_contanti", "l_shopper", "l_reparto_iva2200", "l_reparto_iva1000", "l_reparto_iva500"})
             QVERIFY2(cassa()->findChild<QWidget*>(k)->isVisible(), k);
+        QVERIFY(!cassa()->findChild<QWidget*>("l_non_riscosso") && !cassa()->findChild<QWidget*>("l_banconota_500"));
+        QCOMPARE(cassa()->findChild<QPushButton*>("l_contanti")->text().simplified(), QStringLiteral("Contanti F5"));
         foto("vuota");
+        // Prezzo e reparto: si trova con l'IVA, qualunque numero abbia sul registratore
+        for (const int iva : {2200, 1000, 500}) {
+            const auto reparti = m_archivio->reparti();
+            const auto r = std::find_if(reparti.cbegin(), reparti.cend(),
+                                        [&](const Reparto& x) { return x.iva.natura.isEmpty() && x.iva.basisPoints == iva; });
+            cassa()->findChild<QLineEdit*>("codice")->setText("150");
+            clic(QStringLiteral("l_reparto_iva%1").arg(iva));
+            if (r == reparti.cend()) {
+                QVERIFY(cassa()->carrello().vuoto() && testo("messaggio").contains("nessun reparto"));
+                cassa()->findChild<QLineEdit*>("codice")->clear();
+                continue;
+            }
+            QCOMPARE(cassa()->carrello().righe().size(), 1);
+            QCOMPARE(cassa()->carrello().righe().first().iva.basisPoints, iva);
+            cassa()->findChild<QTableWidget*>("righe")->selectRow(0);
+            clic("storna_0");   // la ✕ sulla riga
+            QTRY_VERIFY(cassa()->carrello().vuoto());
+        }
+
+        // Da qui coi tagli al posto dei reparti, come chi se li rimette
+        AspettoCassa conTagli;
+        for (auto& p : conTagli.pagine)
+            if (p.chiave == QLatin1String("reparti"))
+                p.visibile = true;
+            else if (p.chiave == QLatin1String("pagamenti")) {
+                p.tasti.removeIf([](const TastoPagina& t) { return t.tipo == TastoPagina::Tipo::Reparto; });
+                for (const int c : {500, 2000, 10000})
+                    p.tasti << TastoPagina{TastoPagina::Tipo::Banconota, QString::number(c), {}, {}};
+            }
+        cassa()->applicaAspetto(conTagli);
 
         // Shopper accanto al tastierino, quantità battuta prima
         clic("tasto_2");
@@ -397,8 +429,8 @@ private slots:
         }
         QVERIFY(!cassa()->findChild<QWidget*>("giornale")->isVisible());
         // Tolti: la pagina «Contanti e resto» e il tasto Operatore accanto al tastierino (resta in Cassa)
-        QVERIFY(!cassa()->findChild<QWidget*>("linguetta_contanti") && !cassa()->findChild<QWidget*>("l_operatore"));
-        QVERIFY(cassa()->findChild<QWidget*>("l_operatore_cassa"));
+        QVERIFY(!cassa()->findChild<QWidget*>("linguetta_contanti"));
+        QVERIFY(cassa()->findChild<QWidget*>("l_operatore") && !cassa()->findChild<QWidget*>("l_operatore")->isVisible());
         QVERIFY(!cassa()->pannello(Pannello::Contanti)->isVisible());
 
         // Acconto con 5 euro, poi il resto con 100: resto in grande e scontrino emesso in vista
@@ -1551,6 +1583,206 @@ private slots:
         QVERIFY(m_rt->giornale().last().startsWith("COPIA"));
         QVERIFY(m_rt->giornale().last().contains("1,89"));
         QVERIFY(cassa()->carrello().vuoto());   // la copia non tocca lo scontrino
+        // Tocchi ripetuti: una copia sola
+        const auto quante = [&] { return m_rt->giornale().filter(QRegularExpression("^COPIA")).size(); };
+        QCOMPARE(quante(), 1);
+        clic("ristampa");
+        clic("ristampa");
+        QCOMPARE(quante(), 1);
+        QVERIFY2(testo("messaggio").contains("aspettare"), qPrintable(testo("messaggio")));
+        QTest::qWait(4100);
+        clic("ristampa");
+        QCOMPARE(quante(), 2);
+    }
+
+    // Lo scontrino emesso si toglie da solo dopo i secondi scelti; il resto rimane in grande
+    void scontrino_emesso_si_cancella()
+    {
+        m_finestra->resize(1024, 768);
+        auto* emesso = cassa()->findChild<QTextEdit*>("scontrino_emesso");
+        auto* tempo = cassa()->findChild<QTimer*>("pulisci_scontrino");
+        QVERIFY(emesso && tempo);
+        auto vendi = [&](TipoPagamento t, qint64 dati) {
+            cassa()->leggi("1001");
+            cassa()->paga(t, dati ? std::optional<Money>(Money::fromCents(dati)) : std::nullopt);
+            QVERIFY(cassa()->carrello().vuoto() && emesso->isVisible());
+        };
+        // Di base venti secondi
+        vendi(TipoPagamento::Contanti, 500);
+        QVERIFY(tempo->isActive() && tempo->interval() == 20000);
+        auto* vista = m_finestra->aspetto();
+        auto* scelta = vista->findChild<QComboBox*>("aspetto_pulisci");
+        QCOMPARE(scelta->currentData().toInt(), 20);
+        // Oppure resta fino al prossimo prodotto
+        scelta->setCurrentIndex(scelta->findData(0));
+        vista->findChild<QPushButton*>("aspetto_salva")->click();
+        vendi(TipoPagamento::Contanti, 500);
+        QVERIFY(!tempo->isActive());
+        // Scelta dall'Aspetto e salvata
+        scelta->setCurrentIndex(scelta->findData(2));
+        vista->findChild<QPushButton*>("aspetto_salva")->click();
+        QCOMPARE(cassa()->aspetto().pulisciEmesso, 2);
+        QCOMPARE(AspettoCassa::carica(m_dir.filePath("mdr-cassa.ini")).pulisciEmesso, 2);
+        QVERIFY(tempo->isActive());   // vale anche per quello già in vista
+        // Con un resto: via il foglio, l'importo da dare no
+        vendi(TipoPagamento::Contanti, 500);
+        QTRY_VERIFY_WITH_TIMEOUT(!emesso->isVisible(), 4000);
+        QCOMPARE(testo("riquadro_titolo"), QStringLiteral("RESTO"));
+        // Con la carta: pronto per il prossimo
+        vendi(TipoPagamento::Carta, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!emesso->isVisible(), 4000);
+        QCOMPARE(testo("riquadro_titolo"), QStringLiteral("DA PAGARE"));
+        // Un prodotto passato prima ferma il conto alla rovescia
+        vendi(TipoPagamento::Carta, 0);
+        cassa()->leggi("1001");
+        QVERIFY(!tempo->isActive() && !emesso->isVisible());
+        QCOMPARE(cassa()->carrello().righe().size(), 1);
+    }
+
+    // Anche i tasti delle linguette del programma si cambiano: funzione, icona, in più, e tornare indietro
+    void linguette_del_programma_modificabili()
+    {
+        const QString cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        const QString file = m_dir.filePath("mdr-cassa.ini");
+        m_finestra->resize(1024, 768);
+        auto* vista = m_finestra->aspetto();
+        auto* editor = vista->findChild<EditorLinguette*>();
+        m_finestra->findChild<QTabWidget*>()->setCurrentWidget(vista);
+        vista->findChild<QTabWidget*>("aspetto_pagine")->setCurrentIndex(3);
+        QTest::qWait(30);
+        auto tocca = [](QWidget* w, const QString& nome) {
+            auto* b = w->findChild<QPushButton*>(nome);
+            QVERIFY2(b && b->isEnabled(), qPrintable(nome));
+            b->click();
+        };
+        auto foto = [&](QWidget& w, const QString& nome) {
+            QTest::qWait(40);
+            if (!cartella.isEmpty())
+                w.grab().save(cartella + QStringLiteral("/programma_%1.png").arg(nome));
+        };
+        auto tasti = [&] { return editor->pagine().first().tasti; };
+        editor->scegliPagina("pagamenti");
+        QCOMPARE(tasti(), tastiDelProgramma("pagamenti"));
+        foto(*m_finestra, "editor");
+
+        // Il quarto tasto diventa Non riscosso, con un'altra icona
+        editor->esegui = [&](QDialog& d) {
+            d.show();
+            foto(d, "tasto");
+            tocca(&d, "tasto_cambia");
+            tocca(&d, "azione_non_riscosso");
+            tocca(&d, "tasto_icona");
+            foto(d, "icone");
+            [&] { QVERIFY2(d.width() <= 1010 && d.height() <= 730, qPrintable(QStringLiteral("%1x%2").arg(d.width()).arg(d.height()))); }();
+            tocca(&d, "icona_storico");
+            [&] { QVERIFY(!d.findChild<QPushButton*>("tasto_anteprima")->icon().isNull()); }();
+            foto(d, "tasto_icona");
+            tocca(&d, "tasto_ok");
+            return d.result();
+        };
+        tocca(editor, "posto_3");
+        tocca(editor, "tasto_modifica");
+        QCOMPARE(tasti().at(3), (TastoPagina{TastoPagina::Tipo::Azione, "non_riscosso", {}, {}, "storico"}));
+        // Uno in più, senza icona; e il colore cambiato non toglie l'icona
+        editor->esegui = [&](QDialog& d) {
+            tocca(&d, "azione_cassetto");
+            tocca(&d, "tasto_icona");
+            tocca(&d, "icona_nessuna");
+            tocca(&d, "tasto_ok");
+            return d.result();
+        };
+        tocca(editor, "posto_nuovo");
+        editor->esegui = [&](QDialog& d) {
+            tocca(&d, "tasto_colore_viola");
+            tocca(&d, "tasto_ok");
+            return d.result();
+        };
+        tocca(editor, "posto_4");
+        tocca(editor, "tasto_modifica");
+        QCOMPARE(tasti().size(), 10);
+        QVERIFY(AspettoCassa::carica(file).pagine == editor->pagine());
+        m_finestra->findChild<QTabWidget*>()->setCurrentIndex(0);
+        foto(*m_finestra, "cassa");
+        QVERIFY(!cassa()->findChild<QPushButton*>("l_non_riscosso")->icon().isNull());
+        QVERIFY(!cassa()->findChild<QPushButton*>("l_reparto_iva1000")->icon().isNull());
+        QVERIFY(cassa()->findChild<QPushButton*>("l_pagamenti_9")->icon().isNull());   // l_cassetto è quello accanto al tastierino
+        cassa()->leggi("1001");
+        clic("l_non_riscosso");
+        QVERIFY(cassa()->carrello().vuoto());
+
+        // Spostare: trascinando su un altro si scambiano, con le frecce anche sopra e sotto
+        m_finestra->findChild<QTabWidget*>()->setCurrentWidget(vista);
+        QTest::qWait(40);
+        auto posto = [&](int i) { return editor->findChild<QPushButton*>(QStringLiteral("posto_%1").arg(i)); };
+        auto trascina = [&](int da, QPoint fine, const QString& nome = {}) {
+            auto* b = posto(da);
+            QTest::mousePress(b, Qt::LeftButton, {}, b->rect().center());
+            const QPoint qui = b->mapFrom(editor, fine);
+            for (int k = 1; k <= 4; ++k) {
+                const QPoint p = b->rect().center() + (qui - b->rect().center()) * k / 4;
+                QMouseEvent m(QEvent::MouseMove, p, b->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, {});
+                QApplication::sendEvent(b, &m);
+            }
+            if (!nome.isEmpty())
+                foto(*m_finestra, nome);
+            QTest::mouseRelease(b, Qt::LeftButton, {}, qui);
+            QTest::qWait(30);
+        };
+        auto centro = [&](int i) { return posto(i)->mapTo(editor, posto(i)->rect().center()); };
+        const auto prima = tasti();   // 10 tasti, 4 per riga
+        trascina(1, centro(6), "trascina");
+        auto attesi = prima;
+        attesi.swapItemsAt(1, 6);
+        QCOMPARE(tasti(), attesi);
+        QVERIFY(!editor->findChild<QLabel*>("tasto_ombra") && posto(6)->isChecked());
+        QVERIFY(AspettoCassa::carica(file).pagine == editor->pagine());
+        // Lasciato fuori: niente. Il dito che trema è un tocco, non uno spostamento
+        trascina(2, QPoint(5, 5));
+        QCOMPARE(tasti(), attesi);
+        trascina(2, centro(2) + QPoint(6, 4));
+        QCOMPARE(tasti(), attesi);
+        QVERIFY(posto(2)->isChecked());
+        tocca(editor, "tasto_sotto");
+        attesi.swapItemsAt(2, 6);
+        tocca(editor, "tasto_sotto");   // riga corta: va sull'ultimo
+        attesi.swapItemsAt(6, 9);
+        QCOMPARE(tasti(), attesi);
+        tocca(editor, "tasto_sotto");
+        QCOMPARE(tasti(), attesi);
+        tocca(editor, "tasto_sopra");
+        attesi.swapItemsAt(9, 5);
+        QCOMPARE(tasti(), attesi);
+        tocca(editor, "tasto_dopo");
+        attesi.swapItemsAt(5, 6);
+        QCOMPARE(tasti(), attesi);
+        foto(*m_finestra, "frecce");
+
+        // Tolto l'unico Contanti: torna, e si dice perché (c'è anche in Altri Pagamenti: prima si nasconde)
+        editor->scegliPagina("mia_1");
+        tocca(editor, "linguetta_si_vede");
+        editor->scegliPagina("pagamenti");
+        QCOMPARE(tasti().first().valore, QStringLiteral("contanti"));
+        tocca(editor, "posto_0");
+        tocca(editor, "tasto_togli");
+        QCOMPARE(tasti().first().valore, QStringLiteral("contanti"));
+        QVERIFY(vista->findChild<QLabel*>("linguette_messaggio")->text().contains("Contanti"));
+        // Tasti di partenza solo di questa; "Reparti e articoli" si sceglie altrove
+        editor->esegui = [](QDialog&) { return int(QMessageBox::Yes); };
+        tocca(editor, "linguette_elimina");
+        QCOMPARE(tasti(), tastiDelProgramma("pagamenti"));
+        editor->scegliPagina("reparti");
+        QVERIFY(!vista->findChild<QPushButton*>("linguette_elimina")->isEnabled());
+
+        tocca(editor, "linguette_iniziali");   // tutto: torna in vista anche Altri Pagamenti
+        QVERIFY(editor->pagine() == AspettoCassa::paginePredefinite());
+
+        // File di prima, con le linguette del programma senza tasti: quelli nuovi
+        AspettoCassa vecchio;
+        for (auto& p : vecchio.pagine)
+            if (p.delProgramma())
+                p.tasti.clear();
+        vecchio.normalizza();
+        QVERIFY(vecchio.pagine == AspettoCassa::paginePredefinite());
     }
 
     void operatore_richiesto_se_configurato()
@@ -1742,8 +1974,14 @@ private slots:
         };
         tocca(editor, "linguette_nuova");
         const QString chiave = editor->scelta();
-        QCOMPARE(chiave, QStringLiteral("mia_1"));
-        QCOMPARE(editor->pagine().at(2).nome, QStringLiteral("Bar"));
+        QCOMPARE(chiave, QStringLiteral("mia_2"));   // mia_1 è Altri Pagamenti
+        auto mia = [&] {
+            for (const auto& p : editor->pagine())
+                if (p.chiave == chiave)
+                    return p;
+            return PaginaCassa{};
+        };
+        QCOMPARE(mia().nome, QStringLiteral("Bar"));
 
         // Un articolo cercato per nome, uno col lettore, una funzione, un reparto e una banconota
         auto nuovo = [&](int tipo, const QString& scelta, const QString& colore = {}) {
@@ -1782,19 +2020,19 @@ private slots:
         const int reparto = m_archivio->reparti().first().numero;
         nuovo(2, QStringLiteral("scegli_reparto_%1").arg(reparto));
         nuovo(3, "scegli_banconota_50");
-        QCOMPARE(editor->pagine().at(2).tasti.size(), 6);
-        QCOMPARE(editor->pagine().at(2).tasti.first().colore, QStringLiteral("viola"));
+        QCOMPARE(mia().tasti.size(), 6);
+        QCOMPARE(mia().tasti.first().colore, QStringLiteral("viola"));
 
         // Sposta il secondo prima, togli lo sconto, linguetta per prima
         tocca(editor, "posto_1");
         tocca(editor, "tasto_prima");
-        QCOMPARE(editor->pagine().at(2).tasti.first().valore, QStringLiteral("1001"));
+        QCOMPARE(mia().tasti.first().valore, QStringLiteral("1001"));
         tocca(editor, "posto_3");
         foto(*m_finestra, "modifica");
         tocca(editor, "tasto_togli");
-        QCOMPARE(editor->pagine().at(2).tasti.size(), 5);
-        tocca(editor, "linguette_su");
-        tocca(editor, "linguette_su");
+        QCOMPARE(mia().tasti.size(), 5);
+        for (int i = 0; i < 10 && editor->pagine().first().chiave != chiave; ++i)
+            tocca(editor, "linguette_su");
         QCOMPARE(editor->pagine().first().chiave, chiave);
 
         // Salvata subito, senza premere Salva, e uguale rileggendo il file
@@ -1825,7 +2063,7 @@ private slots:
         tocca(editor, "linguette_copia");
         QCOMPARE(editor->pagine().last().lato, true);
         const QString copia = editor->scelta();
-        QCOMPARE(copia, QStringLiteral("mia_2"));
+        QCOMPARE(copia, QStringLiteral("mia_3"));
         foto(*m_finestra, "copia");
         editor->scegliPagina("pagamenti");
         tocca(editor, "linguetta_si_vede");
@@ -1835,7 +2073,7 @@ private slots:
         QCOMPARE(l->pagina(), copia);
         foto(*m_finestra, "cassa_copia");
         m_finestra->findChild<QTabWidget*>()->setCurrentWidget(vista);
-        for (const QString& k : {copia, chiave}) {
+        for (const QString& k : {QStringLiteral("mia_1"), copia, chiave}) {
             editor->scegliPagina(k);
             tocca(editor, "linguetta_si_vede");
         }
@@ -1894,6 +2132,44 @@ private slots:
                 m_finestra->grab().save(cartella + QStringLiteral("/piena_%1.png").arg(int(testo)));
         }
         cassa()->applicaAspetto(originale);
+    }
+
+    // La disposizione di una cassa nuova è quella scelta in negozio il 31/12/2026
+    void disposizione_di_base()
+    {
+        const auto riga = [](const PaginaCassa& p) {
+            QStringList t;
+            for (const auto& x : p.tasti)
+                t << x.valore + (x.colore.isEmpty() ? QString() : "/" + x.colore);
+            return QStringLiteral("%1 [%2%3] %4").arg(p.nome, p.lato ? "lato" : "alto", p.visibile ? "" : " nascosta", t.join(' '));
+        };
+        QStringList l;
+        for (const auto& p : AspettoCassa{}.pagine)
+            l << riga(p);
+        QCOMPARE(l, (QStringList{
+            "Menù [alto] contanti/verde carta/blu iva2200/arancio reso codice_fiscale iva1000/arancio sconto annulla/rosso iva500/arancio",
+            "Reparti e articoli [alto nascosta] ",
+            "Altri Pagamenti [alto] contanti/verde carta/blu non_riscosso",
+            "SCONTRINO [alto] codice_fiscale/blu ristampa/grigio sconto/verde articolo_libero verifica_prezzo lotteria/arancio",
+            "CASSA [lato] fondo_cassa/verde prelievo rapporto_cassa operatore chiusura_z/rosso",
+            "FATTURA [lato] fattura_ultimo/verde fattura_altro",
+            "SISTEMA [lato] aspetto guida"}));
+        AspettoCassa a;
+        a.normalizza();
+        QVERIFY(a.pagine == AspettoCassa::paginePredefinite());   // già in regola così com'è
+        // Altri Pagamenti si può eliminare: salvata e riletta, non torna
+        a.pagine.removeIf([](const PaginaCassa& p) { return p.chiave == "mia_1"; });
+        const QString file = m_dir.filePath("senza-altri.ini");
+        a.salva(file);
+        const auto riletta = AspettoCassa::carica(file);
+        QVERIFY(riletta.pagine == a.pagine && riletta.pagine.size() == 6);
+        // Chi ha già la sua disposizione se la tiene
+        AspettoCassa sua;
+        sua.pagine[0].nome = "Paga";
+        sua.pagine[0].tasti.removeLast();
+        sua.pulisciEmesso = 0;
+        sua.salva(file);
+        QVERIFY(AspettoCassa::carica(file).pagine == sua.pagine && AspettoCassa::carica(file).pulisciEmesso == 0);
     }
 
     // File rovinato o di un'altra versione: la cassa parte lo stesso coi pagamenti

@@ -99,7 +99,7 @@ private:
     QLineEdit* m_codice;
     QTableWidget* m_tabella;
     QComboBox* m_formato;           // formati pronti e, per ultimo, quello su misura
-    FormatoEtichette m_suMisura = formatoSuMisura(105, 48);
+    FormatoEtichette m_suMisura = formatoSuMisura(60, 33);
     QSpinBox* m_salta;
     QCheckBox* m_bordi;
     QLabel* m_stato;

@@ -2,6 +2,7 @@
 
 #include "core/money.h"
 
+#include <QDate>
 #include <QList>
 #include <QRectF>
 #include <QString>
@@ -18,6 +19,7 @@ struct Etichetta {
     QString barcode;          // EAN-13/EAN-8 (anche 12 cifre UPC-A); altro: si stampa solo il codice
     Money prezzo;             // IVA inclusa
     QString unita = QStringLiteral("PZ");   // KG, LT, MT: prezzo "al kg", "al litro"...
+    QDate data = QDate::currentDate();      // in basso a sinistra; non valida = niente
 };
 
 // Foglio di etichette adesive A4: misure in millimetri.
@@ -43,11 +45,15 @@ constexpr double kLarghezzaMinimaEan = 32;
 QString moduliEan(const QString& codice);
 
 // Disegna l'etichetta nel rettangolo (coordinate del dispositivo, "perMm" punti per millimetro).
-// Caratteri e disposizione si adattano alle misure: prezzo accanto alle barre, oppure uno sotto
-// l'altro se è alta o se accanto le barre verrebbero troppo fitte.
+// Descrizione su una riga, sotto il prezzo grande, in basso la data e a destra le barre col numero
+// sopra, come le etichette già in negozio. I caratteri si adattano alle misure; se è più alta che
+// larga va tutto al centro, uno sotto l'altro.
 void disegnaEtichetta(QPainter& p, const QRectF& r, const Etichetta& e, double perMm);
 // Barre e cifre; false se il codice non è un EAN valido (non disegna nulla).
 bool disegnaEan(QPainter& p, const QRectF& r, const QString& codice, bool centrato = false);
+// Solo le barre, alte uguali, a destra nel riquadro (margini bianchi compresi); restituisce dove sono,
+// vuoto se il codice non è un EAN valido.
+QRectF disegnaBarre(QPainter& p, const QRectF& r, const QString& codice);
 
 // Tutte le etichette sui fogli del dispositivo (stampante o PDF), saltando le prime "salta"
 // posizioni del primo foglio (foglio già in parte usato). Restituisce i fogli usati.

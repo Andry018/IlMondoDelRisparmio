@@ -113,6 +113,13 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     for (const int m : {2, 5, 10, 15, 30})
         m_blocco->addItem(QStringLiteral("Dopo %1 minuti senza attività").arg(m), m);
     form->addRow(QStringLiteral("Esci operatore"), m_blocco);
+    m_pulisci = new QComboBox(schermo);
+    m_pulisci->setObjectName("aspetto_pulisci");
+    m_pulisci->setToolTip(QStringLiteral("Lo scontrino appena emesso, a sinistra. Il resto da dare rimane comunque in grande per un po'"));
+    m_pulisci->addItem(QStringLiteral("Resta fino al prossimo prodotto"), 0);
+    for (const int s : {2, 3, 5, 8, 10, 15, 20, 30, 60})
+        m_pulisci->addItem(QStringLiteral("Si cancella dopo %1 secondi").arg(s), s);
+    form->addRow(QStringLiteral("Scontrino emesso"), m_pulisci);
     form->addRow(QStringLiteral("Benvenuto"), m_messaggioCliente);
     connect(m_cliente, &QCheckBox::toggled, m_messaggioCliente, &QWidget::setEnabled);
     pagine->addTab(schermo, QStringLiteral("Schermo"));
@@ -158,7 +165,7 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     auto* gruppoReparti = new QWidget(pagine);
     auto* lr = new QVBoxLayout(gruppoReparti);
     lr->addWidget(nota(QStringLiteral("I tasti per vendere un articolo libero (prezzo + reparto). Toccare quelli da mettere in cassa: "
-                                      "nessuno spuntato = i reparti al 22% e al 5%."), gruppoReparti));
+                                      "nessuno spuntato = i reparti al 22%, al 10% e al 5%."), gruppoReparti));
     m_reparti = new QListWidget(gruppoReparti);
     m_reparti->setObjectName("aspetto_reparti");
     m_reparti->setFocusPolicy(Qt::NoFocus);
@@ -271,6 +278,7 @@ void VistaAspetto::mostra(const AspettoCassa& a)
     m_personalizza->setVisible(a.schermata == AspettoCassa::Schermata::Colonne);
     m_cliente->setChecked(a.schermoCliente);
     m_blocco->setCurrentIndex(std::max(0, m_blocco->findData(a.bloccoMinuti)));
+    m_pulisci->setCurrentIndex(std::max(0, m_pulisci->findData(a.pulisciEmesso)));
     m_messaggioCliente->setText(a.messaggioCliente);
     m_messaggioCliente->setEnabled(a.schermoCliente);
 
@@ -367,6 +375,7 @@ AspettoCassa VistaAspetto::aspettoScelto() const
     a.schermata = AspettoCassa::Schermata(m_schermata->currentData().toInt());
     a.schermoCliente = m_cliente->isChecked();
     a.bloccoMinuti = m_blocco->currentData().toInt();
+    a.pulisciEmesso = m_pulisci->currentData().toInt();
     a.messaggioCliente = m_messaggioCliente->text().trimmed().isEmpty() ? AspettoCassa{}.messaggioCliente
                                                                         : m_messaggioCliente->text().trimmed();
     for (int i = 0; i < m_reparti->count(); ++i)

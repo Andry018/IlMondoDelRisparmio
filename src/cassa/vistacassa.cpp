@@ -317,6 +317,15 @@ VistaCassa::VistaCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, QW
         m_resto = Money();
         aggiorna();
     });
+    m_pulisci = new QTimer(this);
+    m_pulisci->setObjectName("pulisci_scontrino");
+    m_pulisci->setSingleShot(true);
+    connect(m_pulisci, &QTimer::timeout, this, [this] {
+        if (!m_emesso)
+            return;
+        m_emesso->pulito = true;
+        aggiornaLinguette();
+    });
     m_totale = new QLabel(this);
     m_totale->setObjectName("totale");
     m_totale->setFont(fontGrande(font(), 26, true));
@@ -401,7 +410,19 @@ VistaCassa::VistaCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, QW
                 t.prezzoSeManca = r.prezzoSeManca;   // es. shopper non in archivio
         vendiTasto(t);
     });
-    connect(m_linguette, &SchermataLinguette::reparto, this, [this](int numero) { vendiReparto(numero); });
+    connect(m_linguette, &SchermataLinguette::reparto, this, [this](const TastoPagina& t) {
+        const auto iva = t.ivaReparto();
+        if (!iva) {
+            vendiReparto(t.valore.toInt());
+            return;
+        }
+        for (const auto& r : m_archivio.reparti())
+            if (r.iva.natura.isEmpty() && r.iva.basisPoints == *iva) {
+                vendiReparto(r.numero);
+                return;
+            }
+        messaggio(QStringLiteral("%1: nessun reparto con questa IVA in archivio").arg(t.testo()), true);
+    });
     m_principale->addWidget(m_linguette, 1);
     aggiornaReparti();
     disponi();
@@ -574,12 +595,7 @@ void VistaCassa::altriPagamenti()
 void VistaCassa::premiLinguette(const QString& comando)
 {
     // Stessa azione dei tasti della schermata a colonne: si preme quello, anche se non si vede
-    static const QHash<QString, QString> altri{
-        {QStringLiteral("quantita_riga"), QStringLiteral("quantita")},
-        {QStringLiteral("sconto_riga"), QStringLiteral("sconto")},
-        {QStringLiteral("operatore_cassa"), QStringLiteral("operatore")},
-    };
-    if (auto* b = m_comandi.value(altri.value(comando, comando)))
+    if (auto* b = m_comandi.value(comando))
         b->click();
     else if (comando == QLatin1String("reso"))
         emit resoRichiesto();
@@ -895,7 +911,7 @@ void VistaCassa::aggiornaReparti()
     }
     // La pagina delle linguette è larga il doppio di una colonna: quattro tasti per riga
     const int colonne = aLinguette() ? 4 : std::clamp(m_aspetto.colonneTasti, 1, 4);
-    // Reparti scelti nell'aspetto della cassa; se nessuno, quelli al 22% e al 5%: gli articoli hanno
+    // Reparti scelti nell'aspetto della cassa; se nessuno, 22%, 10% e 5%: gli articoli hanno
     // già la loro IVA, i tasti servono per gli articoli liberi. Sotto, i tasti rapidi.
     QList<Reparto> reparti;
     if (!m_aspetto.reparti.isEmpty()) {
@@ -903,7 +919,7 @@ void VistaCassa::aggiornaReparti()
             if (const auto r = m_archivio.reparto(n))
                 reparti << *r;
     } else {
-        for (const int aliquota : {500, 2200})
+        for (const int aliquota : {2200, 1000, 500})
             for (const auto& r : m_archivio.reparti())
                 if (r.iva.basisPoints == aliquota && r.iva.natura.isEmpty()) {
                     reparti << r;
@@ -1013,6 +1029,7 @@ void VistaCassa::applicaAspetto(const AspettoCassa& aspetto)
         m_inattivita->start(aspetto.bloccoMinuti * 60 * 1000);
     else
         m_inattivita->stop();
+    avviaPulizia();
     // palette() nei fogli di stile si legge una volta sola: dopo un cambio di tema si rilegge
     for (QWidget* w : {static_cast<QWidget*>(m_tastoVerifica), static_cast<QWidget*>(m_tastiScontrino[0]),
                        static_cast<QWidget*>(m_tastiScontrino[1]), findChild<QWidget*>("riquadro_totale"),
@@ -1384,12 +1401,30 @@ void VistaCassa::bloccaOperatore()
     emit operatoreCambiato();
 }
 
+void VistaCassa::avviaPulizia()
+{
+    if (m_emesso && !m_emesso->pulito && m_aspetto.pulisciEmesso > 0)
+        m_pulisci->start(m_aspetto.pulisciEmesso * 1000);
+    else
+        m_pulisci->stop();
+}
+
 void VistaCassa::ristampaUltimo()
 {
+    // Mentre stampa la cassa è ferma: i tocchi ripetuti arrivano tutti insieme alla fine
+    constexpr int attesa = 4000;
+    if (m_ristampo || (m_dallaRistampa.isValid() && m_dallaRistampa.elapsed() < attesa)) {
+        messaggio(QStringLiteral("Copia già mandata: per un'altra aspettare qualche secondo"));
+        return;
+    }
+    m_ristampo = true;
     const auto esito = m_op.ristampaUltimo();
+    m_ristampo = false;
     // "Nessun documento da ristampare" non è un guasto del registratore
-    if (esito.ok || !esito.errore.startsWith(QStringLiteral("Nessun documento")))
+    if (esito.ok || !esito.errore.startsWith(QStringLiteral("Nessun documento"))) {
+        m_dallaRistampa.start();
         segnalaRt(esito);
+    }
     if (!esito.ok) {
         messaggio(QStringLiteral("Ristampa non riuscita: %1").arg(esito.errore), true);
         return;
@@ -2045,6 +2080,7 @@ void VistaCassa::emetti()
     carr().svuota();
     m_cambi[m_attivo].reset();
     m_emesso = emessoOra;
+    avviaPulizia();
     const QString emesso = esito.prova ? QStringLiteral("Simulazione stampata (NON fiscale)")
                                        : QStringLiteral("Scontrino emesso");
     QString testo = resto > Money() ? QStringLiteral("%1 — RESTO %2").arg(emesso, euro(resto)) : emesso;
@@ -2259,8 +2295,10 @@ void VistaCassa::aggiorna()
                   .arg(euro(c.totale())));
     }
     m_vuoto->setVisible(righe.isEmpty());
-    if (!carr().vuoto() || cambio())
+    if (!carr().vuoto() || cambio()) {
         m_emesso.reset();
+        m_pulisci->stop();
+    }
     aggiornaLinguette();
     // Resto dell'ultimo scontrino in grande, finché non si comincia il prossimo
     if (!carr().vuoto() && !m_resto.isZero()) {
@@ -2311,9 +2349,15 @@ void VistaCassa::aggiornaLinguette()
     const auto& c = carr();
     if (c.vuoto() && m_emesso) {
         const auto& e = *m_emesso;
-        m_linguette->mostraRiquadro(e.titolo, e.importo, SchermataLinguette::pezzi(e.carrello), e.carrello.totale(), e.resto);
-        m_linguette->mostraEmesso(e.carrello, e.piede);
-        return;
+        // Il resto da dare resta in grande anche dopo aver tolto lo scontrino (m_tempoResto)
+        if (!e.pulito || (e.resto && !m_resto.isZero())) {
+            m_linguette->mostraRiquadro(e.titolo, e.importo, SchermataLinguette::pezzi(e.carrello), e.carrello.totale(), e.resto);
+            if (e.pulito)
+                m_linguette->mostraInCorso(c);
+            else
+                m_linguette->mostraEmesso(e.carrello, e.piede);
+            return;
+        }
     }
     QString titolo = QStringLiteral("DA PAGARE");
     if (!c.pagamenti().isEmpty()) {

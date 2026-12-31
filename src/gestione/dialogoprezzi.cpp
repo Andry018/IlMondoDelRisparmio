@@ -25,7 +25,14 @@ namespace mdr {
 
 namespace {
 
-const QColor arancio(255, 224, 178);   // da rivedere: il costo è salito dopo l'ultimo prezzo
+// Da rivedere: il costo è salito dopo l'ultimo prezzo. Un velo dell'arancio del tema, così la scritta
+// si legge sia col fondo chiaro sia con quello scuro
+QColor arancio()
+{
+    QColor c = coloriAttuali().avviso;
+    c.setAlpha(36);
+    return c;
+}
 
 QString segno(Money m)
 {
@@ -242,7 +249,7 @@ void DialogoRicalcoloPrezzi::mostra(const QJsonArray& righe)
         m_tabella->setItem(i, Differenza, cella(QString(), true));
         if (daRivedere) {
             for (int c = 0; c < NumeroColonne; ++c)
-                m_tabella->item(i, c)->setBackground(arancio);
+                m_tabella->item(i, c)->setBackground(arancio());
             m_tabella->item(i, Codice)->setToolTip(QStringLiteral("Il costo è salito dopo l'ultimo prezzo: da rivedere"));
         }
         ricalcolaRiga(i);

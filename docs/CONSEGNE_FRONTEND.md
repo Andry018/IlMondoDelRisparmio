@@ -189,6 +189,18 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
   documento è nuovo con quel totale, lo si registra senza ristamparlo. Vale finché la cassa resta aperta
   (non è salvato su disco). Test in `test_custom` (`risposta_persa_registratore_*`, `esito_incerto_*`).
 
+## Tasti delle linguette e disposizione di base (31/12/2026, 0.9.7)
+
+- La disposizione di una cassa nuova sta in `tastiDelProgramma` e `AspettoCassa::paginePredefinite`; la blocca la
+  prova `disposizione_di_base`. Una cassa già personalizzata tiene la sua.
+- Anche le linguette del programma si modificano (tranne «Reparti e articoli»): icona a scelta, spostamento
+  trascinando o con le frecce, «Tasti iniziali» per tornare indietro.
+- Un tasto reparto può valere `iva2200`: il reparto si trova con l'aliquota, perché i numeri cambiano da un
+  registratore all'altro.
+- Scontrino emesso: `pulisci_scontrino_secondi` (20; 0 = resta fino al prossimo prodotto). Quattro secondi fra una
+  ristampa e l'altra.
+- Etichetta da scaffale 60×33 mm, 24 per foglio, primo formato. Mai stampata su carta: da provare.
+
 ## Schermo e Impostazioni della cassa (31/12/2026, 0.9.6)
 
 - **`src/ui/schermo.*`**: `--schermo-intero` (collegamenti già installati) vuol dire "postazione cassa": schermo intero solo se

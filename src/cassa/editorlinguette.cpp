@@ -6,13 +6,16 @@
 #include "stile.h"
 #include "tastierino.h"
 
+#include <QApplication>
 #include <QButtonGroup>
+#include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScroller>
@@ -21,6 +24,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 namespace mdr {
 
@@ -208,7 +212,13 @@ DialogoTasto::DialogoTasto(ArchivioLocale& archivio, const std::optional<TastoPa
     m_cosa->setFont(fontGrande(font(), 14, true));
     destra->addWidget(m_cosa, 1);
     auto* cambia = tastoGrande(QStringLiteral("Cambia cosa fa…"), QStringLiteral("tasto_cambia"), 50, {}, aspetto, 13);
-    destra->addWidget(cambia);
+    auto* icona = tastoGrande(QStringLiteral("Icona…"), QStringLiteral("tasto_icona"), 50, {}, aspetto, 13);
+    icona->setToolTip(QStringLiteral("Il disegno accanto alla scritta"));
+    auto* cambiaRiga = new QHBoxLayout;
+    cambiaRiga->addWidget(cambia, 1);
+    cambiaRiga->addWidget(icona, 1);
+    destra->addLayout(cambiaRiga);
+    connect(icona, &QPushButton::clicked, this, [this] { m_passi->setCurrentIndex(2); });
     connect(cambia, &QPushButton::clicked, this, [this] { m_passi->setCurrentIndex(0); });
     sopra->addLayout(destra, 1);
     l2->addLayout(sopra);
@@ -244,6 +254,7 @@ DialogoTasto::DialogoTasto(ArchivioLocale& archivio, const std::optional<TastoPa
     l2->addWidget(new TastieraLettere({m_scritta}, aspetto, true));
     connect(m_scritta, &QLineEdit::textChanged, this, &DialogoTasto::mostraAnteprima);
     m_passi->addWidget(aspetto);
+    m_passi->addWidget(creaIcone());
 
     auto* fondo = new QHBoxLayout;
     auto* annulla = tastoGrande(QStringLiteral("Annulla"), QStringLiteral("tasto_annulla"), 58, {}, this, 15);
@@ -264,10 +275,46 @@ DialogoTasto::DialogoTasto(ArchivioLocale& archivio, const std::optional<TastoPa
     }
 }
 
+QWidget* DialogoTasto::creaIcone()
+{
+    // Passo 3: l'icona; toccata, si torna al passo 2 e si vede sul tasto
+    auto* pagina = new QWidget(m_passi);
+    auto* g = new QGridLayout(pagina);
+    g->setContentsMargins(0, 0, 0, 0);
+    auto aggiungi = [&](QPushButton* b, const QString& icona, int riga, int colonna, int largo) {
+        g->addWidget(b, riga, colonna, 1, largo);
+        connect(b, &QPushButton::clicked, this, [this, icona] {
+            m_tasto.icona = icona;
+            m_passi->setCurrentIndex(1);
+            mostraAnteprima();
+        });
+    };
+    constexpr int colonne = 8;
+    aggiungi(tastoGrande(QStringLiteral("Quella solita"), QStringLiteral("icona_solita"), 56, {}, pagina, 14), {}, 0, 0, colonne / 2);
+    aggiungi(tastoGrande(QStringLiteral("Senza icona"), QStringLiteral("icona_nessuna"), 56, {}, pagina, 14),
+             QLatin1String(TastoPagina::senzaIcona), 0, colonne / 2, colonne / 2);
+    int n = 0;
+    for (const auto& i : iconeTasti()) {
+        auto* b = tastoGrande({}, QStringLiteral("icona_%1").arg(i.nome), 84, {}, pagina);
+        b->setProperty("icona_fissa", true);
+        b->setIcon(iconaMenu(i.nome, coloriAttuali().testo, 88));
+        b->setIconSize(QSize(44, 44));
+        b->setToolTip(i.titolo);
+        b->setAccessibleName(i.titolo);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        aggiungi(b, i.nome, 1 + n / colonne, n % colonne, 1);
+        ++n;
+    }
+    return pagina;
+}
+
 TastoPagina DialogoTasto::tasto() const
 {
     TastoPagina t = m_tasto;
     t.scritta = m_scritta->text().simplified();
+    // Quella solita non si salva: in cassa ha accanto il suo tasto F
+    if (t.tipo == TastoPagina::Tipo::Azione && t.scritta == TastoPagina{t.tipo, t.valore}.testo())
+        t.scritta.clear();
     return t;
 }
 
@@ -276,6 +323,7 @@ void DialogoTasto::scegli(TastoPagina::Tipo tipo, const QString& valore, const Q
     m_tasto.tipo = tipo;
     m_tasto.valore = valore;
     m_tasto.colore = colore;
+    m_tasto.icona.clear();
     m_scritta->setText(scritta);
     m_scritta->selectAll();   // la prima lettera cambia tutta la scritta proposta
     m_passi->setCurrentIndex(1);
@@ -311,7 +359,10 @@ void DialogoTasto::mostraAnteprima()
 {
     const auto t = tasto();
     m_anteprima->setStyleSheet(stileTasto(t.colore) + QStringLiteral("QPushButton { font-size: 14pt; font-weight: bold; }"));
-    m_anteprima->setText(testoSuRighe(t.testo(), 16));
+    m_anteprima->setText(testoSuRighe(t.testo(), 14));
+    const QString icona = t.iconaMostrata();
+    m_anteprima->setIcon(icona.isEmpty() ? QIcon() : iconaMenu(icona, t.colore.isEmpty() ? coloriAttuali().testo : QColor(Qt::white), 60));
+    m_anteprima->setIconSize(QSize(30, 30));
     for (auto* b : std::as_const(m_colori))
         b->setChecked(b->property("colore").toString() == t.colore);
     QString cosa;
@@ -323,7 +374,10 @@ void DialogoTasto::mostraAnteprima()
                  : QStringLiteral("Articolo %1: non è in archivio").arg(t.valore);
         break;
     }
-    case TastoPagina::Tipo::Reparto: cosa = QStringLiteral("Vende il prezzo battuto sul reparto %1").arg(t.valore); break;
+    case TastoPagina::Tipo::Reparto: 
+        cosa = QStringLiteral("Vende il prezzo battuto sul %1").arg(t.ivaReparto() ? TastoPagina{t.tipo, t.valore}.testo().toLower()
+                                                                                   : QStringLiteral("reparto %1").arg(t.valore));
+        break;
     case TastoPagina::Tipo::Banconota: cosa = QStringLiteral("Il cliente paga con € %1").arg(t.valore.toInt() / 100); break;
     }
     m_cosa->setText(cosa);
@@ -421,16 +475,20 @@ EditorLinguette::EditorLinguette(ArchivioLocale& archivio, QWidget* parent)
     m_barraTasti = new QWidget(this);
     auto* lb = new QHBoxLayout(m_barraTasti);
     lb->setContentsMargins(0, 0, 0, 0);
-    auto azione = [&](const QString& testo, const QString& nome, auto fa) {
-        auto* b = tastoGrande(testo, nome, 54, {}, m_barraTasti, 13);
+    auto azione = [&](const QString& testo, const QString& nome, const QString& aiuto, int largo, auto fa) {
+        auto* b = tastoGrande(testo, nome, 54, {}, m_barraTasti, 14);
+        b->setToolTip(aiuto);
+        b->setAccessibleName(aiuto);
         m_azioniTasto << b;
-        lb->addWidget(b, 1);
+        lb->addWidget(b, largo);
         connect(b, &QPushButton::clicked, this, fa);
     };
-    azione(QStringLiteral("Modifica tasto"), QStringLiteral("tasto_modifica"), [this] { apriTasto(m_tasto); });
-    azione(QStringLiteral("◀ Prima"), QStringLiteral("tasto_prima"), [this] { spostaTasto(-1); });
-    azione(QStringLiteral("Dopo ▶"), QStringLiteral("tasto_dopo"), [this] { spostaTasto(1); });
-    azione(QStringLiteral("Togli tasto"), QStringLiteral("tasto_togli"), [this] {
+    azione(QStringLiteral("Modifica"), QStringLiteral("tasto_modifica"), QStringLiteral("Modifica il tasto"), 2, [this] { apriTasto(m_tasto); });
+    azione(QStringLiteral("◀"), QStringLiteral("tasto_prima"), QStringLiteral("Sposta a sinistra"), 1, [this] { scambiaTasti(m_tasto, m_tasto - 1); });
+    azione(QStringLiteral("▲"), QStringLiteral("tasto_sopra"), QStringLiteral("Sposta sopra"), 1, [this] { spostaRiga(-1); });
+    azione(QStringLiteral("▼"), QStringLiteral("tasto_sotto"), QStringLiteral("Sposta sotto"), 1, [this] { spostaRiga(1); });
+    azione(QStringLiteral("▶"), QStringLiteral("tasto_dopo"), QStringLiteral("Sposta a destra"), 1, [this] { scambiaTasti(m_tasto, m_tasto + 1); });
+    azione(QStringLiteral("Togli"), QStringLiteral("tasto_togli"), QStringLiteral("Togli il tasto"), 2, [this] {
         const int i = std::exchange(m_tasto, -1);
         modifica([i](PaginaCassa& p) { if (i >= 0 && i < p.tasti.size()) p.tasti.removeAt(i); });
     });
@@ -509,13 +567,20 @@ bool EditorLinguette::prova(QList<PaginaCassa> pagine)
                     nota = QStringLiteral("«%1» è tornata in vista: serve almeno un tasto Contanti.").arg(y.nome);
                     continue;
                 }
-                m_messaggio->setText(y.visibile
-                                         ? QStringLiteral("Pagamenti deve restare: è l'unica linguetta col tasto Contanti.")
+                m_messaggio->setText(y.visibile && x.tasti != y.tasti
+                                         ? QStringLiteral("«%1» deve restare: serve un tasto Contanti in vista.").arg(y.nome)
+                                     : y.visibile
+                                         ? QStringLiteral("«%1» deve restare: è l'unica linguetta col tasto Contanti.").arg(y.nome)
                                          : QStringLiteral("Al massimo %1 linguette in alto e %2 di lato: prima nasconderne una.")
                                                .arg(AspettoCassa::massimoInAlto).arg(AspettoCassa::massimoDiLato));
                 aggiorna();
                 return false;
             }
+    for (const auto& x : std::as_const(pagine))
+        for (const auto& y : std::as_const(a.pagine))
+            if (x.chiave == y.chiave && x.tasti != y.tasti && nota.isEmpty())
+                nota = x.tasti.isEmpty() ? QStringLiteral("«%1» non resta vuota: sono tornati i tasti di partenza. Se non serve si nasconde.").arg(y.nome)
+                                         : QStringLiteral("In «%1» è tornato il tasto Contanti: senza non si chiude lo scontrino.").arg(y.nome);
     m_aspetto = a;
     m_messaggio->setText(nota);
     aggiorna();
@@ -559,20 +624,16 @@ void EditorLinguette::copia()
     p.chiave = m_aspetto.chiaveNuova();
     p.nome = QStringLiteral("%1 2").arg(da->nome.left(18));
     p.visibile = true;
-    if (da->delProgramma()) {
-        p.tasti = tastiDelProgramma(da->chiave);
-        p.perRiga = da->chiave == QLatin1String("pagamenti") ? 4 : 0;
-        if (da->chiave == QLatin1String("reparti")) {
-            // Gli stessi tasti che la pagina mostra adesso: reparti e tasti rapidi
-            for (const auto& r : m_archivio.reparti()) {
-                const bool scelto = m_aspetto.reparti.isEmpty() ? r.iva.natura.isEmpty() && (r.iva.basisPoints == 500 || r.iva.basisPoints == 2200)
-                                                                : m_aspetto.reparti.contains(r.numero);
-                if (scelto)
-                    p.tasti << TastoPagina{TastoPagina::Tipo::Reparto, QString::number(r.numero), r.descrizione.left(20), QStringLiteral("arancio")};
-            }
-            for (const auto& t : std::as_const(m_aspetto.tastiRapidi))
-                p.tasti << TastoPagina{TastoPagina::Tipo::Articolo, t.codice, t.etichetta, t.colore};
+    if (!da->tastiModificabili()) {
+        // Gli stessi tasti che la pagina mostra adesso: reparti e tasti rapidi
+        for (const auto& r : m_archivio.reparti()) {
+            const bool scelto = m_aspetto.reparti.isEmpty() ? r.iva.natura.isEmpty() && (r.iva.basisPoints == 500 || r.iva.basisPoints == 1000 || r.iva.basisPoints == 2200)
+                                                            : m_aspetto.reparti.contains(r.numero);
+            if (scelto)
+                p.tasti << TastoPagina{TastoPagina::Tipo::Reparto, QString::number(r.numero), r.descrizione.left(20), QStringLiteral("arancio")};
         }
+        for (const auto& t : std::as_const(m_aspetto.tastiRapidi))
+            p.tasti << TastoPagina{TastoPagina::Tipo::Articolo, t.codice, t.etichetta, t.colore};
     }
     auto pagine = m_aspetto.pagine;
     pagine << p;
@@ -587,14 +648,27 @@ void EditorLinguette::copia()
 void EditorLinguette::elimina()
 {
     const auto* p = corrente();
-    if (!p || p->delProgramma())
+    if (!p || !p->tastiModificabili())
         return;
+    const bool programma = p->delProgramma();
     QMessageBox m(QMessageBox::Question, QStringLiteral("Linguette"),
-                  QStringLiteral("Eliminare la linguetta «%1» coi suoi %2 tasti?").arg(p->nome).arg(p->tasti.size()),
+                  programma ? QStringLiteral("Rimettere in «%1» i tasti di partenza?\nLe modifiche ai suoi tasti si perdono.").arg(p->nome)
+                            : QStringLiteral("Eliminare la linguetta «%1» coi suoi %2 tasti?").arg(p->nome).arg(p->tasti.size()),
                   QMessageBox::Yes | QMessageBox::No, this);
     m.setDefaultButton(QMessageBox::No);
     if (esegui(m) != QMessageBox::Yes)
         return;
+    if (programma) {
+        m_tasto = -1;
+        modifica([](PaginaCassa& x) {
+            for (const auto& y : AspettoCassa::paginePredefinite())
+                if (y.chiave == x.chiave) {
+                    x.tasti = y.tasti;
+                    x.perRiga = y.perRiga;
+                }
+        });
+        return;
+    }
     auto pagine = m_aspetto.pagine;
     pagine.removeIf([this](const PaginaCassa& x) { return x.chiave == m_scelta; });
     m_tasto = -1;
@@ -637,14 +711,103 @@ void EditorLinguette::apriTasto(int posto)
         metti(posto, d.tasto());
 }
 
-void EditorLinguette::spostaTasto(int verso)
+void EditorLinguette::scambiaTasti(int da, int a)
 {
     const auto* p = corrente();
-    const int da = m_tasto, a = m_tasto + verso;
-    if (!p || da < 0 || a < 0 || a >= p->tasti.size())
+    if (!p || da < 0 || a < 0 || da == a || da >= p->tasti.size() || a >= p->tasti.size())
         return;
     m_tasto = a;
     modifica([da, a](PaginaCassa& x) { x.tasti.swapItemsAt(da, a); });
+}
+
+void EditorLinguette::spostaRiga(int verso)
+{
+    const auto* p = corrente();
+    if (!p || m_tasto < 0)
+        return;
+    const int colonne = p->colonne(), ultimo = int(p->tasti.size()) - 1;
+    const int riga = m_tasto / colonne + verso;
+    if (riga < 0 || riga > ultimo / colonne)
+        return;
+    // Ultima riga più corta: l'ultimo dei suoi tasti
+    scambiaTasti(m_tasto, std::min(riga * colonne + m_tasto % colonne, ultimo));
+}
+
+int EditorLinguette::postoSotto(const QPoint& punto) const
+{
+    for (int i = 0; i < m_griglia->count(); ++i)
+        if (const auto* w = m_griglia->itemAt(i)->widget(); w && w->property("posto").isValid() && w->geometry().contains(punto))
+            return w->property("posto").toInt();
+    return -1;
+}
+
+bool EditorLinguette::eventFilter(QObject* oggetto, QEvent* evento)
+{
+    auto* b = qobject_cast<QPushButton*>(oggetto);
+    if (!b || !b->property("posto").isValid())
+        return QWidget::eventFilter(oggetto, evento);
+    auto fine = [this] {
+        delete std::exchange(m_ombra, nullptr);
+        delete std::exchange(m_segno, nullptr);
+        return std::exchange(m_trascinato, -1);
+    };
+    switch (evento->type()) {
+    case QEvent::MouseButtonPress:
+        fine();
+        m_premuto = static_cast<QMouseEvent*>(evento)->globalPosition().toPoint();
+        break;
+    case QEvent::MouseMove: {
+        const auto* m = static_cast<QMouseEvent*>(evento);
+        if (!(m->buttons() & Qt::LeftButton))
+            break;
+        const QPoint ora = m->globalPosition().toPoint();
+        if (m_trascinato < 0) {
+            // Il dito trema: un piccolo spostamento è ancora un tocco
+            if ((ora - m_premuto).manhattanLength() < std::max(18, QApplication::startDragDistance()))
+                return true;
+            m_trascinato = b->property("posto").toInt();
+            m_segno = new QFrame(m_tasti);
+            m_segno->setObjectName("tasto_segno");
+            m_segno->setStyleSheet(QStringLiteral("#tasto_segno { background: transparent; border: 5px solid %1; border-radius: 8px; }")
+                                       .arg(coloriAttuali().avviso.name()));
+            m_ombra = new QLabel(m_tasti);
+            m_ombra->setObjectName("tasto_ombra");
+            m_ombra->setPixmap(b->grab());
+            m_ombra->resize(b->size());
+            for (QWidget* w : {static_cast<QWidget*>(m_segno), static_cast<QWidget*>(m_ombra)})
+                w->setAttribute(Qt::WA_TransparentForMouseEvents);
+            m_ombra->show();
+            b->setDown(false);
+        }
+        const QPoint qui = m_tasti->mapFromGlobal(ora);
+        m_ombra->move(qui - QPoint(m_ombra->width() / 2, m_ombra->height() / 2));
+        const int a = postoSotto(qui);
+        m_segno->setVisible(a >= 0 && a != m_trascinato);
+        for (int i = 0; m_segno->isVisibleTo(m_tasti) && i < m_griglia->count(); ++i)
+            if (const auto* w = m_griglia->itemAt(i)->widget(); w && w->property("posto").toInt() == a && w->property("posto").isValid())
+                m_segno->setGeometry(w->geometry());
+        m_segno->raise();
+        m_ombra->raise();
+        return true;
+    }
+    case QEvent::MouseButtonRelease: {
+        if (m_trascinato < 0)
+            break;
+        const int a = postoSotto(m_tasti->mapFromGlobal(static_cast<QMouseEvent*>(evento)->globalPosition().toPoint()));
+        const int da = fine();
+        b->setDown(false);
+        // Dopo che il tasto ha finito col suo evento: lo scambio rifà tutta la griglia
+        if (a >= 0 && a != da)
+            QMetaObject::invokeMethod(this, [this, da, a] { scambiaTasti(da, a); }, Qt::QueuedConnection);
+        return true;   // non è un tocco
+    }
+    case QEvent::Hide:
+        fine();
+        break;
+    default:
+        break;
+    }
+    return QWidget::eventFilter(oggetto, evento);
 }
 
 QString EditorLinguette::chiediNome(const QString& titolo, const QString& attuale)
@@ -705,26 +868,29 @@ void EditorLinguette::aggiorna()
     }
     if (!p)
         return;
-    const bool mia = !p->delProgramma();
+    const bool modificabile = p->tastiModificabili();
     m_nome->setText(QStringLiteral("%1  ✎").arg(p->nome));
     m_alto->setChecked(!p->lato);
     m_lato->setChecked(p->lato);
     m_visibile->setChecked(p->visibile);
     m_visibile->setText(p->visibile ? QStringLiteral("Si vede") : QStringLiteral("Nascosta"));
-    m_elimina->setEnabled(mia);
+    m_elimina->setEnabled(modificabile);
+    m_elimina->setText(p->delProgramma() && modificabile ? QStringLiteral("Tasti iniziali") : QStringLiteral("Elimina"));
     for (int i = 0; i < m_colori.size(); ++i)
         m_colori[i]->setChecked(coloriLinguetta()[i] == p->colore);
     for (auto* b : std::as_const(m_perRiga))
         b->setChecked(b->property("quanti").toInt() == p->perRiga);
-    m_rigaPerRiga->setVisible(mia);
-    m_barraTasti->setVisible(mia);
+    m_rigaPerRiga->setVisible(modificabile);
+    m_barraTasti->setVisible(modificabile);
+    static const QString aiuto = QStringLiteral("Per spostare un tasto trascinarlo su un altro: i due si scambiano.");
+    if (m_messaggio->text().isEmpty() || m_messaggio->text() == aiuto)
+        m_messaggio->setText(modificabile && p->tasti.size() > 1 ? aiuto : QString());
 
     for (int c = 0; c < 4; ++c)
         m_griglia->setColumnStretch(c, 0);
-    if (!mia) {
-        auto* l = nota(QStringLiteral("Questa linguetta è del programma: si può rinominare, colorare, spostare o nascondere.\n\n"
-                                      "Per cambiare i tasti: «Copia» ne fa una tua con gli stessi tasti, da modificare come vuoi. "
-                                      "Poi, se non serve più, questa si nasconde."),
+    if (!modificabile) {
+        auto* l = nota(QStringLiteral("I tasti di questa linguetta si scelgono nelle pagine «Tasti reparto» e «Tasti rapidi», qui sopra.\n\n"
+                                      "Per averne una da comporre tasto per tasto: «Copia», poi questa si può nascondere."),
                        m_tasti);
         l->setAlignment(Qt::AlignCenter);
         m_griglia->addWidget(l, 0, 0);
@@ -746,9 +912,16 @@ void EditorLinguette::aggiorna()
             b->setStyleSheet(QStringLiteral("QPushButton { background: transparent; border: 2px dashed palette(mid); border-radius: 8px; }"));
             connect(b, &QPushButton::clicked, this, [this] { apriTasto(-1); });
         } else {
+            b->setProperty("posto", i);
+            b->installEventFilter(this);
             b->setCheckable(true);
             b->setChecked(i == m_tasto);
             b->setStyleSheet(stileTasto(p->tasti[i].colore));
+            if (const QString icona = p->tasti[i].iconaMostrata(); !icona.isEmpty()) {
+                b->setIcon(iconaMenu(icona, p->tasti[i].colore.isEmpty() ? coloriAttuali().testo : QColor(Qt::white), 44));
+                b->setIconSize(QSize(22, 22));
+            }
+            b->setProperty("icona_fissa", true);
             // Un tocco lo sceglie (poi i tasti sotto), un altro lo apre
             connect(b, &QPushButton::clicked, this, [this, i] {
                 if (m_tasto == i) {

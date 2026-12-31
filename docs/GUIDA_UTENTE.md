@@ -40,18 +40,24 @@ quando la rete torna (in basso: "N operazioni da inviare").
 
 A **sinistra**, in alto, il riquadro grande: quanto c'è **da pagare**; dopo lo scontrino il **RESTO** (o il
 tipo di pagamento), con **pezzi** e **totale**. Sotto si forma lo scontrino, riga per riga; quello
-appena emesso resta in vista finché non si passa il prossimo articolo.
+appena emesso resta in vista venti secondi, o meno se si passa un altro articolo. Il tempo si cambia in
+**Aspetto → Schermo → Scontrino emesso**.
 
 A **destra**, sopra, i tasti divisi in pagine: si tocca la linguetta e si apre la sua.
 
 | Linguetta | Cosa c'è |
 |---|---|
-| **Pagamenti** | contanti, carta, **reso / cambio**, non riscosso, sconto, codice fiscale, annulla e le **banconote**: toccare `€ 20` vuol dire che il cliente ha dato 20 euro, lo scontrino esce e si vede il resto |
-| **Reparti e articoli** | reparti e tasti rapidi |
-| **Scontrino** (di lato) | quantità, storna riga, sconto, articolo libero, verifica prezzo, codice lotteria |
-| **Cassa** (di lato) | fondo cassa, prelievo, rapporto di cassa, ristampa, cambia operatore, chiusura Z |
+| **Menù** | contanti, carta, i tre **reparti** 22%, 10% e 5% (prima il prezzo sul tastierino), **reso / cambio**, codice fiscale, sconto, annulla |
+| **Altri Pagamenti** | contanti, carta, non riscosso |
+| **Scontrino** | codice fiscale, ristampa, sconto, articolo libero, verifica prezzo, codice lotteria |
+| **Cassa** (di lato) | fondo cassa, prelievo, rapporto di cassa, cambia operatore, chiusura Z |
 | **Fattura** (di lato) | fattura dell'ultimo scontrino, o di uno da scegliere |
 | **Sistema** (di lato) | stile e aspetto, guida dei tasti, giornale del registratore |
+
+La linguetta *Reparti e articoli* (reparti e tasti rapidi) c'è ma è nascosta: si accende da Aspetto. Per togliere
+una riga dallo scontrino si tocca la **✕** accanto; la quantità si scrive prima (`3*`) o toccandola sulla riga.
+
+I tasti di queste pagine si cambiano, si tolgono e se ne aggiungono: vedi *Linguette* in Aspetto.
 
 Sotto, il **tastierino** e i tasti di sempre: Apri cassetto, Shopper, Cerca articolo (l'operatore si cambia
 da **Cassa → Cambia operatore**). **Sconto** apre una finestra coi numeri da toccare, virgola compresa.
@@ -88,18 +94,19 @@ funzionano sempre, anche con un'altra pagina aperta.
 
 ### Pagare
 
-Il modo più svelto: nella pagina **Pagamenti** toccare la banconota ricevuta. Un importo più basso del
-totale vale come acconto. **Contanti (F5)** apre la finestra dei tagli: toccare le banconote ricevute, la cassa mostra il
+Il modo più svelto: scrivere quanto dà il cliente e toccare **Contanti**. Un importo più basso del
+totale vale come acconto. Chi vuole un tasto per ogni banconota lo aggiunge da *Linguette*. **Contanti (F5)** apre la finestra dei tagli: toccare le banconote ricevute, la cassa mostra il
 resto. Con i **contanti fissi** (vedi Aspetto) banconote, monete e resto stanno sempre sullo
 schermo: si toccano mentre si passano gli articoli, poi **Incassa contanti** (o F5). Senza
 toccare niente si incassa l'importo esatto; un importo scritto nel campo (es. `2000` o `20,00`)
-vale come ricevuto. **Carta (F6)**, **Bancomat (F7)**, **Non riscosso**.
+vale come ricevuto. **Carta (F6)**, **Bancomat (F7)**; **Non riscosso** è in *Altri Pagamenti*.
 Si possono combinare: parte in contanti e il resto con la carta; lo scontrino esce quando il
-totale è coperto. **Ristampa (Ctrl+P)** fa una copia dell'ultimo scontrino.
+totale è coperto. **Ristampa (Ctrl+P)** fa una copia dell'ultimo scontrino;
+per un'altra copia si aspettano quattro secondi, così un tocco ripetuto non ne stampa tre.
 
 ### Reso, cambio e annulli
 
-Il cliente riporta qualcosa: tasto **Reso / cambio** nella pagina Pagamenti. La cassa chiede cosa vuole:
+Il cliente riporta qualcosa: tasto **Reso / cambio** nella pagina Menù. La cassa chiede cosa vuole:
 
 - **RESO**: riporta la merce e riprende i soldi;
 - **CAMBIO**: riporta la merce e prende altro, si paga solo la differenza.
@@ -190,6 +197,8 @@ Ogni cassa ha il suo aspetto, salvato su quel PC. Quattro pagine: **Schermo**, *
   stanca). Cambia appena scelto;
 - **Schermata**: a linguette, oppure a colonne (l'unica che si personalizza trascinando i pezzi);
 - **Scritte della cassa**: normale, grande, molto grande;
+- **Scontrino emesso**: resta a sinistra fino al prossimo prodotto, oppure si cancella dopo i secondi scelti
+  (da 2 a 60). Il resto da dare rimane in grande fino a mezzo minuto;
 - **Personalizza la schermata della cassa…** (solo a colonne): si apre una finestra sopra la cassa e ogni modifica
   si vede subito. Si scelgono i pannelli (scontrino, giornale, tasti reparto e rapidi, tastierino,
   comandi, **contanti fissi**), in quale colonna stanno e in che ordine, la larghezza delle colonne,
@@ -203,21 +212,25 @@ Ogni cassa ha il suo aspetto, salvato su quel PC. Quattro pagine: **Schermo**, *
   8 pagine da 12 tasti. Senza pagina il tasto va nella prima ("Rapidi");
 - **Schermata per il cliente** sul secondo monitor (per quando ci sarà un monitor compatibile col POS).
 
-#### Linguette fatte da te (Aspetto → Linguette)
+#### Linguette e tasti (Aspetto → Linguette)
 
-Oltre a Pagamenti, Reparti, Scontrino… si possono aggiungere linguette proprie, coi tasti che si vogliono.
+Si cambiano i tasti delle linguette che ci sono già (Menù, Scontrino, Cassa…) e se ne aggiungono di
+proprie. I tasti di *Reparti e articoli* si scelgono invece in **Tasti reparto** e **Tasti rapidi**.
 Ogni modifica vale subito, senza Salva.
 
 - **+ Nuova**: si scrive il nome, poi **+ Tasto** per ogni tasto (fino a 16). Il tasto può essere una
   **funzione** della cassa (contanti, sconto, reso, cassetto, chiusura Z…), un **articolo** (col lettore o
-  cercandolo per nome), un **reparto** (prima il prezzo sul tastierino) o una **banconota**. Poi scritta e colore.
-- Un tocco su un tasto lo sceglie: sotto si modifica, si sposta o si toglie.
+  cercandolo per nome), un **reparto** (prima il prezzo sul tastierino) o una **banconota**. Poi scritta,
+  colore e **Icona…**, il disegno accanto alla scritta (o nessuno).
+- Per spostare un tasto si trascina su un altro, col dito o col mouse: i due si scambiano di posto.
+- Un tocco su un tasto lo sceglie: sotto si modifica, si toglie o si sposta con le frecce (◀ ▲ ▼ ▶). Un altro
+  tocco lo apre.
 - In cima: nome, **In alto** o **Di lato**, **Si vede**/**Nascosta**, colore. Con ▲ ▼ si cambia l'ordine: la
   prima dell'elenco è quella che si apre all'avvio.
-- **Copia** fa una linguetta uguale a quella scelta. Serve per cambiare quelle del programma: si copia Pagamenti,
-  si modifica la copia e si nasconde l'originale.
+- **Tasti iniziali** (su quelle del programma) rimette i tasti di partenza solo in quella linguetta.
+- **Copia** fa una linguetta uguale a quella scelta.
 - Si vedono al massimo 5 linguette in alto e 6 di lato. Un tasto Contanti in vista deve esserci sempre: se
-  manca, Pagamenti torna da sola.
+  manca, torna da solo in Menù.
 - **Come prima** rimette le linguette di partenza e cancella quelle aggiunte.
 
 Valgono per la schermata a linguette e solo per quella cassa.
@@ -329,8 +342,8 @@ Nell'elenco, per ogni promozione: **Scontrini**, **Pezzi venduti**, **Incasso** 
 
 **Passa i prodotti**: si legge un prodotto dopo l'altro col lettore (o si scrive il codice e Invio) e ognuno
 prende il suo posto sul foglio A4, che si vede a destra mentre si riempie: `7 su 12`, poi **Foglio pieno**. Su
-ogni etichetta: descrizione, prezzo, codice a barre e numero (senza un codice a barre valido, il codice del
-prodotto). Lo stesso prodotto passato due volte fa due copie; la **✕** lo toglie; a foglio pieno si continua su un
+ogni etichetta: la descrizione su una riga, il prezzo grande, la data di stampa e il codice a barre col numero sopra
+(senza un codice a barre valido, il codice del prodotto). Lo stesso prodotto passato due volte fa due copie; la **✕** lo toglie; a foglio pieno si continua su un
 secondo. **Stampa** sceglie la stampante e poi chiede se le etichette sono uscite bene: con Sì l'elenco si
 svuota. **Salva PDF…** per stamparle da un altro PC.
 
@@ -341,7 +354,7 @@ sull'A4, le centra e adatta scritte, prezzo e codice a barre; si vede subito il 
 spazio vuoto tra un'etichetta e l'altra si scrive anche quello. Le misure restano per la volta dopo. Sotto i 32 mm di
 larghezza il codice a barre può essere troppo fitto per il lettore (il programma avvisa).
 
-In basso, per tutte e due, il **foglio** (**su misura** oppure A4 2×6 e 3×4 da 12, 3×8, 3×7, 4×10, 5×13, 2×7), le **linee per il
+In basso, per tutte e due, il **foglio** (all'inizio **da scaffale**, 60×33 mm, 24 per foglio; poi **su misura** oppure A4 2×6 e 3×4 da 12, 3×8, 3×7, 4×10, 5×13, 2×7), le **linee per il
 taglio** (da togliere coi fogli adesivi già tagliati) e **da quale posizione** partire per
 riusare un foglio già in parte usato. In **Da rifare**: **Copie** per articolo, **Anteprima e stampa…** o
 **Salva PDF…**, poi **Segna come stampate**. Prima di usare un foglio nuovo: **Pagina di prova…** stampa su carta normale
