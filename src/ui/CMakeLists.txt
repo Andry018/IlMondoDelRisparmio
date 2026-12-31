@@ -12,6 +12,7 @@ add_library(mdr_ui STATIC
     installazioneaggiornamento.h installazioneaggiornamento.cpp
     italiano.h           italiano.cpp
     stile.h              stile.cpp
+    schermo.h            schermo.cpp
     primainstallazione.h primainstallazione.cpp
     tastierino.h         tastierino.cpp
 )

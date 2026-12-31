@@ -8,6 +8,7 @@
 #include "locale/archiviolocale.h"
 #include "locale/operazionicassa.h"
 #include "primainstallazione.h"
+#include "schermo.h"
 #include "stile.h"
 #include "vistaimpostazioni.h"
 
@@ -41,7 +42,8 @@ int main(int argc, char* argv[])
     QCommandLineOption cartella(QStringLiteral("dati"),
                                 QStringLiteral("Cartella di archivio locale e impostazioni."), QStringLiteral("cartella"));
     QCommandLineOption schermoIntero(QStringLiteral("schermo-intero"),
-                                     QStringLiteral("A tutto schermo, senza barra delle applicazioni (postazione cassa)."));
+                                     QStringLiteral("Postazione cassa: a schermo intero se lo schermo è touch, altrimenti in una finestra grande."
+                                                    " Si cambia in Impostazioni."));
     QCommandLineOption finestra(QStringLiteral("finestra"),
                                 QStringLiteral("Finestra di dimensione fissa, es. 1024x768 (prove)."), QStringLiteral("LxA"));
     QCommandLineOption confermaAvvio(QStringLiteral("conferma-avvio"),
@@ -122,10 +124,12 @@ int main(int argc, char* argv[])
         auto http = std::make_unique<mdr::TrasportoHttpCustom>(impostazioni.rtIndirizzo, impostazioni.rtUtente,
                                                                impostazioni.rtPassword);
         reteRt = http.get();
+        auto confRt = mdr::ConfigurazioneCustom::daTesto(impostazioni.rtPagamenti, impostazioni.rtAliquote);
+        confRt.barcode = impostazioni.rtBarcode;
         auto custom = std::make_unique<mdr::StampanteCustomXml>(
             std::make_unique<mdr::TrasportoConRegistro>(std::move(http),
                                                         dati.absoluteFilePath(QStringLiteral("registratore"))),
-            mdr::ConfigurazioneCustom::daTesto(impostazioni.rtPagamenti, impostazioni.rtAliquote),
+            confRt,
             impostazioni.rtMatricola);
         custom->impostaModalitaProva(impostazioni.rtProva);
         QString errore;
@@ -181,7 +185,7 @@ int main(int argc, char* argv[])
         principale.resize(dimensione[0].toInt(), dimensione[1].toInt());
         principale.show();
     } else if (opzioni.isSet(schermoIntero)) {
-        principale.showFullScreen();
+        mdr::mostraFinestra(&principale, mdr::aSchermoIntero(impostazioni.schermo, mdr::schermoTouch()));
     } else {
         principale.showMaximized();
     }

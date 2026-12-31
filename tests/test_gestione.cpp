@@ -25,6 +25,8 @@
 #include "dialogogiacenze.h"
 #include "stile.h"
 #include "tabellaserver.h"
+#include <QDoubleSpinBox>
+#include <QScopeGuard>
 #include <QDir>
 #include "fintoserver.h"
 #include "openapi.h"
@@ -260,7 +262,7 @@ private slots:
         QVERIFY(moduliEan("4006381333932").isEmpty());        // cifra di controllo sbagliata
         QVERIFY(moduliEan("ABC123").isEmpty());
         // Foglio 3x8: la quarta etichetta è la prima della seconda riga
-        const auto& f = formatiEtichette().first();
+        const auto& f = formatiEtichette()[2];
         QCOMPARE(f.perFoglio(), 24);
         QCOMPARE(f.posizioneMm(3), QRectF(0, 37.5, 70, 37));
     }
@@ -273,7 +275,7 @@ private slots:
         QVERIFY(barcodeValido("8001234567880"));
         QPdfWriter pdf(m_dir.filePath("etichette.pdf"));
         pdf.setResolution(150);
-        QCOMPARE(stampaEtichette(pdf, formatiEtichette().first(), elenco, 4), 2);
+        QCOMPARE(stampaEtichette(pdf, formatiEtichette()[2], elenco, 4), 2);
         QVERIFY(QFileInfo(m_dir.filePath("etichette.pdf")).size() > 1000);
         // Pagina di prova di ogni formato
         for (const auto& formato : formatiEtichette()) {
@@ -282,6 +284,9 @@ private slots:
             stampaProvaFoglio(prova, formato);
         }
         QVERIFY(QFileInfo(m_dir.filePath("prova.pdf")).size() > 1000);
+        // Nessun formato esce dal foglio A4
+        for (const auto& formato : formatiEtichette())
+            QVERIFY2(QRectF(0, 0, 210.01, 297.01).contains(formato.posizioneMm(formato.perFoglio() - 1)), qPrintable(formato.nome));
 
         // Scheda: copie e spunte
         ClientServer client;
@@ -317,12 +322,167 @@ private slots:
                     const QRectF r(mm.left() * 4, mm.top() * 4, mm.width() * 4, mm.height() * 4);
                     p.setPen(Qt::lightGray);
                     p.drawRect(r);
-                    disegnaEtichetta(p, r, prova[k]);
+                    disegnaEtichetta(p, r, prova[k], 4);
                 }
                 p.end();
-                foglio.copy(0, 0, 840, 200).save(cartella + QStringLiteral("/etichette_%1.png").arg(i));
+                foglio.copy(0, 0, 840, 330).save(cartella + QStringLiteral("/etichette_%1.png").arg(i));
             }
         }
+    }
+
+    // Etichette passando i prodotti: il foglio da 12 si riempie, il tredicesimo va sul secondo
+    void etichette_passando_i_prodotti()
+    {
+        const QStringList nomi{"Detersivo piatti limone 1 L", "Carta igienica 4 rotoli", "Spugne cucina x3 multiuso abrasive",
+                               "Candeggina classica 2,5 L", "Bagnoschiuma muschio bianco 500 ml", "Pellicola trasparente 30 m",
+                               "Shampoo antiforfora uomo 250 ml", "Sacchi spazzatura 50x60 20 pezzi", "Pile stilo AA confezione da 4",
+                               "Ammorbidente concentrato lavanda", "Tovaglioli 33x33 2 veli 50 pezzi", "Dentifricio menta 75 ml",
+                               "Profumo ambiente 300 ml"};
+        const QFont prima = QApplication::font();
+        const auto rimetti = qScopeGuard([&] { QApplication::setFont(prima); });
+        if (QFontDatabase::families().contains(QStringLiteral("Segoe UI")))   // come su Windows
+            QApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
+        ClientServer client;
+        const QString file = m_dir.filePath("etichette.ini");
+        VistaEtichette v(client);
+        v.impostaFileImpostazioni(file);
+        v.resize(1050, 700);
+        v.show();
+        auto testo = [&](const char* nome) { return v.findChild<QLabel*>(nome)->text(); };
+        auto passa = [&](int i) {
+            QString ean = QStringLiteral("80012345%1").arg(1000 + i);
+            ean += QString::number(cifraControlloGs1(ean));
+            v.aggiungiLetto(QStringLiteral("id%1").arg(i), {nomi[i], QString::number(1001 + i), i == 8 ? QString() : ean,
+                                                            Money::fromCents(99 + i * 130)});
+        };
+        QVERIFY(!v.findChild<QPushButton*>("etichette_stampa_lette")->isEnabled());
+        for (int i = 0; i < 12; ++i) {
+            passa(i);
+            if (i == 6)
+                QCOMPARE(testo("etichette_conto"), QStringLiteral("7 su 12"));
+        }
+        QVERIFY2(testo("etichette_conto").contains("pieno, 12 su 12"), qPrintable(testo("etichette_conto")));
+        QCOMPARE(testo("etichette_numero_foglio"), QStringLiteral("Foglio 1 di 1"));
+        if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+            QTest::qWait(100);
+            v.grab().save(cartella + "/etichette_passa.png");
+            for (int k = 0; k < 2; ++k) {   // il foglio stampato, nei due formati da 12
+                QPdfWriter pdf(cartella + QStringLiteral("/etichette_foglio_%1.pdf").arg(k));
+                pdf.setResolution(300);
+                QCOMPARE(stampaEtichette(pdf, formatiEtichette()[k], v.lette(), 0, true), 1);
+            }
+        }
+        passa(12);
+        QCOMPARE(testo("etichette_conto"), QStringLiteral("Foglio 2: 1 su 12"));
+        QCOMPARE(testo("etichette_numero_foglio"), QStringLiteral("Foglio 2 di 2"));
+        // Lo stesso prodotto due volte: una copia in più, non una riga in più
+        passa(12);
+        auto* tabella = v.findChild<QTableWidget*>("etichette_lette");
+        QCOMPARE(tabella->rowCount(), 13);
+        QCOMPARE(v.lette().size(), 14);
+        qobject_cast<QSpinBox*>(tabella->cellWidget(0, 3))->setValue(3);
+        QCOMPARE(v.lette().size(), 16);
+        v.findChild<QPushButton*>("etichette_togli_0")->click();
+        QTRY_COMPARE(tabella->rowCount(), 12);
+        QCOMPARE(v.lette().first().descrizione, nomi[1]);
+        // Il formato scelto si ritrova alla prossima apertura
+        v.findChild<QComboBox*>("etichette_formato")->setCurrentIndex(1);
+        v.findChild<QCheckBox*>("etichette_linee")->setChecked(false);
+        VistaEtichette altra(client);
+        altra.impostaFileImpostazioni(file);
+        QCOMPARE(altra.findChild<QComboBox*>("etichette_formato")->currentIndex(), 1);
+        QVERIFY(!altra.findChild<QCheckBox*>("etichette_linee")->isChecked());
+    }
+
+    // Misure scritte a mano: quante per foglio si calcola da solo e il disegno resta dentro l'etichetta
+    void etichette_su_misura()
+    {
+        QCOMPARE(formatoSuMisura(105, 48).perFoglio(), 12);
+        QCOMPARE(formatoSuMisura(70, 37).perFoglio(), 24);
+        QCOMPARE(formatoSuMisura(63.5, 72, 2.5, 0).perFoglio(), 12);
+        QCOMPARE(formatoSuMisura(63.5, 72, 2.5, 0).margineSinistro, 7.25);
+        QCOMPARE(formatoSuMisura(210, 297).perFoglio(), 1);
+        for (double w = 20; w <= 210; w += 9.5)
+            for (double h = 15; h <= 297; h += 13.5)
+                for (double spazio : {0.0, 3.0}) {
+                    const auto f = formatoSuMisura(w, h, spazio, spazio);
+                    QVERIFY2(QRectF(-0.01, -0.01, 210.02, 297.02).contains(f.posizioneMm(0).united(f.posizioneMm(f.perFoglio() - 1))),
+                             qPrintable(f.nome));
+                }
+        const QList<QSizeF> misure{{30, 20}, {38, 21}, {50, 30}, {60, 40}, {80, 30}, {105, 48}, {70, 100}, {100, 100}, {200, 30}, {200, 140}};
+        const QList<Etichetta> prova{
+            {QStringLiteral("Bagnoschiuma muschio bianco e vaniglia 500 ml"), "1001", "8001234567880", Money::fromCents(12999)},
+            {QStringLiteral("Pane"), "3002", {}, Money::fromCents(320), QStringLiteral("KG")}};
+        const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        const QFont prima = QApplication::font();
+        const auto rimetti = qScopeGuard([&] { QApplication::setFont(prima); });
+        if (QFontDatabase::families().contains(QStringLiteral("Segoe UI")))
+            QApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
+        constexpr int punti = 8;
+        for (const auto& m : misure)
+            for (int k = 0; k < prova.size(); ++k) {
+                QImage img(int((m.width() + 10) * punti), int((m.height() + 10) * punti), QImage::Format_RGB32);
+                img.fill(Qt::white);
+                const QRect r(5 * punti, 5 * punti, int(m.width() * punti), int(m.height() * punti));
+                QPainter p(&img);
+                disegnaEtichetta(p, r, prova[k], punti);
+                p.end();
+                // Niente inchiostro fuori dall'etichetta
+                int fuori = 0, dentro = 0;
+                for (int y = 0; y < img.height(); ++y)
+                    for (int x = 0; x < img.width(); ++x)
+                        if (qGray(img.pixel(x, y)) < 128)
+                            ++(r.contains(x, y) ? dentro : fuori);
+                const QString nome = QStringLiteral("%1x%2_%3").arg(m.width()).arg(m.height()).arg(k);
+                if (!cartella.isEmpty()) {
+                    QPainter b(&img);
+                    b.setPen(Qt::red);
+                    b.drawRect(r);
+                    b.end();
+                    img.save(cartella + "/misura_" + nome + ".png");
+                }
+                QVERIFY2(fuori == 0 && dentro > 100, qPrintable(QStringLiteral("%1: %2 fuori").arg(nome).arg(fuori)));
+            }
+
+        // Dalla finestra: si scrivono le misure, il foglio cambia e si ricorda
+        ClientServer client;
+        const QString file = m_dir.filePath("misure.ini");
+        VistaEtichette v(client);
+        v.impostaFileImpostazioni(file);
+        v.resize(1050, 700);
+        v.aggiungiLetto("a", prova[0]);
+        v.esegui = [&](QDialog& d) {
+            d.findChild<QDoubleSpinBox*>("misura_larghezza")->setValue(30);
+            [&] { QVERIFY(!d.findChild<QLabel*>("misura_avviso")->text().isEmpty()); }();
+            d.findChild<QDoubleSpinBox*>("misura_larghezza")->setValue(80);
+            d.findChild<QDoubleSpinBox*>("misura_altezza")->setValue(50);
+            [&] {
+                QVERIFY(d.findChild<QLabel*>("misura_avviso")->text().isEmpty());
+                QCOMPARE(d.findChild<QLabel*>("misura_quante")->text(), QStringLiteral("10 per foglio (2 × 5)"));
+            }();
+            if (!cartella.isEmpty()) {
+                d.show();
+                QTest::qWait(60);
+                d.grab().save(cartella + "/etichette_misure.png");
+            }
+            d.findChild<QPushButton*>("misura_ok")->click();
+            return d.result();
+        };
+        v.findChild<QPushButton*>("etichette_misure")->click();
+        QCOMPARE(v.findChild<QLabel*>("etichette_conto")->text(), QStringLiteral("1 su 10"));
+        QCOMPARE(v.findChild<QSpinBox*>("etichette_inizio")->maximum(), 10);
+        // Cambiate di nuovo, sempre su misura
+        v.esegui = [&](QDialog& d) {
+            d.findChild<QDoubleSpinBox*>("misura_altezza")->setValue(99);
+            d.findChild<QPushButton*>("misura_ok")->click();
+            return d.result();
+        };
+        v.findChild<QPushButton*>("etichette_misure")->click();
+        QCOMPARE(v.findChild<QLabel*>("etichette_conto")->text(), QStringLiteral("1 su 6"));
+        VistaEtichette altra(client);
+        altra.impostaFileImpostazioni(file);
+        QVERIFY2(altra.findChild<QComboBox*>("etichette_formato")->currentText().contains("80×99"),
+                 qPrintable(altra.findChild<QComboBox*>("etichette_formato")->currentText()));
     }
 
     void proposta_d_ordine()
@@ -448,6 +608,9 @@ private slots:
     // Aggiornamento pronto: tasto in basso, domanda prima di partire, scheda Impostazioni
     void tasto_aggiorna_tutto()
     {
+        // Con una cassa aperta su questo PC l'aggiornamento giustamente non parte
+        if (QString altro; altroProgrammaAperto(&altro))
+            QSKIP(qPrintable(QStringLiteral("È aperta %1 su questo PC: chiuderla e rifare la prova").arg(altro)));
         impostaPcDelServer(true);
         const QString cartella = m_dir.filePath("agg");
         QVERIFY(QDir().mkpath(cartella));
@@ -1150,9 +1313,9 @@ private slots:
             if (r.percorso == QLatin1String("/auth/v1/token?grant_type=pin")) {
                 ++pinChiesti;
                 const auto o = QJsonDocument::fromJson(r.corpo).object();
-                if (o.value("nome").toString() == QLatin1String("mario") && o.value("pin").toString() == QLatin1String("2468"))
+                if (o.value("nome").toString() == QLatin1String("mario") && pinChiesti > 1)
                     return {200, R"({"access_token": "a", "expires_in": 3600, "refresh_token": "segreto-r", "user": {"email": "mario@negozio.lan", "nome": "Mario"}})"};
-                return {400, R"({"error": "invalid_grant", "error_description": "Nome o PIN non corretti"})"};
+                return {400, R"({"error": "invalid_grant", "error_description": "Nessun utente si chiama così"})"};
             }
             if (r.percorso.endsWith(QLatin1String("/rpc/ruolo_corrente")))
                 return {200, "\"magazziniere\""};
@@ -1169,41 +1332,34 @@ private slots:
         auto* pagina = f.findChild<QWidget*>("pagina_accesso");
         auto* schede = f.findChild<QTabWidget*>();
         auto* nome = f.findChild<QLineEdit*>("accesso_nome");
-        auto* pin = f.findChild<QLineEdit*>("accesso_pin");
-        auto* entra = f.findChild<QPushButton*>("accesso_entra");
         auto* esito = f.findChild<QLabel*>("accesso_esito");
         QVERIFY(pagina->isVisible());
         QVERIFY(!schede->isVisible());
-        QCOMPARE(nome->text(), QStringLiteral("mario"));   // ricordato: resta da scrivere il PIN
+        QCOMPARE(nome->text(), QStringLiteral("mario"));   // ricordato: basta toccarlo
         QTRY_VERIFY(!server.richieste.isEmpty());
         QTest::qWait(200);
         for (const auto& r : std::as_const(server.richieste))
             QCOMPARE(r.percorso, QStringLiteral("/mdr/presentazione"));   // la sessione di ieri non si usa
-        QVERIFY(!entra->isEnabled());
-
-        // PIN: solo cifre; sbagliato si resta qui, col campo vuoto
-        QTest::keyClicks(pin, "12a34");
-        QCOMPARE(pin->text(), QStringLiteral("1234"));
+        // Nessun PIN da scrivere
+        QCOMPARE(pagina->findChildren<QLineEdit*>().size(), 1);
+        QVERIFY(!nome->isVisible());
         if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
             f.resize(1280, 800);
             QTest::qWait(100);
             f.grab().save(cartella + "/gestione_accesso.png");
         }
-        entra->click();
+        f.findChild<QPushButton*>("accesso_persona")->click();   // il server dice di no: si resta qui
         QTRY_VERIFY(esito->isVisible());
-        QCOMPARE(esito->text(), QStringLiteral("Nome o PIN non corretti"));
-        QVERIFY(pin->text().isEmpty());
+        QCOMPARE(esito->text(), QStringLiteral("Nessun utente si chiama così"));
         QVERIFY(pagina->isVisible());
 
         // Giusto (con Invio): schede, sulla prima che il ruolo può usare
-        QTest::keyClicks(pin, "2468");
-        QTest::keyClick(pin, Qt::Key_Return);
+        QTest::keyClick(pagina, Qt::Key_Return);
         QTRY_VERIFY(schede->isVisible());
         QCOMPARE(pinChiesti, 2);
         QVERIFY(!pagina->isVisible());
         QCOMPARE(f.ruolo(), QStringLiteral("magazziniere"));
         QCOMPARE(schede->tabText(schede->currentIndex()), QStringLiteral("Articoli"));
-        QVERIFY(pin->text().isEmpty());
         QTest::qWait(200);
         QCOMPARE(Impostazioni::carica(file).email, QStringLiteral("Mario"));
         QVERIFY(Impostazioni::carica(file).refreshToken.isEmpty());
@@ -1211,7 +1367,7 @@ private slots:
         QCOMPARE(QSettings(file, QSettings::IniFormat).value("accesso/nomi").toStringList(), QStringList{"Mario"});
         QVERIFY(schede->tabBar()->isVisible());
 
-        // Esci: si torna a nome e PIN
+        // Esci: si torna ai nomi
         auto* esci = f.findChild<QPushButton*>("cambia_utente");
         QVERIFY(esci->isVisible());
         esci->click();
@@ -1230,7 +1386,7 @@ private slots:
         QVERIFY(pagina->isVisible());
     }
 
-    // PC della cassa: solo tocco, a 1024x768. Nome scritto con le lettere, PIN col tastierino; poi
+    // PC della cassa: solo tocco, a 1024x768. Nome scritto con le lettere; poi
     // i nomi si toccano, e l'elenco lo completa l'amministratore.
     void scelta_dell_anno()
     {
@@ -1258,8 +1414,7 @@ private slots:
         imp.email = QStringLiteral("mario@negozio.lan");
         const QString file = m_dir.filePath("anni.ini");
         const auto entra = [](FinestraGestione& f) {
-            f.findChild<QLineEdit*>("accesso_pin")->setText("2468");
-            f.findChild<QPushButton*>("accesso_entra")->click();
+            f.findChild<QPushButton*>("accesso_persona")->click();
         };
         const auto visibili = [](FinestraGestione& f) {
             QStringList v;
@@ -1557,17 +1712,17 @@ private slots:
                 return {200, R"({"servizio": "mondo-del-risparmio", "anon_key": "chiave"})"};
             if (r.percorso == QLatin1String("/auth/v1/token?grant_type=pin")) {
                 const QString nome = QJsonDocument::fromJson(r.corpo).object().value("nome").toString();
-                chiesti << nome + QLatin1Char('/') + QJsonDocument::fromJson(r.corpo).object().value("pin").toString();
+                chiesti << nome;
                 return {200, QStringLiteral(R"({"access_token": "a", "expires_in": 3600, "refresh_token": "r", "user": {"nome": "%1"}})").arg(nome).toUtf8()};
             }
             if (r.percorso.endsWith(QLatin1String("/rpc/ruolo_corrente")))
                 return {200, "\"amministratore\""};
             if (r.percorso.contains(QLatin1String("/operatori")))
                 return {200, R"([
-                    {"id": "1", "nome": "Anna Maria", "ruolo": "amministratore", "attivo": true, "operatori_pin": {"updated_at": "2026-12-29T10:00:00Z"}},
-                    {"id": "2", "nome": "Luca", "ruolo": "magazziniere", "attivo": true, "operatori_pin": {"updated_at": "2026-12-29T10:00:00Z"}},
-                    {"id": "3", "nome": "Sara", "ruolo": "cassiere", "attivo": true, "operatori_pin": {"updated_at": "2026-12-29T10:00:00Z"}},
-                    {"id": "4", "nome": "Senza", "ruolo": "responsabile", "attivo": true, "operatori_pin": null}])"};
+                    {"id": "1", "nome": "Anna Maria", "ruolo": "amministratore", "attivo": true},
+                    {"id": "2", "nome": "Luca", "ruolo": "magazziniere", "attivo": true},
+                    {"id": "3", "nome": "Sara", "ruolo": "cassiere", "attivo": true},
+                    {"id": "4", "nome": "Via", "ruolo": "responsabile", "attivo": false}])"};
             return {200, "[]"};
         };
         Impostazioni imp;
@@ -1594,15 +1749,12 @@ private slots:
                 premi(f, QStringLiteral("lettera_") + l);
             QCOMPARE(f.findChild<QLineEdit*>("accesso_nome")->text(), QStringLiteral("Anna Maria"));
             foto(f, "nome");
-            premi(f, "accesso_avanti");
             auto* pagina = f.findChild<QWidget*>("pagina_accesso");
             QVERIFY(pagina->minimumSizeHint().width() <= 1024 && pagina->minimumSizeHint().height() <= 640);
-            for (const auto* c : {"1", "2", "9", "indietro", "3", "4"})
-                premi(f, QStringLiteral("pin_") + c);
-            premi(f, "accesso_entra");
+            premi(f, "accesso_avanti");
             QTRY_COMPARE(f.ruolo(), QStringLiteral("amministratore"));
-            QCOMPARE(chiesti, QStringList{"Anna Maria/1234"});
-            // Senza cassieri (non entrano in gestione) né chi non ha un PIN
+            QCOMPARE(chiesti, QStringList{"Anna Maria"});
+            // Senza cassieri (non entrano in gestione) né chi è disattivato
             QTRY_COMPARE(QSettings(file, QSettings::IniFormat).value("accesso/nomi").toStringList(), (QStringList{"Anna Maria", "Luca"}));
         }
         FinestraGestione f(*m_archivio, Impostazioni::carica(file), file, QStringLiteral("test"));
@@ -1611,12 +1763,9 @@ private slots:
         const auto nomi = f.findChildren<QPushButton*>("accesso_persona");
         QCOMPARE(nomi.size(), 2);
         QVERIFY(nomi[0]->isChecked() && !nomi[1]->isChecked());   // l'ultimo che è entrato è già scelto
-        foto(f, "pin");
-        QTest::mouseClick(nomi[1], Qt::LeftButton);
-        for (int i = 0; i < 4; ++i)
-            premi(f, "pin_5");
-        premi(f, "accesso_entra");
-        QTRY_COMPARE(chiesti.value(1), QStringLiteral("Luca/5555"));
+        foto(f, "nomi");
+        QTest::mouseClick(nomi[1], Qt::LeftButton);   // un tocco solo
+        QTRY_COMPARE(chiesti.value(1), QStringLiteral("Luca"));
     }
 
     void accesso_mentre_il_server_si_avvia()
@@ -1627,7 +1776,7 @@ private slots:
             if (r.percorso == QLatin1String("/mdr/presentazione"))
                 return acceso ? FintoServer::Risposta{200, R"({"servizio": "mondo-del-risparmio", "anon_key": "chiave"})"}
                               : FintoServer::Risposta{502, "{}"};
-            return {404, R"({"message": "Not Found"})"};   // server fino alla 0.4.5: niente accesso con PIN
+            return {404, R"({"message": "Not Found"})"};   // server fino alla 0.4.5: niente accesso col nome
         };
         Impostazioni imp;
         imp.server = server.url().toString();
@@ -1636,10 +1785,9 @@ private slots:
         f.show();
         f.attendiServer();
         auto* stato = f.findChild<QLabel*>("accesso_server");
-        auto* entra = f.findChild<QPushButton*>("accesso_entra");
+        auto* entra = f.findChild<QPushButton*>("accesso_avanti");
         QTRY_VERIFY(stato->text().contains("si sta avviando"));
         f.findChild<QLineEdit*>("accesso_nome")->setText("mario");
-        f.findChild<QLineEdit*>("accesso_pin")->setText("2468");
         QVERIFY(!entra->isEnabled());
         acceso = true;
         QTRY_VERIFY_WITH_TIMEOUT(entra->isEnabled(), 8000);   // da solo, senza premere niente

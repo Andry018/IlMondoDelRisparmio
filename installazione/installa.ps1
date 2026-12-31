@@ -41,7 +41,7 @@ if (-not (Test-Path (Join-Path $origine "mdr-cassa.exe")) -or -not (Test-Path (J
     Errore "cartella 'app' non trovata accanto a Installa.bat: estrarre tutto lo zip prima di installare."
 }
 if (Get-Process mdr-cassa, mdr-gestione -ErrorAction SilentlyContinue) {
-    Errore "cassa o gestione aperta: chiuderle (Impostazioni > Esci dal programma) e rilanciare l'installazione."
+    Errore "cassa o gestione aperta: chiuderle (Impostazioni > Chiudi la cassa / Esci dal programma) e rilanciare l'installazione."
 }
 
 # Copia: sostituisce la versione precedente. Le versioni vecchie installavano solo la cassa in
@@ -50,7 +50,7 @@ $aggiornamento = (Test-Path (Join-Path $Cartella "mdr-cassa.exe")) -or (Test-Pat
 if (Test-Path $Cartella) { Remove-Item -Recurse -Force $Cartella }
 New-Item -ItemType Directory -Force $Cartella | Out-Null
 Copy-Item -Recurse -Force (Join-Path $origine "*") $Cartella
-Copy-Item -Force (Join-Path $PSScriptRoot "disinstalla.ps1"), (Join-Path $PSScriptRoot "Disinstalla.bat"), (Join-Path $PSScriptRoot "aggiorna.ps1"), (Join-Path $PSScriptRoot "esporta_trasloco.ps1"), (Join-Path $PSScriptRoot "pin_gestione.ps1") $Cartella
+Copy-Item -Force (Join-Path $PSScriptRoot "disinstalla.ps1"), (Join-Path $PSScriptRoot "Disinstalla.bat"), (Join-Path $PSScriptRoot "aggiorna.ps1"), (Join-Path $PSScriptRoot "esporta_trasloco.ps1") $Cartella
 $provaRt = Join-Path $PSScriptRoot "ProvaRegistratore.bat"
 if (Test-Path $provaRt) { Copy-Item -Force $provaRt $Cartella }
 # Sblocco: i file estratti da uno zip scaricato hanno il "contrassegno del web" (Zone.Identifier)
@@ -167,13 +167,8 @@ if (-not $NessunCollegamento) {
         $l.WorkingDirectory = $Cartella
         $l.Description = "Salva dati e chiavi del server su una chiavetta, per spostarlo su un altro PC"
         $l.Save()
-        # PIN dimenticato: solo sul PC del server, con i permessi di amministratore di Windows
-        $l = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $menu "PIN della gestione.lnk"))
-        $l.TargetPath = "powershell.exe"
-        $l.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $Cartella 'pin_gestione.ps1')`""
-        $l.WorkingDirectory = $Cartella
-        $l.Description = "Sceglie un PIN nuovo per entrare nella gestione (PIN dimenticato)"
-        $l.Save()
+        # Fino alla 0.9.5 c'era il PIN: il collegamento per cambiarlo non serve piu'
+        Remove-Item (Join-Path $menu "PIN della gestione.lnk") -ErrorAction SilentlyContinue
     }
     Collegamento (Join-Path $menu "Disinstalla.lnk") (Join-Path $Cartella "Disinstalla.bat") "" "Rimuove cassa e gestione (i dati restano)"
     Write-Host "Collegamenti creati sul desktop e nel menu Start"
@@ -193,7 +188,7 @@ if (-not $NessunCollegamento) {
     } elseif (Test-Path $esecuzione) {
         Remove-Item -Force $esecuzione
     }
-    # PC del server: all'accensione si apre la gestione, gia' sulla schermata con nome e PIN
+    # PC del server: all'accensione si apre la gestione, gia' sulla schermata coi nomi
     $esecuzioneGestione = Join-Path ([Environment]::GetFolderPath("Startup")) "Gestione Mondo del Risparmio.lnk"
     if ($Ruolo -eq "Ufficio") {
         Collegamento $esecuzioneGestione $exeGestione "" "Anagrafiche e amministrazione"

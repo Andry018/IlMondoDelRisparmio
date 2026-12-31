@@ -42,6 +42,19 @@ Test: 9 suite C++ verdi (`test_custom` anche contro il registratore finto con `M
   resta in Aspetto. Temi comuni a cassa e gestione in `src/ui/stile.*` (colori sempre da `coloriAttuali()`).
 - Tasto **Shopper 0,10** (articolo 8000000000002 come in SystemApp; quello da 0,05 tolto il 30/12/2026; altrimenti articolo libero al 22%) e
   **Ristampa** ultimo scontrino (Ctrl+P; sul Custom `printDuplicateReceipt`, da verificare sull'RT vero).
+- **Cambio merce** (31/12/2026, non ancora pubblicato): `VistaVendite::cambio` → `VistaCassa::iniziaCambio` (`src/cassa/cambiomerce.h`).
+  Due documenti: reso rimborsato in contanti, poi vendita in cui quel valore entra come contanti
+  (`Carrello::credito`, `conCreditoIncassato`); server e registratore vedono un reso e una vendita normali.
+- **Codice a barre dello scontrino** (31/12/2026, non ancora pubblicato): EAN-13 `99` + primi 8 caratteri dell'id della vendita
+  (`codiceScontrino` in `src/core/barcode.*`), perché il numero del documento si sa solo dopo la stampa. **La forma di
+  `printBarCode` sul K3-F vero non è verificata**: tre modi in `scriviBarcode` (`customxml.cpp`), si sceglie con «Prova barcode»
+  (non fiscale), spento finché non si prova. Se il registratore lo rifiuta, lo scontrino esce senza.
+- **Niente PIN** (31/12/2026, non ancora pubblicato): in cassa e in gestione si tocca il nome. Il server ignora il PIN
+  (`accesso.token_pin`), così entrano anche casse e palmare di prima. Il palmare chiede ancora un PIN: toglierlo quando si rifà.
+- **Reso / cambio** (31/12/2026, non ancora pubblicato): `l_reso` → `VistaVendite::chiediResoCambio` → `prepara(Reso|Cambio)`. Lettore
+  + Invio con uno scontrino solo apre `DialogoReso`; lì il lettore aggiunge pezzi e il suo Invio non stampa mai.
+- **Vendite rifatta** (31/12/2026, non ancora pubblicato): elenco a sinistra, prodotti a destra, quattro tasti sotto. La ricerca per
+  prodotto (`ArchivioLocale::venditeConArticolo`) guarda tutti i giorni.
 - **Loghi** (17/10/2026): cassa verde (registratore), gestione blu (cartella con grafico), in
   `src/<app>/risorse/icona.svg` → `icona.png` (finestra, `:/icona.png`) e `icona.ico` (eseguibile,
   `mdr-<app>.rc`). Per rifarli: rendere l'SVG a 256 px e creare l'.ico con le misure 16-256.
@@ -175,6 +188,18 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
   incerto il driver ricorda numero e totale (`m_incerto`): quando il cassiere ripete il pagamento e l'ultimo
   documento è nuovo con quel totale, lo si registra senza ristamparlo. Vale finché la cassa resta aperta
   (non è salvato su disco). Test in `test_custom` (`risposta_persa_registratore_*`, `esito_incerto_*`).
+
+## Schermo e Impostazioni della cassa (31/12/2026, 0.9.6)
+
+- **`src/ui/schermo.*`**: `--schermo-intero` (collegamenti già installati) vuol dire "postazione cassa": schermo intero solo se
+  `schermoTouch()`, altrimenti finestra massimizzata. La scelta a mano sta in `finestra/schermo` del file .ini (automatico, intero,
+  finestra): serve per gli schermi touch vecchi, che per Windows sono un mouse. Senza l'opzione la cassa è sempre in finestra.
+- **`VistaImpostazioni`** è condivisa: `preparaGestione()` (com'era) e `preparaCassa()`, cinque pagine grandi: Comandi, Server,
+  Registratore, Pagamenti e IVA, Assistenza. L'esito delle azioni si legge in fondo (`impostazioni_esito`), non solo nel registro.
+- `tastoGrande` e i colori `kArancio`, `kVerde`, `kBlu` sono in `comune.h`, usati da Vendite e Impostazioni.
+- Anche **Aspetto** è a pagine grandi. `ingrandisciPagina()` e `ingrandisciLinguette()` (`stile.h`) fanno campi, spunte e righe alti: il
+  carattere va messo nel foglio di stile, perché con `setFont` al cambio di stile torna piccolo (`test_cassa: aspetto_in_grande`).
+- Il riconoscimento del touch è provato solo su un PC senza touch.
 
 ## Note per lavorare con l'utente
 

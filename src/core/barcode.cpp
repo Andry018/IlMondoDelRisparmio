@@ -40,4 +40,18 @@ std::optional<CodiceVariabile> leggiCodiceVariabile(const QString& ean13)
     return CodiceVariabile{ean13.left(2), ean13.mid(2, 5), ean13.mid(7, 5).toInt()};
 }
 
+QString codiceScontrino(const QUuid& vendita)
+{
+    const QString senza = QStringLiteral("99%1").arg(quint32(vendita.data1), 10, 10, QLatin1Char('0'));
+    return senza + QString::number(cifraControlloGs1(senza));
+}
+
+QString idDaCodiceScontrino(const QString& codice)
+{
+    if (codice.size() != 13 || !codice.startsWith(QLatin1String("99")) || !barcodeValido(codice))
+        return {};
+    const qulonglong n = codice.mid(2, 10).toULongLong();
+    return n > 0xffffffffULL ? QString() : QStringLiteral("%1").arg(n, 8, 16, QLatin1Char('0'));
+}
+
 } // namespace mdr

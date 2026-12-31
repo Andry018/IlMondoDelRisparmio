@@ -66,6 +66,18 @@ Remove-Item -Force $pubblica
 if ($controllo -notmatch 'Verified OK') { Ferma "la firma appena creata non si verifica" }
 Write-Host "Firmato: $zip.sig"
 
+# Cassa per Linux: il pacchetto si prepara prima, su Debian, con scripts/crea_pacchetto_linux.sh
+$daPubblicare = @($zip, "$zip.sig")
+$linux = Join-Path $radice "dist\MondoDelRisparmio-$versione-linux-amd64.tar.gz"
+if (Test-Path $linux) {
+    & $openssl dgst -sha256 -sign $Privata -out "$linux.sig" $linux
+    if ($LASTEXITCODE -ne 0) { Ferma "firma del pacchetto Linux non riuscita" }
+    $daPubblicare += @($linux, "$linux.sig")
+    Write-Host "Firmato: $linux.sig"
+} else {
+    Write-Host "Senza pacchetto Linux: le casse Linux non riceveranno la $versione (scripts/crea_pacchetto_linux.sh)" -ForegroundColor Yellow
+}
+
 if ($Prova) {
     Write-Host "Prova completata: niente pubblicato." -ForegroundColor Yellow
     exit 0
@@ -73,6 +85,6 @@ if ($Prova) {
 
 # 4. Pubblicazione: diventa la "latest" che le casse controllano.
 if (-not $Note) { $Note = "Mondo del Risparmio $versione (cassa e gestione)" }
-& $gh release create $tag $zip "$zip.sig" --repo $Repository --title "Mondo del Risparmio $versione" --notes $Note
+& $gh release create $tag $daPubblicare --repo $Repository --title "Mondo del Risparmio $versione" --notes $Note
 if ($LASTEXITCODE -ne 0) { Ferma "gh release create non riuscito" }
 Write-Host "Pubblicata $tag. Le casse la scaricano entro 4 ore (o subito con Impostazioni > Controlla ora)." -ForegroundColor Green

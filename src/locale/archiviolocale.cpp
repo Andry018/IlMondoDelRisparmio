@@ -1,5 +1,7 @@
 #include "archiviolocale.h"
 
+#include "core/barcode.h"
+
 #include "payloadvendita.h"
 
 #include <QCryptographicHash>
@@ -719,7 +721,7 @@ bool ArchivioLocale::registraAnnullo(const QUuid& venditaId, const QUuid& operat
     return d.commit();
 }
 
-QList<VenditaLocale> ArchivioLocale::leggiVendite(const QString& where, const QVariantList& valori) const
+QList<VenditaLocale> ArchivioLocale::leggiVendite(const QString& where, const QVariantList& valori, int quante) const
 {
     QList<VenditaLocale> out;
     QSqlQuery q(db());
@@ -731,7 +733,7 @@ QList<VenditaLocale> ArchivioLocale::leggiVendite(const QString& where, const QV
                                        (select c.ultimo_errore from coda_invio c where c.id = vendite_locali.id),
                                        annullo_azzeramento
                                   from vendite_locali where %1
-                                 order by data_ora desc, rt_azzeramento desc, rt_numero desc)").arg(where));
+                                 order by data_ora desc, rt_azzeramento desc, rt_numero desc limit %2)").arg(where).arg(quante));   // -1: tutte
     for (const auto& v : valori)
         q.addBindValue(v);
     if (!q.exec()) {
@@ -773,6 +775,31 @@ std::optional<VenditaLocale> ArchivioLocale::vendita(const QUuid& id) const
     if (v.isEmpty())
         return std::nullopt;
     return v.first();
+}
+
+QList<VenditaLocale> ArchivioLocale::venditeDaCodice(const QString& codiceBarre) const
+{
+    const QString inizio = idDaCodiceScontrino(codiceBarre);
+    return inizio.isEmpty() ? QList<VenditaLocale>()
+                            : leggiVendite(QStringLiteral("id >= ? and id < ?"), {inizio + QLatin1Char('-'), inizio + QLatin1Char('.')});
+}
+
+QList<VenditaLocale> ArchivioLocale::venditeDaNumero(int azzeramento, int numero) const
+{
+    return leggiVendite(QStringLiteral("rt_azzeramento = ? and rt_numero = ?"), {azzeramento, numero});
+}
+
+QList<VenditaLocale> ArchivioLocale::venditeConArticolo(const QUuid& articolo, int quante) const
+{
+    // Dalla più recente; l'id cercato nel testo del payload, poi confermato sulle righe
+    const auto id = testoUuid(articolo);
+    auto v = leggiVendite(QStringLiteral("tipo = 'vendita' and payload like ?"), {QLatin1Char('%') + id + QLatin1Char('%')}, quante);
+    v.removeIf([&](const VenditaLocale& x) {
+        const auto righe = x.payload.value("righe").toArray();
+        return std::none_of(righe.cbegin(), righe.cend(),
+                            [&](const QJsonValue& r) { return r.toObject().value("articolo_id").toString() == id; });
+    });
+    return v;
 }
 
 QList<VenditaLocale> ArchivioLocale::resiDi(const QUuid& venditaId) const

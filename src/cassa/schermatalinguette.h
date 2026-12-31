@@ -18,6 +18,9 @@ class QVBoxLayout;
 
 namespace mdr {
 
+// La scritta di un tasto su più righe (al massimo tre) di tante lettere
+QString testoSuRighe(const QString& testo, int lettere);
+
 // Carattere a larghezza fissa, come sulla carta dello scontrino
 QString carattereScontrino();
 
@@ -28,7 +31,8 @@ class Linguetta : public QPushButton {
 public:
     Linguetta(const QString& testo, const QColor& colore, bool verticale, QWidget* parent);
     QSize sizeHint() const override;
-    QSize minimumSizeHint() const override;   // di lato si stringono i margini, non la scritta
+    QSize minimumSizeHint() const override;   // con tante linguette si stringono: la scritta rimpicciolisce
+    void imposta(const QString& testo, const QColor& colore, bool verticale);
 
 protected:
     void paintEvent(QPaintEvent* e) override;
@@ -41,7 +45,7 @@ private:
 // Schermata di vendita a linguette (AspettoCassa::Schermata::Linguette), come sulle casse dei
 // supermercati: a sinistra il riquadro con resto / tipo di pagamento, pezzi e totale e sotto lo
 // scontrino che si forma; a destra i tasti divisi in pagine e sotto il tastierino con i tasti di
-// sempre (operatore, cassetto, shopper, cerca).
+// sempre (cassetto, shopper, cerca).
 //
 // Qui c'è solo la disposizione: il campo del lettore, le righe, il tastierino... sono quelli di
 // VistaCassa (ospita), e ogni tasto dice solo quale comando è stato toccato (premuto).
@@ -60,11 +64,10 @@ public:
         QWidget* avvisoRt;
         QWidget* tastierino;
         QWidget* reparti;      // tasti reparto e rapidi
-        QWidget* contanti;
         QWidget* giornale;
     };
     void ospita(const Pezzi& p);
-    void lascia();   // stacca reparti e contanti dalle pagine che scorrono, senza cancellarli
+    void lascia();   // stacca i reparti dalla pagina che scorre, senza cancellarli
 
     // Caratteri, colori del tema, tagli e tasto shopper secondo l'aspetto
     void applica(const AspettoCassa& a);
@@ -76,7 +79,7 @@ public:
     // Scontrino appena emesso, com'è uscito: resta finché non si passa il prossimo articolo
     void mostraEmesso(const Carrello& c, const QStringList& piede);
 
-    // "pagamenti", "contanti", "reparti" sopra; "scontrino", "cassa", "sistema" sul lato
+    // Chiave di una linguetta di AspettoCassa::pagine
     void apriPagina(const QString& chiave);
     QString pagina() const { return m_pagina; }
 
@@ -85,6 +88,8 @@ public:
 signals:
     void premuto(const QString& comando);   // chiave di tuttiIComandi() o una di quelle di VistaCassa::premiLinguette
     void banconota(int centesimi);          // pagina Pagamenti: il cliente ha dato quella banconota
+    void articolo(const QString& codice, const QString& scritta);   // tasti delle linguette dell'utente
+    void reparto(int numero);
 
 private:
     enum class Tinta { Normale, Verde, Blu, Arancio, Rosso };
@@ -93,9 +98,12 @@ private:
         QString icona;
         Tinta tinta;
         int punti;
+        QColor sfondo = {};    // tasti dell'utente: pieni di questo colore
     };
     QPushButton* tasto(const QString& chiave, const QString& testo, const QString& icona, Tinta tinta, int punti = 12);
-    QWidget* aggiungiPagina(const QString& chiave, const QString& titolo, const QColor& colore, bool lato);
+    QWidget* aggiungiPagina(const QString& chiave);
+    void aggiornaPagine(const QList<PaginaCassa>& pagine);   // linguette dell'utente, ordine, posto, nascoste
+    void riempi(const PaginaCassa& pagina);                    // i tasti di una linguetta dell'utente
     struct RigaConto {
         QString nome, valore;
         bool forte = false;
@@ -104,6 +112,8 @@ private:
 
     int m_scala = 100;
     QString m_pagina;
+    bool m_toccata = false;              // una linguetta è stata scelta a mano
+    QList<PaginaCassa> m_disposte;       // come sono adesso le linguette
     QHash<QString, QWidget*> m_pagine;
     QHash<QString, Linguetta*> m_linguette;
     QList<Tasto> m_tasti;
@@ -128,7 +138,6 @@ private:
     QVBoxLayout* m_postoTastierino = nullptr;
     QVBoxLayout* m_postoGiornale = nullptr;
     QHash<QString, QVBoxLayout*> m_postiPagina;
-    QScrollArea* m_scorriContanti = nullptr;
     QScrollArea* m_scorriReparti = nullptr;
     QFrame* m_cornice = nullptr;
     QStackedWidget* m_pila = nullptr;

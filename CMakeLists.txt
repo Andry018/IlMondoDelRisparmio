@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(MondoDelRisparmio
-    VERSION 0.9.5
+    VERSION 0.9.6
     DESCRIPTION "Gestionale retail: cassa, magazzino, fatturazione"
     LANGUAGES CXX)
 
@@ -15,6 +15,11 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 #   mdr-cassa     vendita al banco col registratore telematico
 #   mdr-gestione  anagrafiche e amministrazione
 option(MDR_BUILD_DESKTOP "Compila i client desktop (mdr-cassa e mdr-gestione)" ON)
+# La gestione sta sul PC del server, che è Windows: su Linux si usa solo la cassa.
+if(WIN32)
+    set(MDR_CON_GESTIONE ON)
+endif()
+option(MDR_BUILD_GESTIONE "Compila anche mdr-gestione" ${MDR_CON_GESTIONE})
 option(MDR_BUILD_TESTS   "Compila i test"                         ON)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Sql Network)
@@ -37,7 +42,9 @@ if(MDR_BUILD_DESKTOP)
     add_subdirectory(src/third_party/qrcodegen)
     add_subdirectory(src/ui)
     add_subdirectory(src/cassa)
-    add_subdirectory(src/gestione)
+    if(MDR_BUILD_GESTIONE)
+        add_subdirectory(src/gestione)
+    endif()
 endif()
 
 if(MDR_BUILD_TESTS)

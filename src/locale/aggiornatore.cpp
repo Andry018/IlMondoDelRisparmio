@@ -205,7 +205,7 @@ void Aggiornatore::controlla()
         for (const auto& v : assets) {
             const auto a = v.toObject();
             const auto nome = a.value("name").toString();
-            if (nome.startsWith(QLatin1String("MondoDelRisparmio-")) && nome.endsWith(QLatin1String(".zip")))
+            if (nome.startsWith(QLatin1String("MondoDelRisparmio-")) && nome.endsWith(estensionePacchetto()))
                 zip = a;
         }
         for (const auto& v : assets) {
@@ -225,6 +225,15 @@ void Aggiornatore::controlla()
         scarica(versione, release.value("body").toString(), QUrl(zip.value("url").toString()), dimensione,
                 zip.value("name").toString(), QUrl(firma.value("url").toString()));
     });
+}
+
+QString Aggiornatore::estensionePacchetto()
+{
+#ifdef Q_OS_WIN
+    return QStringLiteral(".zip");
+#else
+    return QStringLiteral("-linux-amd64.tar.gz");
+#endif
 }
 
 void Aggiornatore::scarica(const QString& versione, const QString& note, const QUrl& urlZip, qint64 dimensione,

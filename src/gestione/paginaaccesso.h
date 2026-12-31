@@ -15,7 +15,7 @@ class QVBoxLayout;
 namespace mdr {
 
 // Prima schermata di mdr-gestione quando c'è un server, a tutta finestra: si tocca il proprio nome
-// e si scrive il PIN col tastierino. Le schede compaiono solo dopo l'accesso (FinestraGestione).
+// e si entra, senza PIN. Le schede compaiono solo dopo l'accesso (FinestraGestione).
 // Si ripete a ogni apertura del programma. Funziona solo col tocco (PC della cassa): il nome che
 // non c'è ancora si scrive con le lettere sullo schermo.
 class PaginaAccesso : public QWidget {
@@ -33,13 +33,16 @@ public:
     void impostaAnni(const QList<int>& anni);
     int anno() const;                                           // 0 = anno in corso
     void scegliAnno(int anno);                                  // 0 = quello in corso
-    void prepara();                                             // PIN vuoto, cursore al posto giusto
+    void prepara();                                             // di nuovo pronta, sull'elenco dei nomi
     void mostraServer(Server stato, const QString& testo = {}); // riga sullo stato del server
     void mostraErrore(const QString& testo);                    // accesso non riuscito: si riprova
 
 signals:
-    void accessoRichiesto(const QString& nome, const QString& pin);
+    void accessoRichiesto(const QString& nome);
     void impostazioniRichieste();
+
+protected:
+    void keyPressEvent(QKeyEvent* evento) override;   // Invio = l'ultimo che è entrato
 
 private:
     void entra();
@@ -55,17 +58,15 @@ private:
     QButtonGroup* m_tastiAnni;   // id = anno
     QLabel* m_notaAnno;
     QList<int> m_anni;
-    QStackedWidget* m_passi;     // nome e PIN | lettere
-    QWidget* m_passoPin;
+    QStackedWidget* m_passi;     // nomi e anni | lettere
+    QWidget* m_passoChi;
     QWidget* m_passoNome;
     QVBoxLayout* m_elenco;
     QButtonGroup* m_tastiNomi;
     QStringList m_noti;          // quelli dati da FinestraGestione
     QStringList m_nomi;          // sui tasti: anche l'ultimo scritto a mano
     QLineEdit* m_nome;
-    QLineEdit* m_pin;
     QLabel* m_chi;
-    QPushButton* m_entra;
     QPushButton* m_avanti;
     QPushButton* m_tornaElenco;
     QLabel* m_esito;

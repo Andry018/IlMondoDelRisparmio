@@ -57,9 +57,9 @@ class TestAggiornamento : public QObject {
                         {"body", "Novità della versione"},
                         {"assets", QJsonArray{
                             QJsonObject{{"name", "LEGGIMI.txt"}, {"url", base + "/asset/9"}, {"size", 10}},
-                            QJsonObject{{"name", "MondoDelRisparmio-Cassa-" + versione + ".zip"},
+                            QJsonObject{{"name", "MondoDelRisparmio-Cassa-" + versione + Aggiornatore::estensionePacchetto()},
                                         {"url", base + "/asset/1"}, {"size", zip.size()}},
-                            QJsonObject{{"name", "MondoDelRisparmio-Cassa-" + versione + ".zip.sig"},
+                            QJsonObject{{"name", "MondoDelRisparmio-Cassa-" + versione + Aggiornatore::estensionePacchetto() + ".sig"},
                                         {"url", base + "/asset/2"}, {"size", firma.size()}},
                         }},
                     };

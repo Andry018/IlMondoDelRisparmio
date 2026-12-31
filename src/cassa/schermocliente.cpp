@@ -111,6 +111,13 @@ void SchermoCliente::mostra(const Carrello& c)
     }
     m_righe->scrollToBottom();   // l'ultimo articolo letto si vede sempre
     m_titolo->setText(QStringLiteral("%1  %2").arg(righe.last().descrizione, euro(righe.last().prezzoUnitario)));
+    if (!c.credito().isZero() && c.pagamenti().isEmpty()) {
+        const Money differenza = c.residuo();
+        m_dettaglio->setText(QStringLiteral("Spesa %1 — merce resa %2").arg(euro(c.totale()), euro(c.credito())));
+        m_totale->setText(differenza < Money() ? QStringLiteral("DA RENDERE %1").arg(euro(-differenza))
+                                               : QStringLiteral("DA PAGARE %1").arg(euro(differenza)));
+        return;
+    }
     m_dettaglio->setText(c.pagamenti().isEmpty() ? QString()
                                                  : QStringLiteral("Pagato %1 — da pagare %2").arg(euro(c.pagato()), euro(c.residuo())));
     m_totale->setText(QStringLiteral("TOTALE %1").arg(euro(c.totale())));

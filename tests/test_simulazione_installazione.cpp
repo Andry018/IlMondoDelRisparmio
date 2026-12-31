@@ -43,7 +43,6 @@ using namespace mdr;
 
 namespace {
 const QString cassiera = QStringLiteral("Elena");
-const QString pinCassiera = QStringLiteral("2468");
 }
 
 class TestSimulazioneInstallazione : public QObject {
@@ -83,7 +82,7 @@ class TestSimulazioneInstallazione : public QObject {
     }
 
     // Avanti con la prima installazione fino a una pagina, provando il server da solo
-    void serverEAccesso(PrimaInstallazione& guida, const QString& nome, const QString& pin, const QString& prefisso)
+    void serverEAccesso(PrimaInstallazione& guida, const QString& nome, const QString& prefisso)
     {
         QCOMPARE(guida.currentId(), int(PrimaInstallazione::Benvenuto));
         foto(&guida, prefisso + QStringLiteral("_benvenuto"));
@@ -99,10 +98,9 @@ class TestSimulazioneInstallazione : public QObject {
         foto(&guida, prefisso + QStringLiteral("_server_trovato"));
         guida.next();
         if (nome.isEmpty())
-            return;   // gestione: nome e PIN si scrivono nella sua schermata
+            return;   // gestione: il nome si sceglie nella sua schermata
         QCOMPARE(guida.currentId(), int(PrimaInstallazione::Accesso));
         guida.findChild<QLineEdit*>("guida_nome")->setText(nome);
-        guida.findChild<QLineEdit*>("guida_pin")->setText(pin);
         foto(&guida, prefisso + QStringLiteral("_accesso"));
         guida.next();
         QTRY_COMPARE_WITH_TIMEOUT(guida.currentId(), int(PrimaInstallazione::Cassa), 10000);
@@ -138,7 +136,7 @@ private slots:
         PrimaInstallazione guidaGestione(Postazione::Gestione, Impostazioni{});
         guidaGestione.resize(640, 520);
         guidaGestione.show();
-        serverEAccesso(guidaGestione, {}, {}, QStringLiteral("gestione"));
+        serverEAccesso(guidaGestione, {}, QStringLiteral("gestione"));
         if (QTest::currentTestFailed())
             return;
         QCOMPARE(guidaGestione.currentId(), int(PrimaInstallazione::Fine));
@@ -153,12 +151,9 @@ private slots:
         gestione.resize(1280, 800);
         gestione.show();
         QSignalSpy verificato(&gestione, &FinestraGestione::accessoVerificato);
-        foto(&gestione, QStringLiteral("gestione_nome"));
         gestione.findChild<QLineEdit*>("accesso_nome")->setText(QStringLiteral("Andrea (amministratore)"));
-        gestione.findChild<QPushButton*>("accesso_avanti")->click();
-        gestione.findChild<QLineEdit*>("accesso_pin")->setText(QStringLiteral("1111"));
         foto(&gestione, QStringLiteral("gestione_accesso"));
-        gestione.findChild<QPushButton*>("accesso_entra")->click();
+        gestione.findChild<QPushButton*>("accesso_avanti")->click();
         QTRY_VERIFY_WITH_TIMEOUT(gestione.ruolo() == QLatin1String("amministratore"), 10000);
 
         // ---------------------------------------------------------------- 2. Operatori e casse
@@ -176,19 +171,12 @@ private slots:
                 QSKIP("Database già usato da una simulazione: ricrearlo con avvia.ps1 -Nuovo");
         foto(&gestione, QStringLiteral("operatori"));
 
-        // Nuova cassiera: nome, PIN e ruolo
+        // Nuova cassiera: nome e ruolo
         QTimer::singleShot(0, this, [this] {
             auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             QVERIFY(d && d->objectName() == QLatin1String("dialogo_nuovo_utente"));
             auto* salva = d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save);
             d->findChild<QLineEdit*>("utente_nome")->setText(cassiera);
-            d->findChild<QLineEdit*>("utente_pin")->setText(pinCassiera);
-            d->findChild<QLineEdit*>("utente_pin_ancora")->setText(QStringLiteral("9999"));
-            salva->click();   // PIN diversi: resta aperta e lo dice
-            QVERIFY(d->isVisible());
-            QVERIFY(d->findChild<QLabel*>("dialogo_errore")->text().contains("non sono uguali"));
-            d->findChild<QLineEdit*>("utente_pin_ancora")->setText(pinCassiera);
-            d->findChild<QLabel*>("dialogo_errore")->hide();
             auto* ruolo = d->findChild<QComboBox*>("utente_ruolo");
             ruolo->setCurrentIndex(ruolo->findData(QStringLiteral("cassiere")));
             foto(d, QStringLiteral("nuovo_utente"));
@@ -218,7 +206,7 @@ private slots:
         });
         guidaCassa.resize(640, 520);
         guidaCassa.show();
-        serverEAccesso(guidaCassa, QStringLiteral("Andrea (amministratore)"), QStringLiteral("1111"), QStringLiteral("cassa"));
+        serverEAccesso(guidaCassa, QStringLiteral("Andrea (amministratore)"), QStringLiteral("cassa"));
         if (QTest::currentTestFailed())
             return;
         QCOMPARE(guidaCassa.findChild<QLineEdit*>("guida_terminale")->text(), QStringLiteral("CASSA2"));   // proposta
@@ -251,13 +239,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(archivioCassa.contaOperatori() >= 5 && !sync->inCorso(), 20000);   // la cassiera nuova è arrivata
         QVERIFY(archivioCassa.cerca("1001"));
 
-        // La cassiera entra col suo nome e PIN alla prima vendita
+        // La cassiera tocca il suo nome alla prima vendita
         QTimer::singleShot(0, this, [this] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
             QVERIFY(d);
-            QVERIFY(d->prova(cassiera, pinCassiera));
-            foto(d, QStringLiteral("cassa_pin"));
-            d->accept();
+            foto(d, QStringLiteral("cassa_operatore"));
+            QVERIFY(d->scegli(cassiera));
         });
         cassa.cassa()->leggi("2*1001");
         cassa.cassa()->leggi("1002");

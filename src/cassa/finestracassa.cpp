@@ -10,6 +10,7 @@
 #include "schermocliente.h"
 #include "vistaaspetto.h"
 #include "vistacassa.h"
+#include "vistaimpostazioni.h"
 #include "vistavendite.h"
 #include "stile.h"
 
@@ -58,8 +59,13 @@ FinestraCassa::FinestraCassa(ArchivioLocale& archivio, OperazioniCassa& operazio
     });
     connect(m_aspetto, &VistaAspetto::personalizza, this, &FinestraCassa::personalizza);
     connect(m_cassa, &VistaCassa::resoRichiesto, this, [this] {
+        const auto scelta = m_vendite->chiediResoCambio();
+        if (!scelta) {
+            m_cassa->attiva();
+            return;
+        }
         schede()->setCurrentWidget(m_vendite);
-        m_vendite->prepara(VistaVendite::Scopo::Reso);
+        m_vendite->prepara(*scelta);
     });
     connect(m_cassa, &VistaCassa::fatturaRichiesta, this, [this](bool ultimo) {
         if (ultimo) {
@@ -68,6 +74,16 @@ FinestraCassa::FinestraCassa(ArchivioLocale& archivio, OperazioniCassa& operazio
         }
         schede()->setCurrentWidget(m_vendite);
         m_vendite->prepara(VistaVendite::Scopo::Fattura);
+    });
+    // Codice a barre di uno scontrino letto alla cassa: si apre quello scontrino, coi tasti Reso e Cambio sotto
+    connect(m_cassa, &VistaCassa::scontrinoLetto, this, [this](const QString& codice) {
+        schede()->setCurrentWidget(m_vendite);
+        m_vendite->prepara(VistaVendite::Scopo::Scegli);
+        m_vendite->cerca(codice);
+    });
+    connect(m_vendite, &VistaVendite::cambioScelto, this, [this](const CambioMerce& c) {
+        schede()->setCurrentWidget(m_cassa);
+        m_cassa->iniziaCambio(c);
     });
     connect(m_vendite, &VistaVendite::fatturaRichiesta, this, [this](const QUuid& id) { fattura(id); });
     connect(m_vendite, &VistaVendite::finito, this, [this] {
@@ -270,6 +286,15 @@ void FinestraCassa::aggiornaStato()
     m_statoTerminale->setText(rtAssente ? QStringLiteral("Terminale %1 · registratore non collegato").arg(m_op.terminale())
                                         : QStringLiteral("Terminale %1 · %2 %3").arg(m_op.terminale(), m_op.rt().nome(), matricola));
     m_statoTerminale->setStyleSheet(rtAssente ? QStringLiteral("color: %1; font-weight: bold;").arg(coloriAttuali().pericolo.name()) : QString());
+    const QString nomeRt = QStringLiteral("%1 %2").arg(m_op.rt().nome(), matricola);
+    if (rtAssente)
+        vistaImpostazioni()->impostaStatoRegistratore(QStringLiteral("Non risponde"), QStringLiteral("È acceso? Il cavo di rete è attaccato?"), false);
+    else if (m_op.rt().simulato())
+        vistaImpostazioni()->impostaStatoRegistratore(QStringLiteral("Simulatore"), QStringLiteral("Non esce nessuno scontrino."), false);
+    else if (m_op.rt().modalitaProva() || m_op.rt().inAddestramento())
+        vistaImpostazioni()->impostaStatoRegistratore(QStringLiteral("In prova"), QStringLiteral("Gli scontrini NON sono fiscali."), false);
+    else
+        vistaImpostazioni()->impostaStatoRegistratore(QStringLiteral("Pronto"), nomeRt, true);
     const int coda = archivio().contaDaInviare();
     const int rifiutate = archivio().contaDaVerificare();
     QString testo = coda == 0   ? QStringLiteral("Nessuna operazione in coda")

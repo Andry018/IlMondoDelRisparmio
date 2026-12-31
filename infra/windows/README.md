@@ -9,7 +9,7 @@ indirizzo (`http://<pc>:8000`) e la stessa chiave, come con Supabase.
 | **PostgreSQL** | il database (stesse migrazioni di `supabase/migrations`) | servizio di Windows (installatore ufficiale) |
 | **PostgREST 16.4** | i dati, `/rest/v1/...` | attività pianificata "MDR Server" all'accensione |
 | **Caddy 2.8.4** | l'ingresso sulla porta 8000: controlla la chiave, smista dati e login | stessa attività |
-| **Login** | `/auth/v1/token` nel database (`accesso.sql`): nome e PIN per le persone; una password casuale, che nessuno vede, per i PC delle casse | — |
+| **Login** | `/auth/v1/token` nel database (`accesso.sql`): solo il nome per le persone; una password casuale, che nessuno vede, per i PC delle casse | — |
 | **Backup** | all'accensione (dopo 5 minuti) e ogni 4 ore a orario (se il PC era spento, appena torna acceso), controllato e copiato su un secondo disco | attività "MDR Backup" |
 | **Prova di ripristino** | una volta al mese, all'accensione | attività "MDR Prova ripristino" |
 | **Connettore SDI** | fatture elettroniche verso Openapi e passive dai fornitori (`infra/connettore-sdi`) | attività "MDR Connettore SDI" all'accensione, se configurato |
@@ -37,8 +37,8 @@ PostgREST e Caddy si scaricano con versione e impronta SHA-256 fisse (in `instal
    server", con `/mdr/presentazione` del Caddyfile) e il palmare li prende dal QR della gestione.
    Passi successivi (gestione, operatori, casse): [docs/GUIDA_INSTALLAZIONE.md](../../docs/GUIDA_INSTALLAZIONE.md).
 4. **Primo amministratore**: con `-Amministratore Mario` (al primo giro o
-   rilanciando l'installazione) chiede il PIN (4-8 cifre) e lo crea; funziona solo se non esiste già un
-   amministratore. PIN dimenticato: menu Start → *PIN della gestione* (`installazione/pin_gestione.ps1`). Gli altri utenti si creano dalla gestione, scheda Operatori.
+   rilanciando l'installazione) lo crea; funziona solo se non esiste già un
+   amministratore. Gli altri utenti si creano dalla gestione, scheda Operatori.
 5. **Dati di SystemApp**: come da [MIGRAZIONE_SYSTEMAPP](../../docs/MIGRAZIONE_SYSTEMAPP.md), poi
    l'inventario completo.
 
@@ -141,7 +141,9 @@ riconfigurate con la chiave nuova di `config\chiavi.txt`.
 
 - `config\` (password di PostgreSQL, segreto dei token, password di PostgREST) è leggibile solo da
   amministratori e SYSTEM.
-- Il login blocca un utente dopo 5 PIN sbagliati (gestione, palmare; 10 per i PC delle casse) in 15 minuti; i token durano un'ora, le
+- **Le persone entrano col solo nome, senza PIN** (scelta del negozio, 31/12/2026): chiunque sia nella rete del
+  negozio può entrare come amministratore. Quindi Wi-Fi dei clienti separato e niente accesso da Internet.
+- Il login blocca il PC di una cassa dopo 10 password sbagliate in 15 minuti; i token durano un'ora, le
   sessioni 30 giorni dall'ultimo uso; `accesso.revoca_sessioni(<id utente>)` le chiude tutte
   (palmare perso, persona che lascia il negozio).
 - Il server è solo per la rete del negozio: porta 8000 aperta sulle reti private, niente accesso

@@ -65,7 +65,7 @@ codici 1001–1003, 2001–2002, 3001–3002):
 ```powershell
 .\build\debug\bin\mdr-cassa.exe                    # dati in %LOCALAPPDATA%\Mondo del Risparmio\mdr-cassa
 .\build\debug\bin\mdr-cassa.exe --dati C:\prova    # archivio e impostazioni in un'altra cartella
-.\build\debug\bin\mdr-cassa.exe --schermo-intero  # postazione cassa (POS Custom Silk 15", 1024x768)
+.\build\debug\bin\mdr-cassa.exe --schermo-intero  # postazione cassa: schermo intero se è touch (POS Custom Silk 15", 1024x768)
 .\build\debug\bin\mdr-cassa.exe --finestra 1024x768  # prova della risoluzione del POS su un PC
 ```
 
@@ -82,7 +82,7 @@ Schede della cassa (Alt+1…3):
   8000000000002, come in SystemApp; "3" prima del tasto = 3 sacchetti). *Ristampa* (Ctrl+P):
   copia non fiscale dell'ultimo scontrino.
 - **Vendite** — giornale per giorno, dettaglio, *Annulla vendita* e *Reso* (quantità per riga).
-- **Impostazioni** — terminale, registratore (simulatore oppure Custom RT in rete con indirizzo IP,
+- **Impostazioni** — pagina *Comandi* con stato e tasti grandi; poi terminale, registratore (simulatore oppure Custom RT in rete con indirizzo IP,
   codici pagamento e aliquote dell'RT, *Prova collegamento*), server Supabase e chiave, accesso,
   sincronizzazione, reparti.
 
@@ -106,7 +106,7 @@ il magazziniere Magazzino e Articoli, Operatori solo l'amministratore):
 - **Vendite** — incassi, venduto per reparto e IVA, articoli più venduti, per periodo.
 - **Fatture** — fatture elettroniche e note di credito con lo stato SDI, rigenerazione, XML.
 - **Clienti**, **Fornitori**, **Chiusure** (Z contro vendite), **Resi da verificare**,
-  **Operatori** (ruolo, codice, PIN), **Negozio** (dati per le fatture).
+  **Operatori** (nome e ruolo), **Negozio** (dati per le fatture).
 
 Senza server la gestione mostra solo gli articoli dell'archivio locale.
 
@@ -143,7 +143,7 @@ per il login.
 ```
 
 Server `http://127.0.0.1:8000`, chiave in `%LOCALAPPDATA%\Mondo del Risparmio\server-sviluppo\chiavi.txt`.
-Nome e PIN: `admin` 1111, `responsabile` 2222, `cassiera` 3333, `magazzino` 4444 (in cassa si toccano i
+Nomi: `admin`, `responsabile`, `cassiera`, `magazzino`, senza PIN (in cassa si toccano i
 nomi: Andrea, Giulia, Sara, Luca).
 
 Con il server acceso girano anche i test di integrazione (`test_gestione_server`, `test_cassa_server`),
@@ -162,6 +162,17 @@ Pacchetto di installazione con entrambi i programmi (Windows 10 1809+ o 11, 64 b
 ```
 
 Su ogni PC (POS e ufficio): estrarre lo zip, doppio clic su `Installa.bat` (istruzioni in `installazione\LEGGIMI.txt`).
+
+Pacchetto della **cassa per Linux** (Debian 13 a 64 bit con Xfce; la gestione resta su Windows), da creare
+su Debian 13, anche in WSL:
+
+```bash
+sudo apt install build-essential cmake ninja-build qt6-base-dev libqt6sql6-sqlite libssl-dev zlib1g-dev
+cmake --preset linux-debug && cmake --build --preset linux-debug && ctest --preset linux-debug
+bash scripts/crea_pacchetto_linux.sh    # -> dist/MondoDelRisparmio-<versione>-linux-amd64.tar.gz
+```
+
+Se il pacchetto è in `dist`, `pubblica_aggiornamento.ps1` lo firma e lo pubblica insieme a quello per Windows.
 
 ### Aggiornamento automatico
 

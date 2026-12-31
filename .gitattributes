@@ -1,4 +1,6 @@
 *.bat text eol=crlf
 installazione/*.txt text eol=crlf
+*.sh text eol=lf
+installazione/linux/*.txt text eol=lf
 # Le migrazioni applicate si riconoscono dall'impronta: gli a capo non devono cambiare
 *.sql text eol=lf

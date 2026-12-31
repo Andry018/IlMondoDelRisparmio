@@ -73,7 +73,7 @@ do {
 } while ($nuove -gt 0)
 
 # 4. Installazione, disinstallazione, istruzioni, crediti delle immagini.
-Copy-Item (Join-Path $radice "installazione\*") $pacchetto -Exclude "setup.iss"
+Copy-Item (Join-Path $radice "installazione\*") $pacchetto -Exclude "setup.iss", "linux"
 
 # 5. Server del negozio (installazione\server_negozio.ps1): gli script di infra\windows con migrazioni,
 #    dati iniziali e connettore SDI, nella stessa disposizione del progetto (installa_server.ps1

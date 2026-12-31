@@ -24,7 +24,7 @@ QPushButton* tasto(const QString& testo, const QString& nome, int punti, QSize m
 
 } // namespace
 
-Tastierino::Tastierino(QList<QLineEdit*> campi, QWidget* parent, int altezzaTasto)
+Tastierino::Tastierino(QList<QLineEdit*> campi, QWidget* parent, int altezzaTasto, bool virgola)
     : QWidget(parent)
     , m_campi(std::move(campi))
     , m_ultimo(m_campi.value(0))
@@ -37,14 +37,17 @@ Tastierino::Tastierino(QList<QLineEdit*> campi, QWidget* parent, int altezzaTast
     auto* griglia = new QGridLayout(this);
     griglia->setContentsMargins(0, 0, 0, 0);
     griglia->setSpacing(6);
-    const QStringList tasti = {"7", "8", "9", "4", "5", "6", "1", "2", "3", "C", "0", QStringLiteral("←")};
+    QStringList tasti = {"7", "8", "9", "4", "5", "6", "1", "2", "3", "C", "0", QStringLiteral("←")};
+    if (virgola)
+        tasti = {"7", "8", "9", "4", "5", "6", "1", "2", "3", ",", "0", QStringLiteral("←"), "C"};
     for (int i = 0; i < tasti.size(); ++i) {
         const QString t = tasti[i];
         const QString nome = t == QLatin1String("C")       ? QStringLiteral("pin_cancella")
                              : t == QStringLiteral("←")    ? QStringLiteral("pin_indietro")
+                             : t == QLatin1String(",")     ? QStringLiteral("pin_virgola")
                                                            : QStringLiteral("pin_%1").arg(t);
         auto* b = tasto(t, nome, 18, QSize(72, altezzaTasto), this);
-        griglia->addWidget(b, i / 3, i % 3);
+        griglia->addWidget(b, i / 3, i % 3, 1, i == 12 ? 3 : 1);
         connect(b, &QPushButton::clicked, this, [this, t] {
             auto* c = campo();
             if (!c || !c->isEnabled())
@@ -53,7 +56,7 @@ Tastierino::Tastierino(QList<QLineEdit*> campi, QWidget* parent, int altezzaTast
                 c->clear();
             else if (t == QStringLiteral("←"))
                 c->backspace();
-            else
+            else if (t != QLatin1String(",") || !c->text().contains(t))
                 c->insert(t);
             c->setFocus();
         });
@@ -66,20 +69,35 @@ QLineEdit* Tastierino::campo() const
 }
 
 TastieraLettere::TastieraLettere(QLineEdit* campo, QWidget* parent)
-    : QWidget(parent)
+    : TastieraLettere(QList<QLineEdit*>{campo}, parent)
 {
+}
+
+TastieraLettere::TastieraLettere(QList<QLineEdit*> campi, QWidget* parent, bool numeri)
+    : QWidget(parent)
+    , m_campi(std::move(campi))
+    , m_ultimo(m_campi.value(0))
+{
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* ora) {
+        if (auto* c = qobject_cast<QLineEdit*>(ora); c && m_campi.contains(c))
+            m_ultimo = c;
+    });
     setObjectName("tastiera_lettere");
     auto* griglia = new QGridLayout(this);
     griglia->setContentsMargins(0, 0, 0, 0);
     griglia->setSpacing(4);
-    const QStringList righe = {QStringLiteral("QWERTYUIOP"), QStringLiteral("ASDFGHJKL'"), QStringLiteral("ZXCVBNMÀÈÌ")};
+    QStringList righe = {QStringLiteral("QWERTYUIOP"), QStringLiteral("ASDFGHJKL'"),
+                         numeri ? QStringLiteral("ZXCVBNM,.%") : QStringLiteral("ZXCVBNMÀÈÌ")};
+    if (numeri)
+        righe.prepend(QStringLiteral("1234567890"));
     const QSize minimo(54, 48);
     for (int r = 0; r < righe.size(); ++r)
         for (int c = 0; c < righe[r].size(); ++c) {
             const QString lettera = righe[r].mid(c, 1);
             auto* b = tasto(lettera, QStringLiteral("lettera_%1").arg(lettera), 14, minimo, this);
             griglia->addWidget(b, r, c);
-            connect(b, &QPushButton::clicked, campo, [campo, lettera] {
+            connect(b, &QPushButton::clicked, this, [this, lettera] {
+                auto* campo = m_ultimo;
                 const int p = campo->hasSelectedText() ? campo->selectionStart() : campo->cursorPosition();
                 const bool inizio = p == 0 || campo->text().at(p - 1).isSpace();
                 campo->insert(inizio ? lettera : lettera.toLower());
@@ -89,12 +107,13 @@ TastieraLettere::TastieraLettere(QLineEdit* campo, QWidget* parent)
     auto* cancella = tasto(QStringLiteral("Cancella"), QStringLiteral("lettera_cancella"), 12, minimo, this);
     auto* spazio = tasto(QStringLiteral("Spazio"), QStringLiteral("lettera_spazio"), 12, minimo, this);
     auto* indietro = tasto(QStringLiteral("←"), QStringLiteral("lettera_indietro"), 14, minimo, this);
-    connect(cancella, &QPushButton::clicked, campo, &QLineEdit::clear);
-    connect(spazio, &QPushButton::clicked, campo, [campo] { campo->insert(QStringLiteral(" ")); });
-    connect(indietro, &QPushButton::clicked, campo, [campo] { campo->backspace(); });
-    griglia->addWidget(cancella, 3, 0, 1, 2);
-    griglia->addWidget(spazio, 3, 2, 1, 6);
-    griglia->addWidget(indietro, 3, 8, 1, 2);
+    connect(cancella, &QPushButton::clicked, this, [this] { m_ultimo->clear(); });
+    connect(spazio, &QPushButton::clicked, this, [this] { m_ultimo->insert(QStringLiteral(" ")); });
+    connect(indietro, &QPushButton::clicked, this, [this] { m_ultimo->backspace(); });
+    const int sotto = int(righe.size());
+    griglia->addWidget(cancella, sotto, 0, 1, 2);
+    griglia->addWidget(spazio, sotto, 2, 1, 6);
+    griglia->addWidget(indietro, sotto, 8, 1, 2);
 }
 
 } // namespace mdr

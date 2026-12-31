@@ -129,9 +129,14 @@ TotaliChiusura totaliDaGiornalieri(const RispostaCustom& r);
 // Corrispondenze con la programmazione del registratore, fatta dal rivenditore.
 // paymentType: il numero della riga nella tabella "(520) Modalità pagamento" del registratore
 // (K3-F del negozio: 1 contanti, 3 carta, 5 buono pasto, 6 sospeso, 8 digitale); 0 è rifiutato.
+constexpr int kModiBarcode = 3;
+
 struct ConfigurazioneCustom {
     QMap<TipoPagamento, int> pagamenti;   // tipo -> paymentType (1-30)
     QMap<QString, int> aliquote;          // "2200", "1000", "N2"... -> idVat; vuota = IVA dal reparto
+    // Codice a barre in fondo allo scontrino: 0 = no, 1-kModiBarcode = come scriverlo (gli esempi in
+    // giro non sono d'accordo: quale capisce il registratore lo dice provaBarcode, non fiscale).
+    int barcode = 0;
 
     static ConfigurazioneCustom predefinita();
     // Testi delle impostazioni: "contanti=1;carta=3" e "2200=1;1000=2;N4=5".
@@ -162,6 +167,8 @@ QStringList righeSimulazione(const Carrello& carrello, const ConfigurazioneCusto
 QByteArray xmlScontrinoSimulato(const Carrello& carrello, const ConfigurazioneCustom& conf, const QDateTime& quando);
 // Documento NON fiscale di poche righe per "Prova stampa" (Impostazioni > Registratore).
 QByteArray xmlProvaStampa(const QDateTime& quando);
+// Documento NON fiscale con un codice a barre scritto in quel modo.
+QByteArray xmlProvaBarcode(int modo, const QString& codice);
 
 // Richieste XML (pubbliche per i test).
 QByteArray xmlScontrino(const Carrello& carrello, const ConfigurazioneCustom& conf);
@@ -211,6 +218,10 @@ public:
     // Prova di stampa con un documento NON fiscale (Impostazioni > Registratore). Senza risposta,
     // controlla se il registratore risponde almeno alle letture, per dire dove sta il problema.
     EsitoFiscale provaStampa(int attesaMs = 30000);
+    // Codice a barre in un documento NON fiscale: ok = il registratore ha accettato il comando (che
+    // sia uscito davvero lo vede chi guarda la carta).
+    EsitoFiscale provaBarcode(int modo);
+    int modoBarcode() const { return m_conf.barcode; }   // 0 anche se il registratore l'ha rifiutato
 
     // Risposta di uno scontrino persa e registratore che non risponde subito alla domanda "qual è
     // l'ultimo documento?": si richiede ancora, con questa pausa tra un tentativo e l'altro
@@ -258,6 +269,9 @@ private:
         Money totale;
     };
     std::optional<Incerto> m_incerto;
+    // Ultimo documento() finito con un rifiuto: codice d'errore (0 = nessun rifiuto) e numero di prima
+    int m_rifiuto = 0;
+    int m_numeroPrima = 0;
 };
 
 } // namespace mdr

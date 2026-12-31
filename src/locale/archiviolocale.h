@@ -44,7 +44,7 @@ struct OperazioneInCoda {
     QString ultimoErrore;
 };
 
-// Operatore della cassa (copia di v_operatori_cassa): si identifica con nome e PIN anche offline.
+// Operatore della cassa (copia di v_operatori_cassa): si identifica toccando il nome, anche offline.
 struct OperatoreCassa {
     QUuid id;
     QString codice;
@@ -137,6 +137,11 @@ public:
     bool registraAnnullo(const QUuid& venditaId, const QUuid& operatore = {}, int azzeramento = 0);
     QList<VenditaLocale> vendite(const QDate& giorno) const;   // giorno locale, dalla più recente
     std::optional<VenditaLocale> vendita(const QUuid& id) const;
+    // Da uno scontrino in mano, di qualsiasi giorno: codice a barre in fondo, oppure numero 0042-0008.
+    QList<VenditaLocale> venditeDaCodice(const QString& codiceBarre) const;
+    QList<VenditaLocale> venditeDaNumero(int azzeramento, int numero) const;
+    // Scontrini di vendita con quell'articolo, dal più recente: per ritrovare quello di un reso dal prodotto
+    QList<VenditaLocale> venditeConArticolo(const QUuid& articolo, int quante = 100) const;
     QList<VenditaLocale> resiDi(const QUuid& venditaId) const;
     QList<VenditaLocale> venditeAzzeramento(const QString& matricolaRt, int azzeramento) const;
     // Vendite di chiusure precedenti annullate in questo azzeramento.
@@ -168,7 +173,7 @@ public:
 private:
     bool esegui(const QString& sql);
     bool accoda(const QUuid& id, const QString& rpc, const QJsonObject& corpo);
-    QList<VenditaLocale> leggiVendite(const QString& where, const QVariantList& valori) const;
+    QList<VenditaLocale> leggiVendite(const QString& where, const QVariantList& valori, int quante = -1) const;
     QSqlDatabase db() const;
 
     QString m_connessione;

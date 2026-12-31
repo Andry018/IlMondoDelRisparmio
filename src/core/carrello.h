@@ -64,7 +64,18 @@ public:
     void aggiungiPagamento(const Pagamento& p) { m_pagamenti.append(p); }
     const QList<Pagamento>& pagamenti() const { return m_pagamenti; }
     Money pagato() const;
-    Money residuo() const { return totale() - pagato(); }   // > 0: manca; < 0: resto
+    Money residuo() const { return totale() - pagato() - m_credito; }   // > 0: manca; < 0: resto
+
+    // Cambio merce: valore della merce resa, da scalare da questo scontrino.
+    void impostaCredito(Money credito) { m_credito = credito; }
+    Money credito() const { return m_credito; }
+    // Lo stesso scontrino da emettere: il reso esce prima, rimborsato in contanti, e quei contanti
+    // pagano questo (così registratore, server e cassetto tornano: nel cassetto resta la differenza).
+    Carrello conCreditoIncassato() const;
+
+    // Codice a barre da stampare in fondo (barcode.h, codiceScontrino); vuoto = niente
+    void impostaCodiceBarre(const QString& codice) { m_codiceBarre = codice; }
+    const QString& codiceBarre() const { return m_codiceBarre; }
 
     // Codice fiscale (o partita IVA) del cliente da stampare sul documento commerciale, già
     // normalizzato e controllato (codicefiscale.h); vuoto se il cliente non lo chiede.
@@ -84,6 +95,8 @@ private:
     QList<Pagamento> m_pagamenti;
     QString m_codiceFiscale;
     QString m_codiceLotteria;
+    Money m_credito;
+    QString m_codiceBarre;
 };
 
 } // namespace mdr

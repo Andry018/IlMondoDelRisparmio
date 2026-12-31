@@ -1,5 +1,6 @@
 #include "operazionicassa.h"
 
+#include "core/barcode.h"
 #include "payloadvendita.h"
 
 #include <QDir>
@@ -53,12 +54,13 @@ void OperazioniCassa::salvaStato(const EsitoFiscale& e)
     m_archivio.salvaStatoRt(m_rt.matricola(), e.numeroAzzeramento, e.numeroDocumento);
 }
 
-EsitoOperazione OperazioniCassa::registra(const Carrello& carrello, const EsitoFiscale& fiscale, const QUuid& origine)
+EsitoOperazione OperazioniCassa::registra(const Carrello& carrello, const EsitoFiscale& fiscale, const QUuid& origine,
+                                         const QUuid& id)
 {
     EsitoOperazione esito;
     esito.ok = true;
     esito.fiscale = fiscale;
-    esito.id = QUuid::createUuid();
+    esito.id = id;
     esito.payload = payloadRegistraVendita(carrello, esito.id, m_terminaleId, m_rt.matricola(), fiscale, origine,
                                            m_operatore);
     salvaStato(fiscale);
@@ -163,16 +165,22 @@ EsitoRecupero OperazioniCassa::recuperaNonSalvate()
     return esito;
 }
 
-EsitoOperazione OperazioniCassa::vendi(const Carrello& carrello)
+EsitoOperazione OperazioniCassa::vendi(const Carrello& scontrino)
 {
+    Carrello carrello = scontrino.conCreditoIncassato();
     if (carrello.vuoto())
         return {false, QStringLiteral("Scontrino vuoto")};
     if (carrello.residuo() > Money())
         return {false, QStringLiteral("Pagamento insufficiente")};
 
+    if (!m_tentativo || m_tentativo->totale != carrello.totale())
+        m_tentativo = Tentativo{QUuid::createUuid(), carrello.totale()};
+    const QUuid id = m_tentativo->id;
+    carrello.impostaCodiceBarre(codiceScontrino(id));
     const auto fiscale = m_rt.emettiDocumentoCommerciale(carrello);
     if (!fiscale.ok)
         return {false, fiscale.errore};
+    m_tentativo.reset();
     if (m_rt.modalitaProva()) {
         // Documento non fiscale di prova: nessuna vendita nell'archivio, nella coda verso il server
         // o nel magazzino. Il registratore in servizio non ha emesso niente di fiscale.
@@ -182,7 +190,7 @@ EsitoOperazione OperazioniCassa::vendi(const Carrello& carrello)
         esito.fiscale = fiscale;
         return esito;
     }
-    return registra(carrello, fiscale, {});
+    return registra(carrello, fiscale, {}, id);
 }
 
 EsitoOperazione OperazioniCassa::annulla(const QUuid& venditaId)

@@ -11,6 +11,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QSet>
 #if QT_CONFIG(ssl)
 #include <QSslError>
 #endif
@@ -169,6 +170,32 @@ void scriviPagamento(ScrittoreXml& xml, TipoPagamento tipo, Money importo, const
                 {{QStringLiteral("description"), testoStampabile(nomePagamento(tipo).toUpper(), kDescrizione)},
                  {QStringLiteral("payment"), QString::number(importo.cents())},
                  {QStringLiteral("paymentType"), QString::number(conf.pagamenti.value(tipo, 1))}});
+}
+
+// Codice a barre EAN-13. Modi in ordine di probabilità, da confermare sul registratore vero.
+void scriviBarcode(ScrittoreXml& xml, int modo, const QString& codice)
+{
+    Attributi a;
+    if (modo == 1)
+        a = {{QStringLiteral("hRIPosition"), QStringLiteral("1")}, {QStringLiteral("codeType"), QStringLiteral("3")},
+             {QStringLiteral("barCodeHeight"), QStringLiteral("9")}};
+    else if (modo == 2)
+        a = {{QStringLiteral("position"), QStringLiteral("901")}, {QStringLiteral("width"), QStringLiteral("2")},
+             {QStringLiteral("height"), QStringLiteral("66")}, {QStringLiteral("hRIPosition"), QStringLiteral("2")},
+             {QStringLiteral("hRIFont"), QStringLiteral("A")}, {QStringLiteral("codeType"), QStringLiteral("EAN13")}};
+    else
+        a = {{QStringLiteral("hRIPosition"), QStringLiteral("1")}, {QStringLiteral("codeType"), QStringLiteral("2")},
+             {QStringLiteral("barCodeHeight"), QStringLiteral("9")}};
+    a << qMakePair(QStringLiteral("code"), codice);
+    xml.comando(QStringLiteral("printBarCode"), a);
+}
+
+// Rifiuti che non dipendono da cosa c'è scritto nello scontrino (carta, Z da fare, occupato...):
+// rifarlo senza codice a barre non servirebbe.
+bool rifiutoDelRegistratore(int stato)
+{
+    static const QSet<int> altri{9, 10, 16, 18, 21, 30, 33, 37, 47, 48, 54, 57, 61, 64, 67, 70, 73, 75, 76, 82, 84};
+    return altri.contains(stato);
 }
 
 Attributi riferimento(const RiferimentoDocumento& rif, const QString& matricolaPropria, bool soloVerifica)
@@ -717,6 +744,8 @@ QByteArray xmlScontrino(const Carrello& carrello, const ConfigurazioneCustom& co
         scriviPagamento(xml, TipoPagamento::Contanti, carrello.totale(), conf);
     for (const auto& p : carrello.pagamenti())
         scriviPagamento(xml, p.tipo, p.importo, conf);
+    if (conf.barcode > 0 && !carrello.codiceBarre().isEmpty())
+        scriviBarcode(xml, conf.barcode, carrello.codiceBarre());
     // Chiusura con taglio (manuale Web Services pag. 49): con endFiscalReceipt la K3-F si ferma
     // dopo importo e IVA, senza stampare la fine del documento né tagliare (provato il 24/12/2026)
     xml.comando(QStringLiteral("endFiscalReceiptCut"));
@@ -1046,6 +1075,18 @@ QByteArray xmlProvaStampa(const QDateTime& quando)
     return xml.fine();
 }
 
+QByteArray xmlProvaBarcode(int modo, const QString& codice)
+{
+    ScrittoreXml xml(QStringLiteral("printerNotFiscal"));
+    xml.comando(QStringLiteral("beginNotFiscal"));
+    xml.comando(QStringLiteral("printNormal"),
+                {{QStringLiteral("font"), QStringLiteral("3")},
+                 {QStringLiteral("data"), QStringLiteral("PROVA CODICE A BARRE %1 - NON FISCALE").arg(modo)}});
+    scriviBarcode(xml, modo, codice);
+    xml.comando(QStringLiteral("endNotFiscal"));
+    return xml.fine();
+}
+
 // --- Driver ------------------------------------------------------------------------------------
 
 StampanteCustomXml::StampanteCustomXml(std::unique_ptr<TrasportoRt> trasporto, ConfigurazioneCustom conf,
@@ -1191,6 +1232,7 @@ EsitoFiscale StampanteCustomXml::esitoDaRisposta(const RispostaCustom& r)
 
 EsitoFiscale StampanteCustomXml::documento(const QByteArray& xml, std::optional<Money> totaleAtteso)
 {
+    m_rifiuto = 0;
     if (m_matricola.isEmpty() || m_azzeramento == 0) {
         QString errore;
         if (!leggiInformazioni(&errore))
@@ -1225,6 +1267,7 @@ EsitoFiscale StampanteCustomXml::documento(const QByteArray& xml, std::optional<
             return uscito(prima->numero);
     }
 
+    m_numeroPrima = prima ? prima->numero : 0;
     auto s = invia(xml, kAttesaDocumento);
     if (chiudiRimasto(s)) {
         if (totaleAtteso) {
@@ -1236,6 +1279,7 @@ EsitoFiscale StampanteCustomXml::documento(const QByteArray& xml, std::optional<
             }
             if (giaUscito())
                 return uscito(prima->numero);
+            m_numeroPrima = prima->numero;
         }
         s = invia(xml, kAttesaDocumento);
     }
@@ -1296,6 +1340,7 @@ EsitoFiscale StampanteCustomXml::documento(const QByteArray& xml, std::optional<
         return e;
     }
 
+    m_rifiuto = s.risposta.stato != 0 ? s.risposta.stato : -1;
     // Rifiutato a metà: il documento resta aperto sul registratore e va chiuso.
     if (s.risposta.stato != 21 && s.risposta.stato != 48 && s.risposta.stato != 75 && s.risposta.stato != 76)
         invia(xmlComando(QStringLiteral("resetPrinter")), kAttesaComando);
@@ -1355,7 +1400,24 @@ EsitoFiscale StampanteCustomXml::emettiDocumentoCommerciale(const Carrello& carr
         return simulazione(carrello);
     if (const auto errore = controllaRighe(carrello, m_conf); !errore.isEmpty())
         return {false, errore};
-    return documento(xmlScontrino(carrello, m_conf), carrello.totale());
+    auto e = documento(xmlScontrino(carrello, m_conf), carrello.totale());
+    if (e.ok || m_rifiuto == 0 || rifiutoDelRegistratore(m_rifiuto) || m_conf.barcode == 0 || carrello.codiceBarre().isEmpty())
+        return e;
+    // Forse non gli va bene il codice a barre: la vendita non si ferma per quello, si rifà senza.
+    // Il documento rifiutato può essere uscito alla chiusura: documento() lo riconosce da m_incerto
+    // (numero nuovo e stesso totale) e non ne stampa un secondo.
+    const QString primo = e.errore;
+    const int modo = std::exchange(m_conf.barcode, 0);
+    m_incerto = Incerto{m_numeroPrima, carrello.totale()};
+    e = documento(xmlScontrino(carrello, m_conf), carrello.totale());
+    if (!e.ok) {
+        m_conf.barcode = modo;   // non era il codice a barre
+        return e;
+    }
+    annota(QStringLiteral("codice a barre rifiutato (modo %1): %2").arg(modo).arg(primo));
+    e.avvisi << QStringLiteral("Il registratore non ha accettato il codice a barre in fondo allo scontrino: fino al riavvio "
+                               "della cassa gli scontrini escono senza. Rifare «Prova barcode» in Impostazioni > Registratore.");
+    return e;
 }
 
 void StampanteCustomXml::annota(const QString& testo)
@@ -1528,6 +1590,19 @@ EsitoFiscale StampanteCustomXml::provaStampa(int attesaMs)
                        "solo dalla porta seriale (es. SystemApp): mettere MODO FPU su "
                        "\"Automatico\" perché stampi anche dalla rete.")
                        .arg(attesaMs / 1000)};
+}
+
+EsitoFiscale StampanteCustomXml::provaBarcode(int modo)
+{
+    annota(QStringLiteral("PROVA CODICE A BARRE %1 (non fiscale)").arg(modo));
+    const auto s = inviaApertura(xmlProvaBarcode(modo, QStringLiteral("9912345678909")), kAttesaDocumento);
+    if (s.ok)
+        return {true};
+    if (!s.esitoIgnoto && !rifiutoDelRegistratore(s.risposta.stato))
+        invia(xmlComando(QStringLiteral("resetPrinter")), kAttesaComando);
+    EsitoFiscale e{false, s.errore};
+    e.incerto = s.esitoIgnoto || rifiutoDelRegistratore(s.risposta.stato);   // inutile provare gli altri modi
+    return e;
 }
 
 EsitoFiscale StampanteCustomXml::aperturaCassetto()

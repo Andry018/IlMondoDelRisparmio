@@ -7,6 +7,7 @@
 #include <QButtonGroup>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -28,7 +29,7 @@ PaginaAccesso::PaginaAccesso(const QStringList& nomi, const QString& ultimo, QWi
     auto* riquadro = new QFrame(this);
     m_riquadro = riquadro;
     riquadro->setObjectName("riquadro_accesso");
-    riquadro->setFixedWidth(760);
+    riquadro->setFixedWidth(680);
     riquadro->setStyleSheet(QStringLiteral("#riquadro_accesso { background: %1; border: 1px solid %2; border-radius: 10px; }")
                                 .arg(colori.superficie.name(), colori.bordo.name()));
     auto* l = new QVBoxLayout(riquadro);
@@ -43,20 +44,21 @@ PaginaAccesso::PaginaAccesso(const QStringList& nomi, const QString& ultimo, QWi
     m_passi = new QStackedWidget(riquadro);
     l->addWidget(m_passi, 1);
 
-    // Primo passo: chi sei (a sinistra) e PIN (a destra)
-    m_passoPin = new QWidget(m_passi);
-    auto* colonne = new QHBoxLayout(m_passoPin);
+    // Primo passo: toccare il proprio nome (a sinistra); l'anno, se ce n'è più di uno, a destra
+    m_passoChi = new QWidget(m_passi);
+    auto* colonne = new QHBoxLayout(m_passoChi);
     colonne->setContentsMargins(0, 0, 0, 0);
     colonne->setSpacing(24);
     auto* sinistra = new QVBoxLayout;
-    auto* chi = new QLabel(QStringLiteral("Chi sei?"), m_passoPin);
-    chi->setFont(fontGrande(font(), 14, true));
-    sinistra->addWidget(chi);
-    auto* elenco = new QWidget(m_passoPin);
+    m_chi = new QLabel(m_passoChi);
+    m_chi->setObjectName("accesso_chi");
+    m_chi->setFont(fontGrande(font(), 16, true));
+    sinistra->addWidget(m_chi);
+    auto* elenco = new QWidget(m_passoChi);
     m_elenco = new QVBoxLayout(elenco);
     m_elenco->setContentsMargins(0, 0, 0, 0);
-    m_elenco->setSpacing(6);
-    auto* scorri = new QScrollArea(m_passoPin);
+    m_elenco->setSpacing(10);
+    auto* scorri = new QScrollArea(m_passoChi);
     scorri->setWidgetResizable(true);
     scorri->setFrameShape(QFrame::NoFrame);
     scorri->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -66,7 +68,7 @@ PaginaAccesso::PaginaAccesso(const QStringList& nomi, const QString& ultimo, QWi
     scorri->viewport()->setAutoFillBackground(false);
     QScroller::grabGesture(scorri->viewport(), QScroller::TouchGesture);
     sinistra->addWidget(scorri, 1);
-    auto* altro = new QPushButton(QStringLiteral("Altro nome…"), m_passoPin);
+    auto* altro = new QPushButton(QStringLiteral("Altro nome…"), m_passoChi);
     altro->setObjectName("accesso_altro_nome");
     altro->setFocusPolicy(Qt::NoFocus);
     altro->setAutoDefault(false);
@@ -75,34 +77,8 @@ PaginaAccesso::PaginaAccesso(const QStringList& nomi, const QString& ultimo, QWi
     colonne->addLayout(sinistra, 1);
     m_tastiNomi = new QButtonGroup(this);
 
-    auto* destra = new QVBoxLayout;
-    destra->setSpacing(8);
-    m_chi = new QLabel(m_passoPin);
-    m_chi->setObjectName("accesso_chi");
-    m_chi->setTextFormat(Qt::PlainText);
-    m_chi->setFont(fontGrande(font(), 14, true));
-    destra->addWidget(m_chi);
-    m_pin = new QLineEdit(m_passoPin);
-    m_pin->setObjectName("accesso_pin");
-    m_pin->setEchoMode(QLineEdit::Password);
-    m_pin->setMaxLength(8);
-    m_pin->setInputMethodHints(Qt::ImhDigitsOnly);
-    m_pin->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]{0,8}")), m_pin));
-    m_pin->setPlaceholderText(QStringLiteral("PIN"));
-    m_pin->setMinimumHeight(48);
-    m_pin->setFont(fontGrande(font(), 18));
-    destra->addWidget(m_pin);
-    destra->addWidget(new Tastierino({m_pin}, m_passoPin, 54), 1);
-    m_entra = new QPushButton(QStringLiteral("Entra"), m_passoPin);
-    m_entra->setObjectName("accesso_entra");
-    m_entra->setDefault(true);
-    m_entra->setMinimumHeight(52);
-    m_entra->setFont(fontGrande(font(), 14, true));
-    destra->addWidget(m_entra);
-    colonne->addLayout(destra, 1);
-
-    // Terza colonna: l'anno da guardare
-    m_colonnaAnni = new QWidget(m_passoPin);
+    // Seconda colonna: l'anno da guardare
+    m_colonnaAnni = new QWidget(m_passoChi);
     m_colonnaAnni->setObjectName("accesso_anni");
     m_colonnaAnni->setFixedWidth(150);
     auto* anni = new QVBoxLayout(m_colonnaAnni);
@@ -131,7 +107,7 @@ PaginaAccesso::PaginaAccesso(const QStringList& nomi, const QString& ultimo, QWi
     colonne->addWidget(m_colonnaAnni);
     m_tastiAnni = new QButtonGroup(this);
     m_colonnaAnni->hide();
-    m_passi->addWidget(m_passoPin);
+    m_passi->addWidget(m_passoChi);
 
     // Un nome che questo PC non conosce ancora
     m_passoNome = new QWidget(m_passi);
@@ -151,7 +127,7 @@ PaginaAccesso::PaginaAccesso(const QStringList& nomi, const QString& ultimo, QWi
     auto* sotto = new QHBoxLayout;
     m_tornaElenco = new QPushButton(QStringLiteral("Indietro"), m_passoNome);
     m_tornaElenco->setObjectName("accesso_indietro");
-    m_avanti = new QPushButton(QStringLiteral("Avanti"), m_passoNome);
+    m_avanti = new QPushButton(QStringLiteral("Entra"), m_passoNome);
     m_avanti->setObjectName("accesso_avanti");
     for (auto* b : {m_tornaElenco, m_avanti}) {
         b->setMinimumHeight(52);
@@ -176,12 +152,6 @@ PaginaAccesso::PaginaAccesso(const QStringList& nomi, const QString& ultimo, QWi
     }
     m_esito->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(colori.pericolo.name()));
 
-    auto* dimenticato = nota(QStringLiteral("PIN dimenticato? Lo cambia un amministratore nella scheda Operatori, oppure "
-                                            "sul PC del server: menu Start, «PIN della gestione»."),
-                             riquadro);
-    dimenticato->setAlignment(Qt::AlignCenter);
-    l->addWidget(dimenticato);
-
     auto* impostazioni = new QPushButton(QStringLiteral("Impostazioni del server…"), this);
     impostazioni->setObjectName("accesso_impostazioni");
     impostazioni->setAutoDefault(false);
@@ -201,7 +171,6 @@ PaginaAccesso::PaginaAccesso(const QStringList& nomi, const QString& ultimo, QWi
         segnaNome();
         aggiornaTasto();
     });
-    connect(m_pin, &QLineEdit::textChanged, this, &PaginaAccesso::aggiornaTasto);
     connect(m_nome, &QLineEdit::returnPressed, this, &PaginaAccesso::nomeScritto);
     connect(m_avanti, &QPushButton::clicked, this, &PaginaAccesso::nomeScritto);
     connect(altro, &QPushButton::clicked, this, &PaginaAccesso::scriviNome);
@@ -209,8 +178,6 @@ PaginaAccesso::PaginaAccesso(const QStringList& nomi, const QString& ultimo, QWi
         m_nome->setText(m_nomi.value(0));
         prepara();
     });
-    connect(m_pin, &QLineEdit::returnPressed, this, &PaginaAccesso::entra);
-    connect(m_entra, &QPushButton::clicked, this, &PaginaAccesso::entra);
     connect(impostazioni, &QPushButton::clicked, this, &PaginaAccesso::impostazioniRichieste);
     impostaNomi(nomi, ultimo);
     prepara();
@@ -236,25 +203,24 @@ void PaginaAccesso::mostraNomi(const QStringList& nomi, const QString& scelto)
         auto* b = new QPushButton(QString(m_nomi[i]).replace(QLatin1Char('&'), QStringLiteral("&&")), m_elenco->parentWidget());
         b->setObjectName("accesso_persona");
         b->setCheckable(true);
-        b->setFocusPolicy(Qt::NoFocus);   // la tastiera scrive sempre il PIN
+        b->setFocusPolicy(Qt::NoFocus);
         b->setAutoDefault(false);
-        b->setMinimumHeight(54);
-        b->setFont(fontGrande(font(), 14, true));
-        b->setStyleSheet(QStringLiteral("QPushButton { text-align: left; padding: 6px 14px; }"
+        b->setMinimumHeight(68);
+        b->setFont(fontGrande(font(), 17, true));
+        b->setStyleSheet(QStringLiteral("QPushButton { text-align: left; padding: 6px 18px; }"
                                         "QPushButton:checked { background: #1565c0; color: white; }"));
         m_tastiNomi->addButton(b, i);
         m_elenco->addWidget(b);
         connect(b, &QPushButton::clicked, this, [this, nome = m_nomi[i]] {
             m_nome->setText(nome);
-            m_pin->clear();
-            m_esito->hide();
-            m_pin->setFocus();
+            entra();
         });
     }
     m_elenco->addStretch();
     m_tornaElenco->setVisible(!m_nomi.isEmpty());
     m_nome->setText(scelto);
     segnaNome();
+    aggiornaTasto();
 }
 
 void PaginaAccesso::impostaAnni(const QList<int>& anni)
@@ -273,22 +239,19 @@ void PaginaAccesso::impostaAnni(const QList<int>& anni)
         auto* b = new QPushButton(QString::number(a), m_elencoAnni->parentWidget());
         b->setObjectName(QStringLiteral("accesso_anno_%1").arg(a));
         b->setCheckable(true);
-        b->setFocusPolicy(Qt::NoFocus);   // la tastiera scrive sempre il PIN
+        b->setFocusPolicy(Qt::NoFocus);
         b->setAutoDefault(false);
         b->setMinimumHeight(42);
         b->setFont(fontGrande(font(), 14, true));
         b->setStyleSheet(QStringLiteral("QPushButton:checked { background: #1565c0; color: white; }"));
         m_tastiAnni->addButton(b, a);
         m_elencoAnni->addWidget(b);
-        connect(b, &QPushButton::clicked, this, [this, a] {
-            scegliAnno(a);
-            m_pin->setFocus();
-        });
+        connect(b, &QPushButton::clicked, this, [this, a] { scegliAnno(a); });
     }
     m_elencoAnni->addStretch();
     const bool scelta = anni.size() > 1;
     m_colonnaAnni->setVisible(scelta);
-    m_riquadro->setFixedWidth(scelta ? 930 : 760);   // sta sullo schermo della cassa (1024)
+    m_riquadro->setFixedWidth(scelta ? 880 : 680);   // sta sullo schermo della cassa (1024)
     scegliAnno(anni.value(0));
 }
 
@@ -308,7 +271,6 @@ void PaginaAccesso::scegliAnno(int anno)
 void PaginaAccesso::segnaNome()
 {
     const QString nome = m_nome->text().trimmed();
-    m_chi->setText(nome.isEmpty() ? QStringLiteral("Tocca il tuo nome") : nome);
     m_tastiNomi->setExclusive(false);
     for (auto* b : m_tastiNomi->buttons())
         b->setChecked(!nome.isEmpty() && m_nomi.value(m_tastiNomi->id(b)).compare(nome, Qt::CaseInsensitive) == 0);
@@ -318,7 +280,6 @@ void PaginaAccesso::segnaNome()
 void PaginaAccesso::scriviNome()
 {
     m_nome->clear();
-    m_pin->clear();
     m_esito->hide();
     m_passi->setCurrentWidget(m_passoNome);
     m_nome->setFocus();
@@ -329,19 +290,20 @@ void PaginaAccesso::nomeScritto()
     const QString nome = m_nome->text().simplified();
     if (nome.isEmpty())
         return;
-    // Compare fra i tasti: se il PIN è sbagliato si riprova senza riscriverlo
-    mostraNomi(m_noti.contains(nome, Qt::CaseInsensitive) ? m_noti : m_noti + QStringList{nome}, nome);
-    prepara();
+    m_nome->setText(nome);
+    entra();
 }
 
 void PaginaAccesso::prepara()
 {
     m_inCorso = false;
-    m_pin->clear();
     m_esito->hide();
-    const bool scrivere = m_nomi.isEmpty() && m_nome->text().trimmed().isEmpty();
-    m_passi->setCurrentWidget(scrivere ? m_passoNome : m_passoPin);
-    (scrivere ? m_nome : m_pin)->setFocus();
+    const bool scrivere = m_nomi.isEmpty();
+    m_passi->setCurrentWidget(scrivere ? m_passoNome : m_passoChi);
+    if (scrivere)
+        m_nome->setFocus();
+    else
+        setFocus();   // Invio: keyPressEvent
     aggiornaTasto();
 }
 
@@ -366,20 +328,31 @@ void PaginaAccesso::mostraErrore(const QString& testo)
 
 void PaginaAccesso::entra()
 {
-    if (!m_entra->isEnabled())
+    const QString nome = m_nome->text().simplified();
+    if (m_inCorso || m_inAvvio || nome.isEmpty())
         return;
     m_inCorso = true;
     m_esito->hide();
     aggiornaTasto();
-    emit accessoRichiesto(m_nome->text().trimmed(), m_pin->text());
+    emit accessoRichiesto(nome);
+}
+
+void PaginaAccesso::keyPressEvent(QKeyEvent* evento)
+{
+    if ((evento->key() == Qt::Key_Return || evento->key() == Qt::Key_Enter) && m_passi->currentWidget() == m_passoChi)
+        entra();
+    else
+        QWidget::keyPressEvent(evento);
 }
 
 void PaginaAccesso::aggiornaTasto()
 {
-    const bool nome = !m_nome->text().trimmed().isEmpty();
-    m_avanti->setEnabled(nome);
-    m_entra->setText(m_inCorso ? QStringLiteral("Accesso in corso…") : QStringLiteral("Entra"));
-    m_entra->setEnabled(!m_inCorso && !m_inAvvio && nome && m_pin->text().size() >= 4);
+    const bool pronto = !m_inCorso && !m_inAvvio;
+    m_chi->setText(m_inCorso ? QStringLiteral("Accesso in corso…") : QStringLiteral("Tocca il tuo nome"));
+    m_avanti->setText(m_inCorso ? QStringLiteral("Accesso in corso…") : QStringLiteral("Entra"));
+    m_avanti->setEnabled(pronto && !m_nome->text().trimmed().isEmpty());
+    for (auto* b : m_tastiNomi->buttons())
+        b->setEnabled(pronto);
 }
 
 } // namespace mdr

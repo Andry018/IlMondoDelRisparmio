@@ -1,3 +1,4 @@
+#include "core/barcode.h"
 #include "dialogocontanti.h"
 #include "dialogocassa.h"
 #include "dialogofattura.h"
@@ -8,12 +9,15 @@
 #include "fiscal/simulatore.h"
 #include "locale/payloadvendita.h"
 #include "aspettocassa.h"
+#include "editorlinguette.h"
 #include "modificaschermata.h"
 
 #include <QCheckBox>
 #include "pannellocontanti.h"
 #include "personalizzacassa.h"
 #include "primainstallazione.h"
+#include "vistaimpostazioni.h"
+#include "schermo.h"
 #include "schermocliente.h"
 #include "vistaaspetto.h"
 #include "schermatalinguette.h"
@@ -23,6 +27,7 @@
 
 #include <QBoxLayout>
 #include <QComboBox>
+#include <QDateEdit>
 #include <QKeyEvent>
 #include <QShortcut>
 #include <QDialogButtonBox>
@@ -385,12 +390,16 @@ private slots:
         foto("scontrino");
 
         // Ogni linguetta apre la sua pagina
-        for (const QString k : {"contanti", "reparti", "scontrino", "cassa", "fattura", "sistema", "pagamenti"}) {
+        for (const QString k : {"reparti", "scontrino", "cassa", "fattura", "sistema", "pagamenti"}) {
             clic("linguetta_" + k);
             QCOMPARE(l->pagina(), k);
             foto("pagina_" + k);
         }
         QVERIFY(!cassa()->findChild<QWidget*>("giornale")->isVisible());
+        // Tolti: la pagina «Contanti e resto» e il tasto Operatore accanto al tastierino (resta in Cassa)
+        QVERIFY(!cassa()->findChild<QWidget*>("linguetta_contanti") && !cassa()->findChild<QWidget*>("l_operatore"));
+        QVERIFY(cassa()->findChild<QWidget*>("l_operatore_cassa"));
+        QVERIFY(!cassa()->pannello(Pannello::Contanti)->isVisible());
 
         // Acconto con 5 euro, poi il resto con 100: resto in grande e scontrino emesso in vista
         clic("l_banconota_500");
@@ -429,10 +438,6 @@ private slots:
         clic("l_contanti");
         QVERIFY(cassa()->carrello().vuoto());
         QCOMPARE(testo("riquadro_titolo"), QStringLiteral("RESTO"));
-        // Pagina Contanti: incassa quanto toccato, o l'esatto
-        cassa()->leggi("1001");
-        clic("contanti_incassa");
-        QVERIFY(cassa()->carrello().vuoto());
         // La personalizzazione a trascinamento è solo della schermata a colonne
         m_finestra->personalizza();
         QVERIFY(!cassa()->inModifica());
@@ -1366,6 +1371,72 @@ private slots:
         AspettoCassa{}.salva(m_dir.filePath("mdr-cassa.ini"));   // le altre prove partono dal chiaro
     }
 
+    // Aspetto a pagine, con scritte e tasti grandi, dentro lo schermo del POS
+    void aspetto_in_grande()
+    {
+        auto* esterne = m_finestra->findChild<QTabWidget*>();
+        auto* vista = m_finestra->aspetto();
+        esterne->setCurrentWidget(vista);
+        m_finestra->resize(1024, 768);
+        QTest::qWait(20);
+        auto* pagine = vista->findChild<QTabWidget*>("aspetto_pagine");
+        QCOMPARE(pagine->count(), 4);
+        // Lo stile vale appena toccato, e resta acceso un tasto solo
+        auto* tema = vista->findChild<QComboBox*>("aspetto_tema");
+        const int scuro = tema->findData(int(AspettoCassa::Tema::Scuro));
+        auto* tasto = vista->findChild<QPushButton*>(QStringLiteral("aspetto_stile_%1").arg(scuro));
+        QVERIFY(tasto && tasto->height() >= 60);
+        for (int volta = 0; volta < 2; ++volta) {   // la seconda non lo spegne
+            tasto->click();
+            QCOMPARE(temaAttuale(), TemaStile::Scuro);
+            int accesi = 0;
+            for (int i = 0; i < tema->count(); ++i)
+                accesi += vista->findChild<QPushButton*>(QStringLiteral("aspetto_stile_%1").arg(i))->isChecked();
+            QCOMPARE(accesi, 1);
+            QVERIFY(tasto->isChecked());
+        }
+        // Reparti: si spunta toccando la riga o il quadratino, sempre una volta sola
+        pagine->setCurrentIndex(2);
+        QTest::qWait(20);
+        auto* reparti = vista->findChild<QListWidget*>("aspetto_reparti");
+        const QRect riga = reparti->visualItemRect(reparti->item(1));
+        QVERIFY2(riga.height() >= 40, qPrintable(QString::number(riga.height())));
+        for (const QPoint& p : {riga.center(), QPoint(riga.left() + 22, riga.center().y())}) {
+            const auto prima = reparti->item(1)->checkState();
+            QTest::mouseClick(reparti->viewport(), Qt::LeftButton, {}, p);
+            QVERIFY2(reparti->item(1)->checkState() != prima, qPrintable(QStringLiteral("x %1").arg(p.x())));
+        }
+        // Il cambio di stile non deve riportare piccole le scritte, in nessuna schermata
+        QStringList piccole;
+        for (int scheda = 1; scheda < esterne->count(); ++scheda) {
+            esterne->setCurrentIndex(scheda);
+            auto* interne = esterne->widget(scheda)->findChild<QTabWidget*>();
+            for (int i = 0; i < (interne ? interne->count() : 1); ++i) {
+                if (interne)
+                    interne->setCurrentIndex(i);
+                QTest::qWait(10);
+                for (auto* w : esterne->widget(scheda)->findChildren<QWidget*>())
+                    if (w->isVisible() && !w->objectName().startsWith("vendite")   // tabelle disegnate da CellaGrande
+                        && w->fontInfo().pointSize() < 11
+                        && (qobject_cast<QLabel*>(w) || qobject_cast<QPushButton*>(w) || qobject_cast<QComboBox*>(w)
+                            || qobject_cast<QLineEdit*>(w) || qobject_cast<QCheckBox*>(w) || qobject_cast<QTableWidget*>(w)))
+                        piccole << QStringLiteral("%1/%2 %3 %4").arg(scheda).arg(i).arg(w->metaObject()->className(), w->objectName());
+            }
+        }
+        QVERIFY2(piccole.isEmpty(), qPrintable(piccole.join(QStringLiteral(", "))));
+        esterne->setCurrentWidget(vista);
+        const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        for (int i = 0; i < pagine->count(); ++i) {
+            pagine->setCurrentIndex(i);
+            QTest::qWait(50);
+            QCOMPARE(m_finestra->size(), QSize(1024, 768));
+            if (!cartella.isEmpty())
+                m_finestra->grab().save(cartella + QStringLiteral("/aspetto_%1.png").arg(i));
+        }
+        applicaTema(AspettoCassa::Tema::Chiaro);
+        AspettoCassa{}.salva(m_dir.filePath("mdr-cassa.ini"));
+    }
+
     void guida_dei_tasti()
     {
         // Ogni tasto della guida esiste davvero (pulsante o scorciatoia) e ogni tasto dei pulsanti è nella guida
@@ -1484,7 +1555,7 @@ private slots:
 
     void operatore_richiesto_se_configurato()
     {
-        // Operatori arrivati dal server (v_operatori_cassa): da qui si vende solo con nome e PIN.
+        // Operatori arrivati dal server (v_operatori_cassa): da qui si vende solo dopo aver toccato il nome.
         const auto hash = QString::fromLatin1(QCryptographicHash::hash("s3333", QCryptographicHash::Sha256).toHex());
         QVERIFY(m_archivio->applicaOperatoreSync(QJsonObject{
             {"id", "00000000-0000-0000-0000-0000000000a3"}, {"codice", "3"}, {"nome", "Sara"}, {"ruolo", "cassiere"},
@@ -1505,30 +1576,28 @@ private slots:
         QTimer::singleShot(0, this, [] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
             QVERIFY(d);
-            QVERIFY(!d->prova("Ex", "3333"));    // operatore disattivato o eliminato
-            QCOMPARE(d->findChildren<QPushButton*>("nome_operatore").size(), 2);   // non c'è nemmeno chi è senza PIN
-            QVERIFY(!d->prova("Sara", "0000"));
-            QCOMPARE(d->findChild<QLabel*>("errore_operatore")->text(), QStringLiteral("PIN sbagliato"));
+            QVERIFY(!d->scegli("Ex"));    // operatore disattivato o eliminato
+            QCOMPARE(d->findChildren<QPushButton*>("nome_operatore").size(), 3);   // anche chi non ha un PIN
             d->reject();
         });
         cassa()->leggi("1001");
         QVERIFY(cassa()->carrello().vuoto());
-        QVERIFY(testo("messaggio").contains("nome e PIN"));
+        QVERIFY(testo("messaggio").contains("proprio nome"));
 
-        // Si tocca il nome e si scrive il PIN: si vende e lo scontrino porta l'operatore.
+        // Si tocca il nome, senza PIN: si vende e lo scontrino porta l'operatore.
         QTimer::singleShot(0, this, [] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
             QVERIFY(d);
+            QVERIFY(!d->findChild<QLineEdit*>());
             const auto nomi = d->findChildren<QPushButton*>("nome_operatore");
-            auto* entra = d->findChild<QPushButton*>("entra");
-            entra->click();   // nessun nome scelto
-            QVERIFY(d->findChild<QLabel*>("errore_operatore")->text().contains("nome"));
             const auto sara = std::find_if(nomi.cbegin(), nomi.cend(), [](auto* b) { return b->text() == QLatin1String("Sara"); });
             QVERIFY(sara != nomi.cend());
-            (*sara)->click();
-            QTest::keyClicks(d->findChild<QLineEdit*>("pin_operatore"), "3333");
             QVERIFY(d->width() <= 1024 && d->height() <= 720);
-            entra->click();
+            if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+                QTest::qWait(50);
+                d->grab().save(cartella + "/pos_operatore.png");
+            }
+            (*sara)->click();
             QCOMPARE(d->result(), int(QDialog::Accepted));
         });
         cassa()->leggi("1001");
@@ -1630,6 +1699,341 @@ private slots:
         for (int i = 0; i < tabella->rowCount(); ++i)
             visibili += !tabella->isRowHidden(i);
         QCOMPARE(visibili, 1);
+    }
+
+    // Sconto: i numeri si toccano, virgola compresa; l'Invio della tastiera vera applica
+    // Linguette fatte dall'utente: si creano dall'Aspetto coi tasti che si vogliono e vendono dalla cassa
+    void linguette_personali()
+    {
+        const QString cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        const QString file = m_dir.filePath("mdr-cassa.ini");
+        m_finestra->resize(1024, 768);
+        auto* vista = m_finestra->aspetto();
+        auto* editor = vista->findChild<EditorLinguette*>();
+        QVERIFY(editor);
+        m_finestra->findChild<QTabWidget*>()->setCurrentWidget(vista);
+        auto* pagine = vista->findChild<QTabWidget*>("aspetto_pagine");
+        pagine->setCurrentIndex(3);
+        QTest::qWait(30);
+        auto tocca = [](QWidget* w, const QString& nome) {
+            auto* b = w->findChild<QPushButton*>(nome);
+            QVERIFY2(b && b->isEnabled(), qPrintable(nome));
+            b->click();
+        };
+        auto foto = [&](QWidget& w, const QString& nome) {
+            QTest::qWait(40);
+            if (!cartella.isEmpty())
+                w.grab().save(cartella + QStringLiteral("/personali_%1.png").arg(nome));
+        };
+        auto piccola = [](QDialog& d) {
+            QVERIFY2(d.width() <= 1010 && d.height() <= 730, qPrintable(QStringLiteral("%1 %2x%3").arg(d.objectName()).arg(d.width()).arg(d.height())));
+        };
+        foto(*m_finestra, "programma");
+
+        // Nuova linguetta, nome scritto coi tasti dello schermo
+        editor->esegui = [&](QDialog& d) {
+            d.show();
+            foto(d, "nome");
+            piccola(d);
+            for (const char* k : {"lettera_B", "lettera_A", "lettera_R"})
+                tocca(&d, k);
+            tocca(&d, "nome_ok");
+            return d.result();
+        };
+        tocca(editor, "linguette_nuova");
+        const QString chiave = editor->scelta();
+        QCOMPARE(chiave, QStringLiteral("mia_1"));
+        QCOMPARE(editor->pagine().at(2).nome, QStringLiteral("Bar"));
+
+        // Un articolo cercato per nome, uno col lettore, una funzione, un reparto e una banconota
+        auto nuovo = [&](int tipo, const QString& scelta, const QString& colore = {}) {
+            editor->esegui = [&, tipo, scelta, colore](QDialog& d) {
+                d.show();
+                piccola(d);
+                tocca(&d, QStringLiteral("tasto_tipo_%1").arg(tipo));
+                if (tipo == 1) {
+                    auto* cerca = d.findChild<QLineEdit*>("tasto_cerca");
+                    cerca->setText(scelta);
+                    if (!scelta.front().isDigit()) {
+                        auto* trovati = d.findChild<QListWidget*>("tasto_trovati");
+                        foto(d, "articolo");
+                        emit trovati->itemClicked(trovati->item(0));
+                    } else {
+                        QTest::keyClick(cerca, Qt::Key_Return);
+                    }
+                } else {
+                    if (tipo == 0)
+                        foto(d, "funzioni");
+                    tocca(&d, scelta);
+                }
+                if (!colore.isEmpty())
+                    tocca(&d, "tasto_colore_" + colore);
+                foto(d, QStringLiteral("scritta_%1").arg(tipo));
+                piccola(d);
+                tocca(&d, "tasto_ok");
+                return d.result();
+            };
+            tocca(editor, "posto_nuovo");
+        };
+        nuovo(1, "pasta", "viola");
+        nuovo(1, "1001");
+        nuovo(0, "azione_contanti");
+        nuovo(0, "azione_sconto");
+        const int reparto = m_archivio->reparti().first().numero;
+        nuovo(2, QStringLiteral("scegli_reparto_%1").arg(reparto));
+        nuovo(3, "scegli_banconota_50");
+        QCOMPARE(editor->pagine().at(2).tasti.size(), 6);
+        QCOMPARE(editor->pagine().at(2).tasti.first().colore, QStringLiteral("viola"));
+
+        // Sposta il secondo prima, togli lo sconto, linguetta per prima
+        tocca(editor, "posto_1");
+        tocca(editor, "tasto_prima");
+        QCOMPARE(editor->pagine().at(2).tasti.first().valore, QStringLiteral("1001"));
+        tocca(editor, "posto_3");
+        foto(*m_finestra, "modifica");
+        tocca(editor, "tasto_togli");
+        QCOMPARE(editor->pagine().at(2).tasti.size(), 5);
+        tocca(editor, "linguette_su");
+        tocca(editor, "linguette_su");
+        QCOMPARE(editor->pagine().first().chiave, chiave);
+
+        // Salvata subito, senza premere Salva, e uguale rileggendo il file
+        QVERIFY(AspettoCassa::carica(file).pagine == editor->pagine());
+
+        // In cassa
+        m_finestra->findChild<QTabWidget*>()->setCurrentIndex(0);
+        auto* l = cassa()->linguette();
+        QCOMPARE(l->pagina(), chiave);   // la prima si apre da sola
+        QVERIFY(cassa()->findChild<QWidget*>("linguetta_" + chiave)->isVisible());
+        clic("tasto_2");
+        clic(chiave + "_0");
+        QCOMPARE(cassa()->carrello().righe().size(), 1);
+        QCOMPARE(cassa()->carrello().righe().first().quantita, Quantita::pezzi(2));
+        clic("tasto_1");
+        clic("tasto_5");
+        clic("tasto_0");
+        clic(chiave + "_3");   // reparto: 1,50
+        QCOMPARE(cassa()->carrello().righe().size(), 2);
+        foto(*m_finestra, "cassa");
+        clic(chiave + "_4");   // cinquanta euro
+        QVERIFY(cassa()->carrello().vuoto());
+        QCOMPARE(testo("riquadro_titolo"), QStringLiteral("RESTO"));
+
+        // Copia di Pagamenti, poi Pagamenti si può nascondere; senza Contanti da nessuna parte no
+        m_finestra->findChild<QTabWidget*>()->setCurrentWidget(vista);
+        editor->scegliPagina("pagamenti");
+        tocca(editor, "linguette_copia");
+        QCOMPARE(editor->pagine().last().lato, true);
+        const QString copia = editor->scelta();
+        QCOMPARE(copia, QStringLiteral("mia_2"));
+        foto(*m_finestra, "copia");
+        editor->scegliPagina("pagamenti");
+        tocca(editor, "linguetta_si_vede");
+        m_finestra->findChild<QTabWidget*>()->setCurrentIndex(0);
+        QVERIFY(!cassa()->findChild<QWidget*>("linguetta_pagamenti")->isVisible());
+        clic("linguetta_" + copia);
+        QCOMPARE(l->pagina(), copia);
+        foto(*m_finestra, "cassa_copia");
+        m_finestra->findChild<QTabWidget*>()->setCurrentWidget(vista);
+        for (const QString& k : {copia, chiave}) {
+            editor->scegliPagina(k);
+            tocca(editor, "linguetta_si_vede");
+        }
+        QVERIFY(vista->findChild<QLabel*>("linguette_messaggio")->text().contains("Contanti"));
+        QVERIFY(cassa()->findChild<QWidget*>("linguetta_pagamenti")->isVisibleTo(l));   // è tornata da sola
+        editor->scegliPagina("pagamenti");
+        tocca(editor, "linguetta_si_vede");   // l'unica coi contanti: non si nasconde
+        QVERIFY(cassa()->findChild<QWidget*>("linguetta_pagamenti")->isVisibleTo(l));
+        editor->scegliPagina(chiave);
+        tocca(editor, "linguetta_si_vede");
+
+        // Il numero di linguette è limitato: quella di troppo si rifiuta
+        for (int i = 0; i < 8; ++i)
+            editor->nuova(QStringLiteral("Prova %1").arg(i));
+        int alto = 0;
+        for (const auto& p : editor->pagine())
+            alto += p.visibile && !p.lato;
+        QCOMPARE(alto, AspettoCassa::massimoInAlto);
+        m_finestra->findChild<QTabWidget*>()->setCurrentIndex(0);
+        QTest::qWait(30);
+        QCOMPARE(m_finestra->size(), QSize(1024, 768));   // tante linguette non allargano la finestra
+        foto(*m_finestra, "tante");
+        m_finestra->findChild<QTabWidget*>()->setCurrentWidget(vista);
+
+        // Elimina la prima, poi si torna a quelle di partenza
+        editor->esegui = [](QDialog&) { return int(QMessageBox::Yes); };
+        editor->scegliPagina(chiave);
+        tocca(editor, "linguette_elimina");
+        QVERIFY(!cassa()->findChild<QWidget*>("linguetta_" + chiave));
+        tocca(editor, "linguette_iniziali");
+        QVERIFY(editor->pagine() == AspettoCassa::paginePredefinite());
+        QVERIFY(AspettoCassa::carica(file).pagine == AspettoCassa::paginePredefinite());
+    }
+
+    // Una linguetta piena con le scritte molto grandi sta sempre in 1024x768 e coi tasti da dito
+    void linguetta_piena()
+    {
+        const QString cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        m_finestra->resize(1024, 768);
+        const auto originale = cassa()->aspetto();
+        for (const auto testo : {AspettoCassa::Testo::Normale, AspettoCassa::Testo::MoltoGrande}) {
+            auto a = originale;
+            a.testo = testo;
+            PaginaCassa p{"mia_1", "Bar", coloriLinguetta().at(4)};
+            for (int i = 0; i < AspettoCassa::massimoTastiPagina; ++i)
+                p.tasti << TastoPagina{TastoPagina::Tipo::Azione, azioniCassa().at(i).chiave, {}, i % 3 ? "" : "viola"};
+            a.pagine.prepend(p);
+            cassa()->applicaAspetto(a);
+            QTest::qWait(60);
+            QCOMPARE(m_finestra->size(), QSize(1024, 768));
+            for (int i = 0; i < p.tasti.size(); ++i) {
+                auto* b = cassa()->findChild<QPushButton*>(QStringLiteral("mia_1_%1").arg(i));
+                QVERIFY(b && b->isVisible() && b->height() >= 44 && b->width() >= 60);
+            }
+            if (!cartella.isEmpty())
+                m_finestra->grab().save(cartella + QStringLiteral("/piena_%1.png").arg(int(testo)));
+        }
+        cassa()->applicaAspetto(originale);
+    }
+
+    // File rovinato o di un'altra versione: la cassa parte lo stesso coi pagamenti
+    void linguette_nel_file()
+    {
+        AspettoCassa a;
+        a.pagine = {{"mia_1", "", {}, true, true, 9, {{TastoPagina::Tipo::Azione, "inventata"}, {TastoPagina::Tipo::Articolo, "1001"}}},
+                    {"mia_1", "Doppia"}, {"sconosciuta", "X"}, {"pagamenti", "Paga", {}, false, false}};
+        a.normalizza();
+        QCOMPARE(a.pagine.size(), 7);
+        QVERIFY(a.pagine.first().chiave == "pagamenti" && a.pagine.first().visibile && a.pagine.first().nome == "Paga");
+        for (const auto& p : a.pagine)
+            if (p.chiave == "mia_1") {
+                QCOMPARE(p.tasti.size(), 1);
+                QVERIFY(p.colore.isValid() && !p.nome.isEmpty() && p.perRiga == 0);
+            }
+        // Ogni funzione che si può scegliere è capita dalla cassa
+        QVERIFY(azioniCassa().size() >= 20);
+        for (const char* k : {"pagamenti", "scontrino", "cassa", "fattura", "sistema"})
+            QVERIFY(!tastiDelProgramma(k).isEmpty());
+        QCOMPARE(testoSuRighe("CARTA IGIENICA 10 ROTOLI MORBIDA", 12), QStringLiteral("CARTA\nIGIENICA 10\nROTOLI…"));
+    }
+
+    // Senza tastiera si deve poter fare tutto: ogni finestra ha i suoi tasti e sta nello schermo del POS
+    void finestre_col_tocco()
+    {
+        const QString cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        m_finestra->resize(1024, 768);
+        int aperte = 0;
+        auto con = [&](const QString& nome, const QStringList& tasti) {
+            cassa()->esegui = [&, nome, tasti](QDialog& d) {
+                ++aperte;
+                d.show();
+                QTest::qWait(30);
+                [&] { QVERIFY2(d.width() <= 1010 && d.height() <= 730, qPrintable(QStringLiteral("%1 %2x%3").arg(nome).arg(d.width()).arg(d.height()))); }();
+                for (int i = 0; i < tasti.size(); ++i) {
+                    if (i == tasti.size() - 1 && !cartella.isEmpty())
+                        d.grab().save(cartella + QStringLiteral("/finestra_%1.png").arg(nome));
+                    if (tasti[i].startsWith('@')) {   // tocco su un campo
+                        QTest::mouseClick(d.findChild<QLineEdit*>(tasti[i].mid(1)), Qt::LeftButton);
+                        d.findChild<QLineEdit*>(tasti[i].mid(1))->setFocus();
+                        continue;
+                    }
+                    auto* b = d.findChild<QPushButton*>(tasti[i]);
+                    [&] { QVERIFY2(b && b->isEnabled(), qPrintable(nome + " " + tasti[i])); }();
+                    if (b)
+                        b->click();
+                }
+                return d.result();
+            };
+        };
+        // Pane a peso: 0,350 kg
+        const Money pane = m_archivio->cerca("3002")->prezzoVendita * *Quantita::parse("0,350");
+        con("peso", {"pin_0", "pin_virgola", "pin_3", "pin_5", "pin_0", "peso_ok"});
+        cassa()->leggi("3002");
+        QCOMPARE(cassa()->carrello().righe().size(), 1);
+        QCOMPARE(cassa()->carrello().totale(), pane);
+        con("peso_no", {"peso_annulla"});
+        cassa()->leggi("3002");
+        QCOMPARE(cassa()->carrello().righe().size(), 1);
+
+        // Articolo libero: 2 x 1,50 su un reparto toccato
+        const auto reparto = m_archivio->reparti().last();
+        con("libero", {"pin_1", "pin_virgola", "pin_5", "pin_0", "lettera_S", "lettera_E", "lettera_C", "@libero_quantita", "pin_cancella", "pin_2",
+                       QStringLiteral("libero_reparto_%1").arg(reparto.numero), "libero_ok"});
+        clic("l_articolo_libero");
+        QCOMPARE(cassa()->carrello().righe().size(), 2);
+        const auto riga = cassa()->carrello().righe().last();
+        QVERIFY2(riga.descrizione.compare("Sec", Qt::CaseInsensitive) == 0, qPrintable(riga.descrizione));
+        QCOMPARE(riga.quantita, Quantita::pezzi(2));
+        QCOMPARE(cassa()->carrello().totale(), pane + Money::fromCents(300));
+
+        // Codice fiscale: uno sbagliato non passa, la partita IVA giusta sì
+        cassa()->esegui = [&](QDialog& d) {
+            ++aperte;
+            d.show();
+            auto* campo = d.findChild<QLineEdit*>("cf_codice");
+            [&] {
+                QVERIFY2(d.width() <= 1010 && d.height() <= 730, qPrintable(QStringLiteral("cf %1x%2").arg(d.width()).arg(d.height())));
+                for (const char* k : {"lettera_R", "lettera_S", "pin_8", "cf_ok"})
+                    d.findChild<QPushButton*>(k)->click();
+                QCOMPARE(campo->text(), QStringLiteral("RS8"));
+                QVERIFY(d.isVisible() && !d.findChild<QLabel*>("cf_errore")->text().isEmpty());
+                if (!cartella.isEmpty())
+                    d.grab().save(cartella + "/finestra_cf.png");
+                campo->setText("01234567897");
+                d.findChild<QPushButton*>("cf_ok")->click();
+            }();
+            return d.result();
+        };
+        clic("codice_fiscale");
+        QCOMPARE(cassa()->carrello().codiceFiscale(), QStringLiteral("01234567897"));
+
+        // Altri pagamenti (schermata a colonne)
+        con("altri", {QStringLiteral("altro_pagamento_%1").arg(int(TipoPagamento::NonRiscosso))});
+        clic("altri_pagamenti");
+        QVERIFY(cassa()->carrello().vuoto());
+        QCOMPARE(aperte, 5);
+    }
+
+    void sconto_col_tastierino()
+    {
+        const QString cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        m_finestra->resize(1024, 768);
+        cassa()->leggi("3*1002");   // 7,47
+        cassa()->leggi("2001");
+        const Money totale = cassa()->carrello().totale();
+        cassa()->esegui = [&](QDialog& d) {
+            d.show();
+            QTest::qWait(30);
+            auto tocca = [&](const char* nome) { d.findChild<QPushButton*>(nome)->click(); };
+            auto* valore = d.findChild<QLineEdit*>("sconto_valore");
+            [&] {
+                QVERIFY2(d.width() <= 1010 && d.height() <= 730, qPrintable(QStringLiteral("%1x%2").arg(d.width()).arg(d.height())));
+                QVERIFY(!d.findChild<QPushButton*>("sconto_ok")->isEnabled());
+            }();
+            tocca("modo_sconto_2");   // euro sul totale
+            tocca("pin_9");
+            tocca("pin_cancella");
+            for (const char* k : {"pin_1", "pin_virgola", "pin_virgola", "pin_5", "pin_0"})
+                tocca(k);
+            [&] {
+                QCOMPARE(valore->text(), QStringLiteral("1,50"));
+                QVERIFY(d.findChild<QLabel*>("sconto_anteprima")->text().contains((totale - Money::fromCents(150)).toString()));
+            }();
+            if (!cartella.isEmpty())
+                d.grab().save(cartella + "/cassa_sconto.png");
+            tocca("sconto_ok");
+            return d.result();
+        };
+        clic("l_sconto");
+        QCOMPARE(cassa()->carrello().totale(), totale - Money::fromCents(150));
+        // Annullando non cambia niente
+        cassa()->esegui = [&](QDialog& d) {
+            d.findChild<QPushButton*>("pin_5")->click();
+            d.findChild<QPushButton*>("sconto_annulla")->click();
+            return d.result();
+        };
+        clic("l_sconto");
+        QCOMPARE(cassa()->carrello().totale(), totale - Money::fromCents(150));
     }
 
     void fondo_prelievo_e_rapporto()
@@ -1816,6 +2220,237 @@ private slots:
         QVERIFY(m_finestra->minimumSizeHint().width() <= 1024);
     }
 
+    // Un operatore solo: non c'è niente da chiedere
+    void operatore_unico_entra_da_solo()
+    {
+        QVERIFY(m_archivio->applicaOperatoreSync(QJsonObject{
+            {"id", "00000000-0000-0000-0000-0000000000a3"}, {"nome", "Sara"}, {"ruolo", "cassiere"},
+            {"attivo", true}, {"updated_at", "2026-10-09T10:00:00+00:00"}}));
+        cassa()->leggi("1001");
+        QCOMPARE(cassa()->carrello().righe().size(), 1);
+        QCOMPARE(m_op->operatore(), QUuid("00000000-0000-0000-0000-0000000000a3"));
+    }
+
+    // «Reso / cambio»: prima si sceglie quale dei due, poi basta il lettore (scontrino o prodotto)
+    void scelta_reso_o_cambio()
+    {
+        m_finestra->resize(1024, 768);
+        const auto foto = [&](QWidget* w, const char* nome) {
+            if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+                w->show();
+                QTest::qWait(60);
+                w->grab().save(cartella + QLatin1Char('/') + QLatin1String(nome) + ".png");
+            }
+        };
+        cassa()->leggi("2*1001");
+        cassa()->leggi("1003");
+        cassa()->paga(TipoPagamento::Contanti, Money::fromCents(477));
+        cassa()->leggi("1002");
+        cassa()->paga(TipoPagamento::Carta);
+        const auto primo = m_archivio->vendite(QDate::currentDate()).last();
+        auto* vendite = m_finestra->vendite();
+        auto* schede = m_finestra->findChild<QTabWidget*>();
+        auto* cerca = vendite->findChild<QLineEdit*>("vendite_cerca");
+        const auto tasto = [&](const char* nome) { return vendite->findChild<QPushButton*>(nome); };
+        QCOMPARE(m_finestra->findChild<QPushButton*>("l_reso")->text().simplified(), QStringLiteral("Reso / cambio"));
+
+        const char* scelta = "scelta_torna";
+        QStringList resi;
+        vendite->esegui = [&](QDialog& d) {
+            if (d.objectName() == QLatin1String("scelta_reso_cambio")) {
+                foto(&d, "pos_scelta_reso_cambio");
+                auto* b = d.findChild<QPushButton*>(scelta);
+                [&] { QVERIFY(b && b->height() >= 60); }();
+                b->click();
+                return d.result();
+            }
+            if (!d.findChild<QTableWidget*>("reso_righe"))
+                return int(QMessageBox::Ok);
+            const auto quanti = [&](int i) { return d.findChild<QLabel*>(QStringLiteral("reso_quanti_%1").arg(i))->text(); };
+            resi << quanti(0) + QLatin1Char('/') + quanti(1);
+            // Il lettore aggiunge un altro prodotto; il suo Invio non stampa il reso
+            d.show();
+            QTest::keyClicks(&d, "1003");
+            QTest::keyClick(&d, Qt::Key_Return);
+            resi << quanti(0) + QLatin1Char('/') + quanti(1);
+            QTest::keyClicks(&d, "1002");   // non è in questo scontrino
+            QTest::keyClick(&d, Qt::Key_Return);
+            [&] { QVERIFY(d.isVisible() && d.findChild<QLabel*>("reso_spiega")->text().contains("non è in questo scontrino")); }();
+            QTest::keyClick(&d, Qt::Key_Return);
+            [&] { QVERIFY(d.isVisible()); }();
+            d.findChild<QPushButton*>("reso_meno_1")->click();
+            [&] { QVERIFY2(d.width() <= 1024 && d.height() <= 740, qPrintable(QStringLiteral("%1x%2").arg(d.width()).arg(d.height()))); }();
+            foto(&d, "pos_reso_righe");
+            d.findChild<QPushButton*>("reso_emetti")->click();
+            return d.result();
+        };
+        // Ci ripensa: resta alla cassa
+        clic("l_reso");
+        QCOMPARE(schede->currentWidget(), cassa());
+
+        // Reso, dal prodotto: lettore + Invio, e si apre lo scontrino giusto con quel prodotto già messo
+        scelta = "scelta_reso";
+        clic("l_reso");
+        QCOMPARE(schede->currentWidget(), vendite);
+        QVERIFY(tasto("vendite_reso")->isVisible() && !tasto("vendite_reso")->isEnabled());
+        QVERIFY(!tasto("vendite_cambio")->isVisible() && !tasto("vendite_annulla")->isVisible() && !tasto("vendite_fattura")->isVisible());
+        foto(m_finestra.get(), "pos_vendite_reso");
+        QTest::keyClicks(cerca, "1001");
+        QTest::keyClick(cerca, Qt::Key_Return);
+        QCOMPARE(resi, QStringList({"1/0", "1/1"}));
+        auto ultimo = m_archivio->vendite(QDate::currentDate()).first();
+        QCOMPARE(ultimo.tipo, QStringLiteral("reso"));
+        QCOMPARE(ultimo.origine, primo.id);
+        QCOMPARE(ultimo.totale.cents(), 189);
+        QCOMPARE(schede->currentWidget(), cassa());
+
+        // Cambio, dal codice dello scontrino: si torna alla cassa col valore da scalare
+        scelta = "scelta_cambio";
+        vendite->esegui = [&](QDialog& d) {
+            d.findChild<QPushButton*>(d.objectName() == QLatin1String("scelta_reso_cambio") ? scelta : "reso_piu_0")->click();
+            return d.result() ? d.result() : int(QDialog::Accepted);
+        };
+        clic("l_reso");
+        QVERIFY(tasto("vendite_cambio")->isVisible() && !tasto("vendite_reso")->isVisible());
+        QTest::keyClicks(cerca, codiceScontrino(primo.id));
+        QTest::keyClick(cerca, Qt::Key_Return);
+        QCOMPARE(schede->currentWidget(), cassa());
+        QVERIFY(cassa()->cambio());
+        QCOMPARE(cassa()->carrello().credito().cents(), 189);
+
+        // Aperta dalla scheda: tutti e quattro i tasti, e i reso restano in elenco
+        schede->setCurrentWidget(vendite);
+        QVERIFY(tasto("vendite_annulla")->isVisible() && tasto("vendite_reso")->isVisible() && tasto("vendite_cambio")->isVisible());
+        QCOMPARE(vendite->findChild<QTableWidget*>("vendite")->rowCount(), 3);
+        vendite->findChild<QTableWidget*>("vendite")->selectRow(2);
+        QCOMPARE(vendite->findChild<QTableWidget*>("vendite_prodotti")->rowCount(), 2);
+        QVERIFY(m_finestra->minimumSizeHint().width() <= 1024 && m_finestra->minimumSizeHint().height() <= 768);
+        foto(m_finestra.get(), "pos_vendite");
+        clic("vendite_numeri");
+        QVERIFY2(m_finestra->minimumSizeHint().height() <= 768, qPrintable(QString::number(m_finestra->minimumSizeHint().height())));
+        foto(m_finestra.get(), "pos_vendite_numeri");
+    }
+
+    // Prepara un cambio dalla scheda Vendite: + sulla prima riga dello scontrino scelto
+    void avviaCambio(const QUuid& vendita, int volte = 1)
+    {
+        auto* vendite = m_finestra->vendite();
+        vendite->esegui = [volte](QDialog& d) {
+            [&] { QVERIFY(d.findChild<QComboBox*>("reso_rimborso")->isHidden()); }();
+            for (int i = 0; i < volte; ++i)
+                d.findChild<QPushButton*>("reso_piu_0")->click();
+            if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+                d.show();
+                QTest::qWait(50);
+                d.grab().save(cartella + "/pos_cambio_scelta.png");
+            }
+            return int(QDialog::Accepted);
+        };
+        cassa()->leggi(codiceScontrino(vendita));   // il codice in fondo allo scontrino, letto alla cassa
+        QCOMPARE(m_finestra->findChild<QTabWidget*>()->currentWidget(), vendite);
+        clic("vendite_cambio");
+        QCOMPARE(m_finestra->findChild<QTabWidget*>()->currentWidget(), cassa());
+        QVERIFY(cassa()->cambio());
+    }
+
+    void cambio_merce()
+    {
+        m_finestra->resize(1024, 768);
+        const auto foto = [&](const char* nome) {
+            if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
+                QTest::qWait(60);
+                m_finestra->grab().save(cartella + QLatin1Char('/') + QLatin1String(nome) + ".png");
+            }
+        };
+        const auto oggi = [&] { return m_archivio->vendite(QDate::currentDate()); };
+        const auto ultima = [&] {
+            const auto v = oggi();
+            return *std::max_element(v.cbegin(), v.cend(), [](const auto& a, const auto& b) { return a.numero < b.numero; });
+        };
+        cassa()->leggi("2*1002");   // 2 da 2,49
+        cassa()->paga(TipoPagamento::Contanti, Money::fromCents(498));
+        const auto origine = ultima();
+
+        // 1. Prende qualcosa che costa di più: paga la differenza con la carta
+        avviaCambio(origine.id);
+        QCOMPARE(oggi().size(), 1);                       // ancora niente di stampato
+        cassa()->paga(TipoPagamento::Contanti);            // senza prodotti nuovi non succede niente
+        QCOMPARE(oggi().size(), 1);
+        cassa()->leggi("2*1001");                          // 3,78 - 2,49 = 1,29
+        QCOMPARE(cassa()->carrello().residuo().cents(), 129);
+        foto("pos_cambio");
+        cassa()->paga(TipoPagamento::Carta);
+        QVERIFY(!cassa()->cambio());
+        QVERIFY(cassa()->carrello().vuoto());
+        QCOMPARE(oggi().size(), 3);                        // reso + vendita
+        QCOMPARE(m_op->quantitaRendibili(origine.id).first(), Quantita::pezzi(1));
+        foto("pos_cambio_fatto");
+        auto r = m_op->riepilogo();
+        QCOMPARE(r.totaleVendite.cents(), 498 + 378);
+        QCOMPARE(r.totaleResi.cents(), 249);
+        QCOMPARE(r.perPagamento[TipoPagamento::Contanti].cents(), 498);   // il cassetto non si è mosso
+        QCOMPARE(r.perPagamento[TipoPagamento::Carta].cents(), 129);
+
+        // 2. Prende qualcosa che costa meno: gli si rende la differenza
+        avviaCambio(origine.id);
+        cassa()->leggi("1003");                            // 0,99 - 2,49 = -1,50
+        QCOMPARE(cassa()->carrello().residuo().cents(), -150);
+        foto("pos_cambio_da_rendere");
+        cassa()->paga(TipoPagamento::Contanti);
+        QVERIFY(!cassa()->cambio());
+        QCOMPARE(cassa()->restoMostrato().cents(), 150);
+        QCOMPARE(oggi().size(), 5);
+        QCOMPARE(m_op->riepilogo().perPagamento[TipoPagamento::Contanti].cents(), 498 - 150);
+
+        // 3. Alla pari: basta premere un pagamento, senza incassare nulla
+        const auto novantanove = ultima();
+        avviaCambio(novantanove.id);
+        cassa()->leggi("1003");
+        QVERIFY(cassa()->carrello().residuo().isZero());
+        cassa()->paga(TipoPagamento::Contanti);
+        QVERIFY(!cassa()->cambio());
+        QCOMPARE(oggi().size(), 7);
+        QCOMPARE(m_op->riepilogo().perPagamento[TipoPagamento::Contanti].cents(), 498 - 150);
+
+        // 4. Ci ripensa prima di pagare: si annulla e non è uscito niente
+        avviaCambio(ultima().id);
+        cassa()->leggi("1001");
+        QVERIFY(cassa()->scontrinoAperto());
+        QTimer::singleShot(0, this, [] { qobject_cast<QMessageBox*>(QApplication::activeModalWidget())->button(QMessageBox::Yes)->click(); });
+        clic("l_annulla");
+        QVERIFY(!cassa()->scontrinoAperto());
+        QVERIFY(cassa()->carrello().credito().isZero());
+        QCOMPARE(oggi().size(), 7);
+    }
+
+    // Il codice in fondo allo scontrino e il numero intero lo ritrovano anche se è di un altro giorno
+    void scontrino_vecchio_dal_codice_a_barre()
+    {
+        cassa()->leggi("1001");
+        cassa()->paga(TipoPagamento::Contanti, Money::fromCents(189));
+        const auto v = m_archivio->vendite(QDate::currentDate()).first();
+        auto* vendite = m_finestra->vendite();
+        auto* tabella = vendite->findChild<QTableWidget*>("vendite");
+        const auto altroGiorno = [&] {
+            vendite->cerca({});
+            vendite->findChild<QDateEdit*>()->setDate(QDate::currentDate().addDays(-3));
+            QCOMPARE(tabella->rowCount(), 0);
+        };
+        altroGiorno();
+        vendite->cerca(codiceScontrino(v.id));
+        QCOMPARE(tabella->rowCount(), 1);
+        QVERIFY(!tabella->selectedItems().isEmpty());
+        QVERIFY(vendite->findChild<QPushButton*>("vendite_cambio")->isEnabled());
+        altroGiorno();
+        vendite->cerca(QStringLiteral("%1-%2").arg(v.azzeramento, 4, 10, QChar('0')).arg(v.numero, 4, 10, QChar('0')));
+        QCOMPARE(tabella->rowCount(), 1);
+        QVERIFY(!tabella->selectedItems().isEmpty());
+        // Scontrino di un'altra cassa: lo dice, e non resta scelto niente
+        cassa()->leggi(codiceScontrino(QUuid::createUuid()));
+        QVERIFY(tabella->selectedItems().isEmpty());
+        QVERIFY(!vendite->findChild<QPushButton*>("vendite_cambio")->isEnabled());
+    }
+
     // Tasto Reso nella pagina Pagamenti: apre Vendite con le istruzioni, dopo il reso si torna alla cassa
     void reso_dal_tasto_della_cassa()
     {
@@ -1829,6 +2464,7 @@ private slots:
         auto* guida = vendite->findChild<QWidget*>("reso_guida");
         QVERIFY(guida->isHidden());
         m_finestra->resize(1024, 768);
+        vendite->esegui = [](QDialog&) { return int(VistaVendite::Scopo::Reso); };   // «Reso»
 
         clic("l_reso");
         QCOMPARE(schede->currentWidget(), vendite);
@@ -1915,7 +2551,8 @@ private slots:
         schede->setCurrentWidget(m_finestra->vendite());
         auto* tabella = m_finestra->findChild<QTableWidget*>("vendite");
         QCOMPARE(tabella->rowCount(), 2);
-        QCOMPARE(tabella->item(0, 6)->text(), QStringLiteral("In coda"));
+        tabella->selectRow(0);
+        QVERIFY(m_finestra->findChild<QLabel*>("vendite_sotto")->text().contains("da mandare al server"));
 
         const auto vendite = m_archivio->vendite(QDate::currentDate());
         const auto cartaIgienica = vendite[1];   // dalla più recente: [0] spugne, [1] carta igienica
@@ -1934,9 +2571,9 @@ private slots:
         QCOMPARE(tabella->rowCount(), 3);
         QStringList stati;
         for (int i = 0; i < tabella->rowCount(); ++i)
-            stati << tabella->item(i, 2)->text() + "/" + tabella->item(i, 5)->text();
-        QVERIFY2(stati.contains("Reso/Completata"), qPrintable(stati.join(", ")));
-        QVERIFY2(stati.contains("Vendita/ANNULLATA"), qPrintable(stati.join(", ")));
+            stati << tabella->item(i, 1)->data(Qt::UserRole + 1).toString();
+        QVERIFY2(stati.contains("RESO"), qPrintable(stati.join(", ")));
+        QVERIFY2(stati.contains("ANNULLATO"), qPrintable(stati.join(", ")));
 
         // Riepilogo per la chiusura: 2×2,49 venduti, 2,49 reso, spugne annullate.
         const auto r = m_op->riepilogo();
@@ -2098,6 +2735,73 @@ private slots:
         for (int i = 0; i < schede->count(); ++i)
             titoli << schede->tabText(i);
         QCOMPARE(titoli, (QStringList{"Cassa", "Vendite", "Aspetto", "Impostazioni"}));
+    }
+
+    // Touch: schermo intero, bloccata. Schermo normale: finestra con icone e X. La scelta a mano vince.
+    void schermo_intero_solo_se_touch()
+    {
+        QVERIFY(aSchermoIntero(ModoSchermo::Automatico, true));
+        QVERIFY(!aSchermoIntero(ModoSchermo::Automatico, false));
+        QVERIFY(aSchermoIntero(ModoSchermo::Intero, false));
+        QVERIFY(!aSchermoIntero(ModoSchermo::Finestra, true));
+        QCOMPARE(sceltaSchermo(true, true), ModoSchermo::Automatico);
+        QCOMPARE(sceltaSchermo(false, true), ModoSchermo::Finestra);
+        QCOMPARE(sceltaSchermo(true, false), ModoSchermo::Intero);
+
+        const QString file = m_dir.filePath("mdr-cassa.ini");
+        const bool touch = schermoTouch();
+        mostraFinestra(m_finestra.get(), true);
+        QVERIFY(m_finestra->isFullScreen());
+        clic("comando_schermo");
+        QVERIFY(!m_finestra->isFullScreen());
+        QVERIFY(m_finestra->isMaximized());
+        QCOMPARE(Impostazioni::carica(file).schermo, sceltaSchermo(false, touch));
+        clic("comando_schermo");
+        QVERIFY(m_finestra->isFullScreen());
+        QCOMPARE(Impostazioni::carica(file).schermo, sceltaSchermo(true, touch));
+    }
+
+    // Pagina Comandi: stato in chiaro e tasti grandi; le altre pagine stanno nello schermo del POS
+    void impostazioni_in_grande()
+    {
+        auto* esterne = m_finestra->findChild<QTabWidget*>();
+        esterne->setCurrentIndex(3);
+        m_finestra->resize(1024, 768);
+        QTest::qWait(20);
+        QCOMPARE(testo("stato_server"), QStringLiteral("Senza server"));
+        QCOMPARE(testo("stato_registratore"), QStringLiteral("Simulatore"));
+        QCOMPARE(testo("stato_vendite"), QStringLiteral("Tutte inviate"));
+        QVERIFY(!m_finestra->findChild<QPushButton*>("rimetti_in_coda")->isVisible());
+        QCOMPARE(m_finestra->findChild<QPushButton*>("vai_accesso")->text(), QStringLiteral("Cerca il server"));
+        QVERIFY(!m_finestra->findChild<QPushButton*>("installa_aggiornamento")->isVisible());
+        QVERIFY(!m_finestra->findChild<QPushButton*>("comando_prova_rt")->isEnabled());   // simulatore
+        for (const auto* nome : {"sincronizza_ora", "comando_prova_rt", "comando_prova_stampa", "controlla_aggiornamento",
+                                 "comando_schermo", "comando_riduci", "comando_riavvia", "esci"}) {
+            auto* b = m_finestra->findChild<QPushButton*>(nome);
+            QVERIFY2(b && b->isVisible() && b->height() >= 110 && b->width() >= 200, nome);
+            QVERIFY2(b->font().pointSize() >= 15, nome);
+            QVERIFY2(b->minimumSizeHint().width() <= b->width() && b->minimumSizeHint().height() <= b->height(), nome);
+        }
+        // Una vendita in coda si vede qui
+        cassa()->leggi("1001");
+        cassa()->paga(TipoPagamento::Contanti, Money::fromCents(500));
+        m_finestra->vistaImpostazioni()->aggiorna();
+        QCOMPARE(testo("stato_vendite"), QStringLiteral("1 da inviare"));
+
+        auto* pagine = m_finestra->findChild<QTabWidget*>("impostazioni_schede");
+        QCOMPARE(pagine->count(), 5);
+        const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT");
+        for (int i = 0; i < pagine->count(); ++i) {
+            esterne->setCurrentIndex(3);
+            pagine->setCurrentIndex(i);
+            QTest::qWait(50);
+            QCOMPARE(m_finestra->size(), QSize(1024, 768));
+            if (!cartella.isEmpty())
+                m_finestra->grab().save(cartella + QStringLiteral("/imp_%1.png").arg(i));
+        }
+        // Dopo Salva si vede che ha salvato, da qualunque pagina
+        clic("salva_pagamenti");
+        QCOMPARE(testo("impostazioni_esito"), QStringLiteral("Salvato."));
     }
 
     void registratore_in_rete_salvato()

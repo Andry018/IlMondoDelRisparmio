@@ -16,7 +16,7 @@
 #   -PgPassword    password dell'utente postgres scelta nell'installatore (se manca la chiede)
 #   -BackupCopia   seconda cartella per i backup (disco esterno, NAS): fortemente consigliata
 #   -Postgrest, -Caddy   archivi .zip gia' scaricati (installazione senza Internet)
-#   -Amministratore      nome del primo amministratore (server nuovo): chiede il PIN
+#   -Amministratore      nome del primo amministratore (server nuovo)
 #   -SenzaAttivita       niente attivita' pianificate, firewall e permessi (prove)
 #   -Sdi                 configura le fatture elettroniche (Openapi): chiede il token (non va
 #                        scritto sulla riga di comando) e la partita IVA; senza -SdiProduzione
@@ -41,7 +41,6 @@ param(
     [string]$Postgrest = "",
     [string]$Caddy = "",
     [string]$Amministratore = "",
-    [string]$PinAmministratore = "",
     [switch]$SenzaAttivita,
     [switch]$SenzaDatiIniziali,
     [switch]$Sdi,
@@ -259,13 +258,8 @@ Scrivi-Configurazione $Cartella $conf
 
 # Primo amministratore (solo se non ce n'e' gia' uno): dalla gestione si creano poi gli altri
 if ($Amministratore) {
-    if (-not $PinAmministratore) {
-        $sicura = Read-Host "PIN per $Amministratore (da 4 a 8 cifre)" -AsSecureString
-        $PinAmministratore = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sicura))
-    }
-    # In un file e non sulla riga di comando: il PIN si leggerebbe nell'elenco dei processi
     $temp = [System.IO.Path]::GetTempFileName()
-    Scrivi-Testo $temp ("select accesso.crea_primo_amministratore({0}, {1});" -f (Sql-Testo $Amministratore), (Sql-Testo $PinAmministratore))
+    Scrivi-Testo $temp ("select accesso.crea_primo_amministratore({0});" -f (Sql-Testo $Amministratore))
     # Un errore qui (es. amministratore gia' presente in un aggiornamento) non ferma l'installazione
     try {
         Esegui-FileSql $conf $temp

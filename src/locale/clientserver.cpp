@@ -131,18 +131,19 @@ void ClientServer::accedi(const QString& account, const QString& password)
           });
 }
 
-void ClientServer::accediConPin(const QString& nome, const QString& pin)
+void ClientServer::accediConNome(const QString& nome)
 {
     if (!configurato()) {
         emit accessoFallito(QStringLiteral("Server non configurato"));
         return;
     }
-    invia("POST", QStringLiteral("/auth/v1/token?grant_type=pin"), corpoJson({{"nome", nome.trimmed()}, {"pin", pin}}), false, {},
+    invia("POST", QStringLiteral("/auth/v1/token?grant_type=pin"), corpoJson({{"nome", nome.trimmed()}, {"pin", QString()}}), false, {},
           [this, nome](const RispostaServer& r) {
               if (r.stato != 200) {
                   emit accessoFallito(r.stato == 0     ? QStringLiteral("Il server non risponde: %1").arg(r.errore)
-                                      : r.stato == 404 ? QStringLiteral("Il server è di una versione vecchia, senza accesso con PIN: "
-                                                                        "eseguire il programma di installazione sul PC del server")
+                                      : r.stato == 404 || r.errore.contains(QLatin1String("PIN"))   // fino alla 0.9.5 lo chiedeva
+                                                       ? QStringLiteral("Il server è di una versione vecchia, che chiede il PIN: "
+                                                                        "aggiornare il programma sul PC del server")
                                                        : r.errore);
                   return;
               }

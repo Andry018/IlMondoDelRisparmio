@@ -22,6 +22,9 @@ AspettoCassa::Testo testoDa(int scala)
     return AspettoCassa::Testo::Normale;
 }
 
+// Nel file, nell'ordine di TastoPagina::Tipo
+const QStringList kTipiTasto{QStringLiteral("azione"), QStringLiteral("articolo"), QStringLiteral("reparto"), QStringLiteral("banconota")};
+
 } // namespace
 
 const QList<ColoreTasto>& coloriTasti()
@@ -105,6 +108,127 @@ std::optional<Comando> comando(const QString& chiave)
         if (c.chiave == chiave)
             return c;
     return std::nullopt;
+}
+
+const QList<AzioneCassa>& azioniCassa()
+{
+    auto a = [](const char* chiave, const QString& nome, const QString& scritta, const char* icona, const char* colore = "") {
+        return AzioneCassa{QLatin1String(chiave), nome, scritta, QLatin1String(icona), QLatin1String(colore)};
+    };
+    static const QList<AzioneCassa> elenco{
+        a("contanti", QStringLiteral("Contanti"), QStringLiteral("Contanti"), "contanti", "verde"),
+        a("carta", QStringLiteral("Carta / Bancomat"), QStringLiteral("Carta / Bancomat"), "carta", "blu"),
+        a("non_riscosso", QStringLiteral("Non riscosso"), QStringLiteral("Non riscosso"), "pagamenti"),
+        a("reso", QStringLiteral("Reso / cambio merce"), QStringLiteral("Reso / cambio"), "resi"),
+        a("annulla", QStringLiteral("Annulla lo scontrino in corso"), QStringLiteral("Annulla"), "annulla", "rosso"),
+        a("sconto", QStringLiteral("Sconto"), QStringLiteral("Sconto"), "sconto"),
+        a("quantita", QStringLiteral("Quantità della riga"), QStringLiteral("Quantità"), "quantita"),
+        a("storna", QStringLiteral("Storna la riga"), QStringLiteral("Storna riga"), "storna"),
+        a("articolo_libero", QStringLiteral("Articolo libero"), QStringLiteral("Articolo libero"), "articolo_libero"),
+        a("cerca", QStringLiteral("Cerca articolo"), QStringLiteral("Cerca articolo"), "cerca"),
+        a("verifica_prezzo", QStringLiteral("Verifica prezzo"), QStringLiteral("Verifica prezzo"), "verifica_prezzo"),
+        a("shopper", QStringLiteral("Shopper"), QStringLiteral("Shopper"), "shopper"),
+        a("codice_fiscale", QStringLiteral("Codice fiscale del cliente"), QStringLiteral("Codice fiscale"), "codice_fiscale"),
+        a("lotteria", QStringLiteral("Codice lotteria"), QStringLiteral("Codice lotteria"), "promozioni"),
+        a("fattura_ultimo", QStringLiteral("Fattura dell'ultimo scontrino"), QStringLiteral("Fattura ultimo"), "fatture"),
+        a("fattura_altro", QStringLiteral("Fattura di un altro scontrino"), QStringLiteral("Fattura altro"), "fatture"),
+        a("cassetto", QStringLiteral("Apri cassetto"), QStringLiteral("Apri cassetto"), "cassetto"),
+        a("fondo_cassa", QStringLiteral("Fondo cassa"), QStringLiteral("Fondo cassa"), "contanti"),
+        a("prelievo", QStringLiteral("Prelievo"), QStringLiteral("Prelievo"), "cassetto"),
+        a("rapporto_cassa", QStringLiteral("Rapporto di cassa"), QStringLiteral("Rapporto di cassa"), "elenco"),
+        a("ristampa", QStringLiteral("Ristampa l'ultimo scontrino"), QStringLiteral("Ristampa ultimo"), "ristampa"),
+        a("operatore", QStringLiteral("Cambia operatore"), QStringLiteral("Cambia operatore"), "operatore"),
+        a("chiusura_z", QStringLiteral("Chiusura Z"), QStringLiteral("Chiusura Z"), "chiusure", "arancio"),
+        a("aspetto", QStringLiteral("Stile e aspetto"), QStringLiteral("Stile e aspetto"), "aspetto"),
+        a("guida", QStringLiteral("Guida dei tasti"), QStringLiteral("Guida dei tasti"), "elenco"),
+    };
+    return elenco;
+}
+
+std::optional<AzioneCassa> azioneCassa(const QString& chiave)
+{
+    for (const auto& a : azioniCassa())
+        if (a.chiave == chiave)
+            return a;
+    return std::nullopt;
+}
+
+QString TastoPagina::testo() const
+{
+    if (!scritta.trimmed().isEmpty())
+        return scritta.trimmed();
+    switch (tipo) {
+    case Tipo::Azione: {
+        const auto a = azioneCassa(valore);
+        return a ? a->scritta : valore;
+    }
+    case Tipo::Reparto: return QStringLiteral("Reparto %1").arg(valore);
+    case Tipo::Banconota: return QStringLiteral("€ %1").arg(valore.toInt() / 100);
+    case Tipo::Articolo: break;
+    }
+    return valore;
+}
+
+int PaginaCassa::colonne() const
+{
+    if (perRiga >= 2)
+        return std::min(perRiga, 4);
+    return tasti.size() <= 4 ? 2 : tasti.size() <= 9 ? 3 : 4;
+}
+
+QList<TastoPagina> tastiDelProgramma(const QString& chiave)
+{
+    auto azioni = [](std::initializer_list<const char*> chiavi) {
+        QList<TastoPagina> t;
+        for (const char* k : chiavi)
+            t << TastoPagina{TastoPagina::Tipo::Azione, QLatin1String(k), {}, azioneCassa(QLatin1String(k))->colore};
+        return t;
+    };
+    if (chiave == QLatin1String("pagamenti")) {
+        auto t = azioni({"contanti", "carta", "reso", "non_riscosso", "sconto", "codice_fiscale", "annulla"});
+        auto banconota = [](int centesimi) {
+            return TastoPagina{TastoPagina::Tipo::Banconota, QString::number(centesimi), {}, {}};
+        };
+        // Stessi posti della pagina vera: a destra le banconote
+        return {t[0], t[1], banconota(500), banconota(1000), t[2], t[3], banconota(2000), banconota(5000),
+                t[4], t[5], banconota(10000), t[6]};
+    }
+    if (chiave == QLatin1String("scontrino"))
+        return azioni({"quantita", "storna", "sconto", "articolo_libero", "verifica_prezzo", "lotteria"});
+    if (chiave == QLatin1String("cassa"))
+        return azioni({"fondo_cassa", "prelievo", "rapporto_cassa", "ristampa", "operatore", "chiusura_z"});
+    if (chiave == QLatin1String("fattura"))
+        return azioni({"fattura_ultimo", "fattura_altro"});
+    if (chiave == QLatin1String("sistema"))
+        return azioni({"aspetto", "guida"});
+    return {};
+}
+
+const QList<QColor>& coloriLinguetta()
+{
+    static const QList<QColor> elenco{{0xe5, 0x39, 0x35}, {0xfb, 0x8c, 0x00}, {0xf2, 0xb7, 0x05}, {0x43, 0xa0, 0x47},
+                                      {0x00, 0xac, 0xc1}, {0x1e, 0x88, 0xe5}, {0x8e, 0x44, 0xad}, {0xd8, 0x1b, 0x60}};
+    return elenco;
+}
+
+QList<PaginaCassa> AspettoCassa::paginePredefinite()
+{
+    const auto& c = coloriLinguetta();
+    return {{QStringLiteral("pagamenti"), QStringLiteral("Pagamenti"), c[0]},
+            {QStringLiteral("reparti"), QStringLiteral("Reparti e articoli"), c[1]},
+            {QStringLiteral("scontrino"), QStringLiteral("SCONTRINO"), c[2], true},
+            {QStringLiteral("cassa"), QStringLiteral("CASSA"), c[5], true},
+            {QStringLiteral("fattura"), QStringLiteral("FATTURA"), c[3], true},
+            {QStringLiteral("sistema"), QStringLiteral("SISTEMA"), c[6], true}};
+}
+
+QString AspettoCassa::chiaveNuova() const
+{
+    for (int n = 1;; ++n) {
+        const QString k = QStringLiteral("mia_%1").arg(n);
+        if (std::none_of(pagine.cbegin(), pagine.cend(), [&](const PaginaCassa& p) { return p.chiave == k; }))
+            return k;
+    }
 }
 
 QList<PostoPannello> AspettoCassa::disposizionePredefinita()
@@ -298,6 +422,58 @@ void AspettoCassa::normalizza()
     // Banconote (da 5 €) e monete stanno in due griglie: prima le une, poi le altre, ognuna nel suo ordine
     std::stable_partition(t.begin(), t.end(), [](int x) { return x >= 500; });
     tagliContanti = t;
+    // Linguette: ognuna una volta, quelle del programma ci sono sempre (al limite nascoste)
+    QList<PaginaCassa> l;
+    auto presente = [&l](const QString& chiave) {
+        return std::any_of(l.cbegin(), l.cend(), [&](const PaginaCassa& x) { return x.chiave == chiave; });
+    };
+    const auto iniziali = paginePredefinite();
+    for (auto x : std::as_const(pagine)) {
+        const auto iniziale = std::find_if(iniziali.cbegin(), iniziali.cend(), [&](const PaginaCassa& y) { return y.chiave == x.chiave; });
+        if (x.chiave.isEmpty() || presente(x.chiave) || (x.delProgramma() && iniziale == iniziali.cend()))
+            continue;
+        x.nome = x.nome.simplified().left(20);
+        if (x.nome.isEmpty())
+            x.nome = x.delProgramma() ? iniziale->nome : QStringLiteral("Nuova");
+        if (!x.colore.isValid())
+            x.colore = x.delProgramma() ? iniziale->colore : coloriLinguetta().first();
+        if (x.delProgramma())
+            x.tasti.clear();
+        x.tasti.removeIf([](const TastoPagina& t) {
+            return t.valore.isEmpty() || (t.tipo == TastoPagina::Tipo::Azione && !azioneCassa(t.valore));
+        });
+        if (x.tasti.size() > massimoTastiPagina)
+            x.tasti.resize(massimoTastiPagina);
+        if (x.perRiga < 2 || x.perRiga > 4)
+            x.perRiga = 0;
+        l << x;
+    }
+    for (const auto& x : iniziali)
+        if (!presente(x.chiave))
+            l << x;
+    // Troppe non stanno sullo schermo: le ultime si nascondono (prima quelle dell'utente restano com'erano)
+    int alto = 0, lato = 0;
+    for (auto& x : l)
+        if (x.visibile && (x.lato ? ++lato > massimoDiLato : ++alto > massimoInAlto))
+            x.visibile = false;
+    // Senza un tasto Contanti in vista non si chiude lo scontrino: la pagina Pagamenti torna
+    const bool contanti = std::any_of(l.cbegin(), l.cend(), [](const PaginaCassa& x) {
+        return x.visibile && (x.chiave == QLatin1String("pagamenti")
+                              || std::any_of(x.tasti.cbegin(), x.tasti.cend(), [](const TastoPagina& t) {
+                                     return t.tipo == TastoPagina::Tipo::Azione && t.valore == QLatin1String("contanti");
+                                 }));
+    });
+    if (!contanti) {
+        const auto paga = std::find_if(l.begin(), l.end(), [](const PaginaCassa& x) { return x.chiave == QLatin1String("pagamenti"); });
+        // Se i posti dal suo lato sono finiti, lo lascia l'ultima
+        const auto dalSuoLato = [&](const PaginaCassa& x) { return x.visibile && x.lato == paga->lato; };
+        if (std::count_if(l.cbegin(), l.cend(), dalSuoLato) >= (paga->lato ? massimoDiLato : massimoInAlto))
+            std::find_if(l.rbegin(), l.rend(), dalSuoLato)->visibile = false;
+        paga->visibile = true;
+    }
+    // Prima quelle in alto, poi quelle di lato
+    std::stable_partition(l.begin(), l.end(), [](const PaginaCassa& x) { return !x.lato; });
+    pagine = l;
     colonneComandi = std::clamp(colonneComandi, 1, 3);
     colonneTasti = std::clamp(colonneTasti, 1, 4);
 }
@@ -396,6 +572,31 @@ AspettoCassa AspettoCassa::carica(const QString& file)
                 return t.codice == QLatin1String("8000000000001") && t.etichetta == QLatin1String("Shopper 0,05");
             });
     }
+    if (s.contains("linguette/size")) {
+        a.pagine.clear();
+        const int n = s.beginReadArray(QStringLiteral("linguette"));
+        for (int i = 0; i < n; ++i) {
+            s.setArrayIndex(i);
+            PaginaCassa p;
+            p.chiave = s.value("chiave").toString();
+            p.nome = s.value("nome").toString();
+            p.colore = QColor::fromString(s.value("colore").toString());
+            p.lato = s.value("lato", false).toBool();
+            p.visibile = s.value("visibile", true).toBool();
+            p.perRiga = s.value("per_riga", 0).toInt();
+            const int quanti = s.beginReadArray(QStringLiteral("tasti"));
+            for (int j = 0; j < quanti; ++j) {
+                s.setArrayIndex(j);
+                const int tipo = int(kTipiTasto.indexOf(s.value("tipo").toString()));
+                if (tipo >= 0)
+                    p.tasti << TastoPagina{TastoPagina::Tipo(tipo), s.value("valore").toString(), s.value("scritta").toString(),
+                                           s.value("colore").toString()};
+            }
+            s.endArray();
+            a.pagine << p;
+        }
+        s.endArray();
+    }
     s.endGroup();
     a.normalizza();
     return a;
@@ -446,6 +647,30 @@ void AspettoCassa::salva(const QString& file) const
         s.setValue("pagina", t.pagina);
     }
     s.endArray();
+    s.remove(QStringLiteral("linguette"));
+    if (pagine != paginePredefinite()) {   // non toccate: valgono quelle del programma, anche le prossime
+        s.beginWriteArray(QStringLiteral("linguette"), int(pagine.size()));
+        for (int i = 0; i < pagine.size(); ++i) {
+            const auto& p = pagine[i];
+            s.setArrayIndex(i);
+            s.setValue("chiave", p.chiave);
+            s.setValue("nome", p.nome);
+            s.setValue("colore", p.colore.name());
+            s.setValue("lato", p.lato);
+            s.setValue("visibile", p.visibile);
+            s.setValue("per_riga", p.perRiga);
+            s.beginWriteArray(QStringLiteral("tasti"), int(p.tasti.size()));
+            for (int j = 0; j < p.tasti.size(); ++j) {
+                s.setArrayIndex(j);
+                s.setValue("tipo", kTipiTasto.value(int(p.tasti[j].tipo)));
+                s.setValue("valore", p.tasti[j].valore);
+                s.setValue("scritta", p.tasti[j].scritta);
+                s.setValue("colore", p.tasti[j].colore);
+            }
+            s.endArray();
+        }
+        s.endArray();
+    }
     s.endGroup();
 }
 

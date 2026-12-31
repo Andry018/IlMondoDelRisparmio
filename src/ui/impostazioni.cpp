@@ -2,6 +2,8 @@
 
 #include <QSettings>
 
+#include <algorithm>
+
 namespace mdr {
 
 namespace {
@@ -66,6 +68,11 @@ Impostazioni Impostazioni::carica(const QString& file)
     i.rtPagamenti = s.value("rt/pagamenti").toString();
     i.rtAliquote = s.value("rt/aliquote").toString();
     i.rtProva = s.value("rt/prova", false).toBool();
+    i.rtBarcode = std::clamp(s.value("rt/barcode", 0).toInt(), 0, 3);
+    const QString schermo = s.value("finestra/schermo").toString();
+    i.schermo = schermo == QLatin1String("intero")     ? ModoSchermo::Intero
+                : schermo == QLatin1String("finestra") ? ModoSchermo::Finestra
+                                                       : ModoSchermo::Automatico;
     return i;
 }
 
@@ -88,6 +95,10 @@ void Impostazioni::salva(const QString& file) const
     s.setValue("rt/pagamenti", rtPagamenti);
     s.setValue("rt/aliquote", rtAliquote);
     s.setValue("rt/prova", rtProva);
+    s.setValue("rt/barcode", rtBarcode);
+    s.setValue("finestra/schermo", schermo == ModoSchermo::Intero     ? "intero"
+                                   : schermo == ModoSchermo::Finestra ? "finestra"
+                                                                      : "automatico");
 }
 
 } // namespace mdr

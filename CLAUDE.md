@@ -55,7 +55,8 @@ python strumenti\rt-finto\rt_finto.py                 # registratore Custom fint
   USB non supportato. L'RT del negozio è già in servizio e non può andare in
   addestramento: sull'RT vero solo prove senza documenti fiscali (`mdr-prova-rt`, anche `--controlla`).
   Reparti e file XML di configurazione li gestisce l'utente, non c'è un tecnico.
-- POS: Custom Silk 15", **1024×768** touch, Windows 10: la **cassa** deve starci. La **gestione** si usa
+- POS: Custom Silk 15", **1024×768** touch, 4 GB, Windows 10 o **Debian 13 con Xfce** (Qt 6.8, solo la cassa:
+  `installazione/linux/`): la **cassa** deve starci e compilare su tutti e due. La **gestione** si usa
   su un monitor normale (i test controllano almeno 1280 punti di larghezza).
 
 ## Convenzioni di codice

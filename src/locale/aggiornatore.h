@@ -29,6 +29,8 @@ public:
     // repository: "proprietario/nome". Token facoltativo (repository privati).
     void configura(const QString& repository, const QString& token,
                    const QUrl& api = QUrl(QStringLiteral("https://api.github.com")));
+    // Come finisce il nome del pacchetto per questo sistema: ".zip" Windows, "-linux-amd64.tar.gz" Linux
+    static QString estensionePacchetto();
     bool configurato() const { return m_repository.count(QLatin1Char('/')) == 1; }
 
     // Controlla l'ultima release e, se è più recente, la scarica e la verifica.

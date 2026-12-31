@@ -143,9 +143,9 @@ PrimaInstallazione::PrimaInstallazione(Postazione postazione, Impostazioni impos
     negozio->setChecked(true);
     lb->addWidget(negozio);
     lb->addWidget(nota(cassa ? QStringLiteral("Il server acceso nella rete del negozio si trova da solo. Poi si "
-                                              "scrivono, una volta sola, nome e PIN di un amministratore.")
+                                              "scrivono, una volta sola, il nome di un amministratore.")
                              : QStringLiteral("Il server acceso nella rete del negozio si trova da solo. Poi, a ogni "
-                                              "apertura, si entra con il proprio nome e il PIN."),
+                                              "apertura, si entra toccando il proprio nome."),
                        benvenuto));
     lb->addSpacing(12);
     lb->addWidget(prova);
@@ -244,41 +244,33 @@ PrimaInstallazione::PrimaInstallazione(Postazione postazione, Impostazioni impos
     connect(m_server, &QLineEdit::returnPressed, this, &PrimaInstallazione::provaServer);
     connect(m_chiave, &QLineEdit::returnPressed, this, &PrimaInstallazione::provaServer);
 
-    // 3. Amministratore (solo cassa): "Avanti" controlla nome e PIN
+    // 3. Amministratore (solo cassa): "Avanti" controlla il nome
     if (cassa) {
         auto* accesso = new PaginaGuidata(QStringLiteral("Chi sta installando?"),
-                                          QStringLiteral("Nome e PIN di un amministratore, gli stessi della gestione. Serve una "
+                                          QStringLiteral("Il nome di un amministratore, lo stesso della gestione. Serve una "
                                                          "volta sola: poi la cassa resta collegata da sola."),
                                           [this] {
                                               return m_collegamento->pronto()
-                                                  || (!m_nome->text().trimmed().isEmpty() && !m_pin->text().isEmpty());
+                                                  || !m_nome->text().trimmed().isEmpty();
                                           });
         auto* la = new QVBoxLayout(accesso);
         auto* formAccesso = new QFormLayout;
         m_nome = new QLineEdit(accesso);
         m_nome->setObjectName("guida_nome");
         m_nome->setPlaceholderText(QStringLiteral("es. Mario"));
-        m_pin = new QLineEdit(accesso);
-        m_pin->setObjectName("guida_pin");
-        m_pin->setEchoMode(QLineEdit::Password);
-        m_pin->setInputMethodHints(Qt::ImhDigitsOnly);
-        m_pin->setMaxLength(8);
-        m_pin->setPlaceholderText(QStringLiteral("da 4 a 8 cifre"));
         formAccesso->addRow(QStringLiteral("Nome"), m_nome);
-        formAccesso->addRow(QStringLiteral("PIN"), m_pin);
         la->addLayout(formAccesso);
-        la->addWidget(new Tastierino({m_pin}, accesso, 44));
+        la->addWidget(new TastieraLettere(m_nome, accesso));
         m_statoAccesso = new QLabel(accesso);
         m_statoAccesso->setObjectName("guida_stato_accesso");
         m_statoAccesso->setWordWrap(true);
         la->addWidget(m_statoAccesso);
         la->addStretch();
         setPage(Accesso, accesso);
-        for (auto* campo : {m_nome, m_pin})
-            connect(campo, &QLineEdit::textChanged, accesso, &PaginaGuidata::cambiata);
+        connect(m_nome, &QLineEdit::textChanged, accesso, &PaginaGuidata::cambiata);
         connect(m_collegamento, &CollegamentoCassa::entrato, this, [this] {
             imposta(m_statoAccesso, {}, false);
-            m_pin->clear();   // già controllato: tornando indietro non si ripete
+            m_nomeEntrato = m_nome->text().trimmed();   // tornando indietro non si ripete
             m_terminale->setText(m_collegamento->proposta());
             if (currentId() == Accesso)
                 next();
@@ -288,8 +280,7 @@ PrimaInstallazione::PrimaInstallazione(Postazione postazione, Impostazioni impos
                 imposta(m_statoRt, QStringLiteral("Cassa non collegata: %1").arg(errore), true);
                 return;
             }
-            m_pin->clear();
-            m_pin->setFocus();
+            m_nome->setFocus();
             imposta(m_statoAccesso, errore, true);
         });
         connect(m_collegamento, &CollegamentoCassa::daSostituire, this, [this](const QString& codice) {
@@ -426,8 +417,8 @@ bool PrimaInstallazione::validateCurrentPage()
 {
     if (currentId() == Accesso) {
         // Con la risposta del server si va avanti da soli (CollegamentoCassa::entrato)
-        if (!m_collegamento->pronto() || !m_pin->text().isEmpty()) {
-            if (m_nome->text().trimmed().isEmpty() || m_pin->text().isEmpty())
+        if (!m_collegamento->pronto() || m_nome->text().trimmed() != m_nomeEntrato) {
+            if (m_nome->text().trimmed().isEmpty())
                 return false;
             entra();
             return false;
@@ -533,7 +524,7 @@ void PrimaInstallazione::entra()
     if (m_collegamento->inCorso())
         return;
     imposta(m_statoAccesso, QStringLiteral("Controllo in corso…"), false);
-    m_collegamento->entra(m_nome->text(), m_pin->text());
+    m_collegamento->entra(m_nome->text());
 }
 
 void PrimaInstallazione::provaRegistratore()
@@ -592,7 +583,7 @@ void PrimaInstallazione::preparaFine()
     } else {
         righe << QStringLiteral("<b>Server</b>: %1").arg(imp.server.toHtmlEscaped());
         if (!m_terminale)
-            righe << (QStringLiteral("<b>Accesso</b>: adesso e a ogni apertura si scrivono nome e PIN"));
+            righe << (QStringLiteral("<b>Accesso</b>: adesso e a ogni apertura si tocca il proprio nome"));
     }
     if (m_terminale) {
         righe << QStringLiteral("<b>Cassa</b>: %1%2").arg(imp.terminale.toHtmlEscaped(),
@@ -610,7 +601,7 @@ void PrimaInstallazione::preparaFine()
     }
     QString dopo = m_terminale ? QStringLiteral("Dopo: in Impostazioni si controllano i codici dei pagamenti e delle aliquote "
                                                 "programmati sul registratore.")
-                               : QStringLiteral("Dopo: gli utenti si creano nella scheda Operatori, con nome, PIN "
+                               : QStringLiteral("Dopo: gli utenti si creano nella scheda Operatori, con nome "
                                                 "e ruolo; le casse si collegano dal loro PC; per i dati di SystemApp c'è la lista del passaggio "
                                                 "(docs/PASSAGGIO.md).");
     m_riepilogo->setText(righe.join(QStringLiteral("<br><br>")) + QStringLiteral("<br><br><span style=\"color:#57606a\">%1</span>").arg(dopo));

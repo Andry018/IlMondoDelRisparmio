@@ -68,6 +68,12 @@ QString iconaPerTesto(const QString& testo);
 // (quelli della cassa, che scelgono da soli). Si chiama una volta (la gestione all'avvio).
 void installaIconeTasti();
 
+// Schermate della cassa, da leggere in piedi e toccare col dito: carattere 13, campi, spunte, tasti e
+// righe alti. I tasti già grandi restano come sono.
+void ingrandisciPagina(QWidget* pagina);
+// Linguette grandi per le pagine dentro una scheda della cassa
+void ingrandisciLinguette(QTabWidget* pagine);
+
 // Tabelle della gestione comode anche col dito: righe alte e testo più grande. Quelle piccole del
 // cruscotto (proprietà "compatta") e quelle con un'altezza loro restano come sono.
 void installaTabelleComode();

@@ -41,6 +41,8 @@ PAGAMENTI = {1: "CONTANTI", 2: "ASSEGNI", 3: "CARTA DI CREDITO", 4: "PAGAMENTO G
              5: "PAGAMENTO BUONO PASTO", 6: "SOSPESO", 7: "CREDITO", 8: "PAGAMENTO DIGITALE",
              9: "CUSTOM PAY", 10: "PAGAMENTO", 11: "NON RISC.SERVIZI", 12: "NON RISC.FATTURE",
              13: "NON RISC.DCR-SSN", 14: "SCONTO A PAGARE"}
+# Modi di printBarCode accettati (vedi scriviBarcode in src/fiscal/customxml.cpp); --barcode "" = nessuno
+BARCODE = {1, 2, 3}
 MATRICOLA = "STMTE000001"
 MASSIMO_STORICO = 500
 
@@ -168,6 +170,23 @@ def controlla_comandi(elementi):
     return ""
 
 
+def controlla_barcode(elementi):
+    """Codice a barre in fondo allo scontrino: solo dopo i pagamenti; --barcode dice quali modi capisce."""
+    codice = None
+    for i, el in enumerate(elementi):
+        if el.tag != "printBarCode":
+            continue
+        modo = 2 if el.get("position") else {"3": 1, "2": 3}.get(el.get("codeType"), 0)
+        if modo not in BARCODE:
+            return None, f"printBarCode {dict(el.attrib)} non accettato"
+        if any(altro.tag != "printBarCode" for altro in elementi[i:]):
+            return None, "printBarCode prima della fine dello scontrino"
+        codice = el.get("code") or ""
+        if len(codice) != 13 or not codice.isdigit():
+            return None, f"codice EAN13 non valido: {codice}"
+    return codice, None
+
+
 def riferimento(el):
     return int(el.get("docRefZ")), int(el.get("docRefNumber"))
 
@@ -196,6 +215,9 @@ def scontrino(elementi):
         return errore(5, "manca endFiscalReceipt")
 
     if apertura.tag != "beginRtDocAnnulment" and (motivo := controlla_comandi(elementi[1:-1])):
+        return errore(3, motivo)
+    barcode, motivo = controlla_barcode(elementi[1:-1])
+    if motivo:
         return errore(3, motivo)
     totale, iva, pagato, testo, righe, pagamenti = righe_documento(elementi[1:-1])
     for p in pagamenti:
@@ -246,6 +268,7 @@ def scontrino(elementi):
     rif = riferimento(apertura) if tipo != "vendita" else None
     rt.annota({"tipo": tipo, "z": rt.z, "numero": numero, "righe": righe, "pagamenti": pagamenti,
                "totale": totale, "pagato": pagato, "iva": {str(a): v for a, v in iva.items()},
+               "barcode": barcode,
                "riferimento": list(rif) if rif else None, "data_riferimento": apertura.get("docDate")})
     print(f"--- {tipo.upper()} {rt.z:04d}-{numero:04d}" + (f" (rif. {rif})" if rif else ""))
     for riga in testo:
@@ -542,6 +565,7 @@ function documento(v) {
   s.append(riga(dataOra(v.ora), "DOCUMENTO N. " + n4(v.z) + "-" + n4(v.numero)));
   s.append(el("div", "centro tenue", "RT " + MATRICOLA_RT));
   s.append(el("div", "finto", "SIMULAZIONE — NESSUN VALORE FISCALE"));
+  if (v.barcode) s.append(el("div", "centro", "||| || ||| | || |||"), el("div", "centro tenue", v.barcode));
   if (v.tipo !== "vendita") s.append(el("div", "timbro", v.tipo.toUpperCase()));
   return s;
 }
@@ -637,7 +661,7 @@ def certificato_autofirmato():
 
 
 def main():
-    global CREDENZIALI
+    global CREDENZIALI, BARCODE
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--porta", type=int, default=None, help="predefinita 8099 (8443 con --https)")
     p.add_argument("--rete", action="store_true",
@@ -647,11 +671,13 @@ def main():
     p.add_argument("--password", default="")
     p.add_argument("--aliquote", default="",
                    help='aliquote dei codici IVA 1-5, es. "22,10,4,0,0" (predefinito 22,10,4,0,5)')
+    p.add_argument("--barcode", default="1,2,3", help="modi di printBarCode accettati (predefinito tutti)")
     p.add_argument("--chiusure", type=int, default=0, help="chiusure Z già fatte (predefinito 0)")
     p.add_argument("--esenzioni", default="",
                    help='codice di esenzione delle aliquote a 0%%, es. "4=4:ESENTE" (predefinito nessuno)')
     a = p.parse_args()
     rt.chiusure = a.chiusure
+    BARCODE = {int(m) for m in a.barcode.split(",") if m.strip()}
     for voce in filter(None, (v.strip() for v in a.esenzioni.split(";"))):
         num, _, resto = voce.partition("=")
         cod, _, descr = resto.partition(":")

@@ -124,6 +124,23 @@ void Carrello::svuota()
     m_pagamenti.clear();
     m_codiceFiscale.clear();
     m_codiceLotteria.clear();
+    m_credito = Money();
+    m_codiceBarre.clear();
+}
+
+Carrello Carrello::conCreditoIncassato() const
+{
+    Carrello c = *this;
+    if (m_credito <= Money())
+        return c;
+    c.m_credito = Money();
+    for (auto& p : c.m_pagamenti)
+        if (p.tipo == TipoPagamento::Contanti) {
+            p.importo += m_credito;
+            return c;
+        }
+    c.m_pagamenti.prepend({TipoPagamento::Contanti, m_credito});
+    return c;
 }
 
 Money Carrello::totale() const

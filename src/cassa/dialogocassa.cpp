@@ -5,6 +5,7 @@
 #include "stile.h"
 #include "tastierino.h"
 
+#include <QButtonGroup>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -382,6 +383,225 @@ void DialogoLotteria::accept()
         return;
     }
     QDialog::accept();
+}
+
+// ---------------------------------------------------------------------------
+// Merce a peso
+// ---------------------------------------------------------------------------
+
+DialogoPeso::DialogoPeso(const Articolo& a, QWidget* parent)
+    : QDialog(parent)
+{
+    setWindowTitle(QStringLiteral("Quantità"));
+    setMinimumWidth(520);
+    auto* layout = new QVBoxLayout(this);
+    layout->setSpacing(10);
+    auto* nome = etichetta("peso_articolo", 16, this);
+    nome->setText(QStringLiteral("%1\n%2 al %3").arg(a.descrizione, euro(a.prezzoVendita), nomeUnita(a.unita)));
+    layout->addWidget(nome);
+    m_quanto = campo("peso_valore", 24, this);
+    m_quanto->setAlignment(Qt::AlignRight);
+    m_quanto->setPlaceholderText(QStringLiteral("%1, es. 0,350").arg(nomeUnita(a.unita)));
+    layout->addWidget(m_quanto);
+    auto* totale = etichetta("peso_totale", 16, this);
+    layout->addWidget(totale);
+    layout->addWidget(new Tastierino({m_quanto}, this, 60, true), 1);
+    auto* sotto = new QHBoxLayout;
+    auto* annulla = bottone(QStringLiteral("Torna alla cassa"), "peso_annulla", this);
+    auto* ok = bottone(QStringLiteral("Metti nello scontrino"), "peso_ok", this, true);
+    sotto->addWidget(annulla, 1);
+    sotto->addWidget(ok, 2);
+    layout->addLayout(sotto);
+    auto ricalcola = [this, totale, ok, prezzo = a.prezzoVendita] {
+        const auto q = quantita();
+        ok->setEnabled(q.has_value());
+        totale->setText(q ? QStringLiteral("Totale %1").arg(euro(prezzo * *q)) : QStringLiteral("Totale —"));
+    };
+    connect(m_quanto, &QLineEdit::textChanged, this, ricalcola);
+    connect(m_quanto, &QLineEdit::returnPressed, ok, &QPushButton::click);
+    connect(annulla, &QPushButton::clicked, this, &QDialog::reject);
+    connect(ok, &QPushButton::clicked, this, &QDialog::accept);
+    ricalcola();
+    m_quanto->setFocus();
+}
+
+std::optional<Quantita> DialogoPeso::quantita() const
+{
+    const auto q = Quantita::parse(m_quanto->text());
+    return q && *q > Quantita() ? q : std::nullopt;
+}
+
+// ---------------------------------------------------------------------------
+// Codice fiscale
+// ---------------------------------------------------------------------------
+
+DialogoCodiceFiscale::DialogoCodiceFiscale(const QString& spiegazione, const QString& attuale, QWidget* parent)
+    : QDialog(parent)
+{
+    setWindowTitle(QStringLiteral("Codice fiscale del cliente"));
+    auto* layout = new QVBoxLayout(this);
+    auto* spiega = etichetta("cf_spiega", 13, this);
+    spiega->setText(spiegazione);
+    layout->addWidget(spiega);
+    m_codice = campo("cf_codice", 22, this);
+    m_codice->setMaxLength(24);   // con spazi o trattini: si tolgono
+    m_codice->setText(attuale);
+    m_codice->selectAll();
+    layout->addWidget(m_codice);
+    m_errore = etichetta("cf_errore", 13, this);
+    m_errore->setStyleSheet(rosso());
+    layout->addWidget(m_errore);
+    auto* tasti = new QHBoxLayout;
+    tasti->addWidget(new TastieraLettere(m_codice, this), 3);
+    tasti->addWidget(new Tastierino({m_codice}, this, 48), 1);
+    layout->addLayout(tasti);
+    auto* sotto = new QHBoxLayout;
+    auto* annulla = bottone(QStringLiteral("Torna alla cassa"), "cf_annulla", this);
+    auto* ok = bottone(QStringLiteral("Metti sullo scontrino"), "cf_ok", this, true);
+    sotto->addWidget(annulla, 1);
+    sotto->addWidget(ok, 2);
+    layout->addLayout(sotto);
+    connect(annulla, &QPushButton::clicked, this, &QDialog::reject);
+    connect(ok, &QPushButton::clicked, this, &DialogoCodiceFiscale::accept);
+    connect(m_codice, &QLineEdit::returnPressed, this, &DialogoCodiceFiscale::accept);
+    // Vuoto è una scelta: il tasto lo dice, così non sembra di aver messo un codice
+    auto aggiorna = [this, ok] {
+        m_errore->clear();
+        ok->setText(codice().isEmpty() ? QStringLiteral("Senza codice fiscale") : QStringLiteral("Metti sullo scontrino"));
+        const QString t = m_codice->text();
+        if (t != t.toUpper()) {
+            const int p = m_codice->cursorPosition();
+            m_codice->setText(t.toUpper());
+            m_codice->setCursorPosition(p);
+        }
+    };
+    connect(m_codice, &QLineEdit::textChanged, this, aggiorna);
+    aggiorna();
+    m_codice->setFocus();
+}
+
+QString DialogoCodiceFiscale::codice() const
+{
+    return normalizzaCodiceFiscale(m_codice->text());
+}
+
+void DialogoCodiceFiscale::accept()
+{
+    if (!codice().isEmpty() && !codiceFiscaleValido(codice())) {
+        m_errore->setText(QStringLiteral("Codice non valido (%1 caratteri): 16 per il codice fiscale, 11 cifre per la partita IVA.")
+                              .arg(codice().size()));
+        return;
+    }
+    QDialog::accept();
+}
+
+// ---------------------------------------------------------------------------
+// Articolo libero
+// ---------------------------------------------------------------------------
+
+DialogoArticoloLibero::DialogoArticoloLibero(const QList<Reparto>& reparti, std::optional<Money> prezzo, QWidget* parent)
+    : QDialog(parent)
+{
+    setWindowTitle(QStringLiteral("Articolo libero"));
+    setMinimumWidth(960);
+    auto* layout = new QVBoxLayout(this);
+    layout->setSpacing(8);
+    auto* campi = new QGridLayout;
+    auto metti = [&](const char* nome, const QString& scritta, const QString& esempio, int colonna, int larga) {
+        auto* e = etichetta("", 12, this);
+        e->setText(scritta);
+        auto* c = campo(nome, 18, this);
+        c->setPlaceholderText(esempio);
+        campi->addWidget(e, 0, colonna);
+        campi->addWidget(c, 1, colonna);
+        campi->setColumnStretch(colonna, larga);
+        connect(c, &QLineEdit::textChanged, this, &DialogoArticoloLibero::ricalcola);
+        return c;
+    };
+    m_descrizione = metti("libero_descrizione", QStringLiteral("Descrizione (facoltativa)"), QStringLiteral("es. Secchio blu"), 0, 5);
+    m_prezzo = metti("libero_prezzo", QStringLiteral("Prezzo"), QStringLiteral("es. 2,50"), 1, 2);
+    m_quantita = metti("libero_quantita", QStringLiteral("Quantità"), {}, 2, 2);
+    m_descrizione->setMaxLength(38);
+    layout->addLayout(campi);
+
+    // Reparti da toccare: le scritte si accorciano, l'IVA c'è sempre
+    auto* griglia = new QGridLayout;
+    griglia->setSpacing(6);
+    m_reparti = new QButtonGroup(this);
+    const int perRiga = reparti.size() <= 5 ? std::max(1, int(reparti.size())) : 6;
+    for (int i = 0; i < reparti.size(); ++i) {
+        const auto& r = reparti[i];
+        const QString iva = r.iva.natura.isEmpty() ? QStringLiteral("IVA %1%").arg(r.iva.basisPoints / 100.0, 0, 'f', r.iva.basisPoints % 100 ? 1 : 0)
+                                                   : r.iva.natura;
+        const QString nome = QStringLiteral("%1 %2").arg(r.numero).arg(r.descrizione);
+        auto* b = bottone(QStringLiteral("%1\n%2").arg(nome.size() > 16 ? nome.left(15) + QStringLiteral("…") : nome, iva), "", this);
+        b->setObjectName(QStringLiteral("libero_reparto_%1").arg(r.numero));
+        b->setToolTip(r.descrizione);
+        b->setFont(fontGrande(b->font(), 11, true));
+        b->setMinimumWidth(60);
+        b->setCheckable(true);
+        b->setChecked(i == 0);
+        m_reparti->addButton(b, r.numero);
+        griglia->addWidget(b, i / perRiga, i % perRiga);
+    }
+    layout->addLayout(griglia);
+
+    auto* tasti = new QHBoxLayout;
+    tasti->setSpacing(12);
+    tasti->addWidget(new TastieraLettere({m_descrizione}, this), 3);
+    // I numeri vanno nell'ultimo campo toccato, le lettere sempre nella descrizione
+    tasti->addWidget(new Tastierino({m_prezzo, m_quantita, m_descrizione}, this, 46, true), 1);
+    layout->addLayout(tasti, 1);
+
+    auto* sotto = new QHBoxLayout;
+    m_totale = etichetta("libero_totale", 15, this);
+    auto* annulla = bottone(QStringLiteral("Torna alla cassa"), "libero_annulla", this);
+    m_ok = bottone(QStringLiteral("Metti nello scontrino"), "libero_ok", this, true);
+    sotto->addWidget(m_totale, 3);
+    sotto->addWidget(annulla, 2);
+    sotto->addWidget(m_ok, 3);
+    layout->addLayout(sotto);
+    connect(annulla, &QPushButton::clicked, this, &QDialog::reject);
+    connect(m_ok, &QPushButton::clicked, this, &QDialog::accept);
+    for (auto* c : {m_descrizione, m_prezzo, m_quantita})
+        connect(c, &QLineEdit::returnPressed, m_ok, &QPushButton::click);
+    if (prezzo)
+        m_prezzo->setText(prezzo->toString());
+    m_quantita->setText(QStringLiteral("1"));
+    ricalcola();
+    (prezzo ? m_descrizione : m_prezzo)->setFocus();
+}
+
+void DialogoArticoloLibero::ricalcola()
+{
+    if (!m_ok)
+        return;
+    const auto p = this->prezzo();
+    const auto q = quantita();
+    m_ok->setEnabled(p && q && m_reparti->checkedId() >= 0);
+    m_totale->setText(p && q ? QStringLiteral("Totale %1").arg(euro(*p * *q)) : QStringLiteral("Totale —"));
+}
+
+QString DialogoArticoloLibero::descrizione() const
+{
+    return m_descrizione->text().simplified();
+}
+
+std::optional<Money> DialogoArticoloLibero::prezzo() const
+{
+    const auto p = Money::parse(m_prezzo->text());
+    return p && *p > Money() ? p : std::nullopt;
+}
+
+std::optional<Quantita> DialogoArticoloLibero::quantita() const
+{
+    const auto q = Quantita::parse(m_quantita->text());
+    return q && *q > Quantita() ? q : std::nullopt;
+}
+
+int DialogoArticoloLibero::reparto() const
+{
+    return m_reparti->checkedId();
 }
 
 } // namespace mdr

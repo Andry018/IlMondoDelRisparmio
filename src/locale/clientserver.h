@@ -47,9 +47,9 @@ public:
 
     // Solo per il PC di una cassa: account e password casuale dati dal server (CollegamentoCassa).
     void accedi(const QString& account, const QString& password);
-    // Una persona: nome e PIN, controllati dal server (accesso.token_pin). Stessi segnali di
+    // Una persona: basta il nome, senza PIN (accesso.token_pin sul server). Stessi segnali di
     // accedi(); accessoRiuscito porta il nome.
-    void accediConPin(const QString& nome, const QString& pin);
+    void accediConNome(const QString& nome);
     void esci();
 
     // Per mostrarlo: "mario@negozio.lan", salvato dalle versioni fino alla 0.4.6, è "mario"

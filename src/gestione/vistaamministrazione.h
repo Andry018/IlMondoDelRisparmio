@@ -28,7 +28,7 @@ private:
     TabellaServer* m_tabella = nullptr;
 };
 
-// Operatori (solo amministratore): nome, ruolo, codice per la cassa, PIN, attivo.
+// Operatori (solo amministratore): nome e ruolo.
 // Gli account di accesso si creano sul server (Supabase Studio): qui si gestisce il resto.
 class VistaOperatori : public VistaServer {
     Q_OBJECT
@@ -42,7 +42,6 @@ signals:
 
 private:
     void modifica(const QJsonObject& operatore);
-    void impostaPin();
     void nuovoUtente();
     void eliminaUtente();
     // Le casse si collegano dal loro PC (CollegamentoCassa): qui si vedono e si eliminano

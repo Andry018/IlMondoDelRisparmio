@@ -114,8 +114,8 @@ login e RLS. Sul Supabase self-hosted (Kong) non c'è: lì la chiave si copia da
 
 | Chi | Login | Ruolo sul server | Operatore delle vendite |
 |---|---|---|---|
-| **Cassa** | account del PC, creato da [`collega_cassa`](#collega_cassa) e sempre collegato: nessuno lo vede né lo scrive | `cassiere` | da nome + PIN, nel campo `operatore_id` |
-| **Gestione e palmare** (dalla 0.4.7) | nome + PIN dell'operatore (`grant_type=pin`) | il suo ruolo | l'operatore collegato |
+| **Cassa** | account del PC, creato da [`collega_cassa`](#collega_cassa) e sempre collegato: nessuno lo vede né lo scrive | `cassiere` | dal nome toccato, nel campo `operatore_id` |
+| **Gestione e palmare** (dalla 0.4.7) | solo il nome dell'operatore (`grant_type=pin`) | il suo ruolo | l'operatore collegato |
 
 L'account del terminale è collegato a `terminali.utente_id` (lo fa `collega_cassa`).
 Eliminando la cassa l'account sparisce e il suo PC non si collega più.
@@ -128,17 +128,18 @@ curl -X POST 'http://<ip-server>:8000/auth/v1/token?grant_type=password' \
   -d '{"email": "<email di collega_cassa>", "password": "<password di collega_cassa>"}'
 ```
 
-Gestione, con nome e PIN (solo server nativo su Windows, `accesso.token_pin`):
+Gestione, col solo nome (solo server nativo su Windows, `accesso.token_pin`):
 
 ```bash
 curl -X POST 'http://<ip-server>:8000/auth/v1/token?grant_type=pin' \
   -H 'apikey: <ANON_KEY>' -H 'Content-Type: application/json' \
-  -d '{"nome": "mario", "pin": "1234"}'
+  -d '{"nome": "mario"}'
 ```
 
 `nome` è il nome dell'operatore, senza badare a maiuscole e spazi ai lati (o il vecchio nome utente, per
 chi c'era prima della 0.4.7). La risposta ha anche `user.nome`. Entrano tutti i ruoli; la gestione rifiuta
-da sé il `cassiere`. Errori: 400 `Nome o PIN non corretti`; 429 dopo 5 PIN sbagliati in 15 minuti.
+da sé il `cassiere`. Dal 31/12/2026 il PIN non serve: un `pin` mandato dai programmi di prima
+si ignora. Errori: 400 `Nessun utente si chiama così` (anche se disattivato, o se sono in due con quel nome).
 
 Risposta (campi utili): `access_token` (JWT, scade dopo `expires_in` secondi, di norma 3600),
 `refresh_token`, `user.id`.
@@ -157,7 +158,9 @@ curl -X POST 'http://<ip-server>:8000/auth/v1/token?grant_type=refresh_token' \
 **senza errore** e le RPC rispondono 403. Il client deve mostrare "non abilitato" invece di
 un catalogo vuoto.
 
-### PIN degli operatori alla cassa
+### PIN degli operatori alla cassa (fino alla 0.9.5)
+
+Dalla 0.9.6 nessun programma chiede più il PIN. Questa parte resta per le casse non ancora aggiornate.
 
 La cassa scarica [`v_operatori_cassa`](#v_operatori_cassa) (solo l'account di un terminale o
 l'amministratore la vedono) e la tiene in SQLite, così l'operatore si identifica anche offline:
@@ -1020,11 +1023,11 @@ Errori: `42501`; `P0001` `Il PIN deve avere da 4 a 8 cifre`, `Operatore <id> ine
 <a id="verifica_pin"></a>
 ### `crea_utente`, `modifica_utente`, `elimina_utente`
 
-Un utente è **nome, PIN e ruolo** (migrazione `20261229120000_nome_pin_ruolo.sql`): niente email, password
-o codici. Solo amministratore.
+Un utente è **nome e ruolo** (migrazioni `20261229120000_nome_pin_ruolo.sql` e `20261231100000_senza_pin.sql`):
+niente email, password o codici. `pin` è facoltativo. Solo amministratore.
 
 ```
-POST /rest/v1/rpc/crea_utente      { "p": { "nome": "Mario", "pin": "1234", "ruolo": "cassiere" } }   → uuid
+POST /rest/v1/rpc/crea_utente      { "p": { "nome": "Mario", "ruolo": "cassiere" } }   → uuid
 POST /rest/v1/rpc/modifica_utente  { "p": { "id": "<uuid>", "nome": "Mario R.", "ruolo": "responsabile", "attivo": true } }
 POST /rest/v1/rpc/elimina_utente   { "p_id": "<uuid>" }
 ```

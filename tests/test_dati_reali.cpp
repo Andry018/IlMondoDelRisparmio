@@ -147,7 +147,7 @@ private slots:
         QTimer::singleShot(0, this, [&] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
             QVERIFY(d);
-            QVERIFY(d->prova(operatore[0], operatore[1]));
+            QVERIFY(d->scegli(operatore[0]));
             d->accept();
             chiesto = true;
         });
@@ -181,7 +181,7 @@ private slots:
         finestra.resize(1024, 768);
         finestra.show();
         QSignalSpy verificato(&finestra, &FinestraGestione::accessoVerificato);
-        finestra.findChild<ClientServer*>()->accediConPin(env("MDR_PROVA_AMMINISTRATORE"), env("MDR_PROVA_AMMINISTRATORE_PIN"));
+        finestra.findChild<ClientServer*>()->accediConNome(env("MDR_PROVA_AMMINISTRATORE"));
         QTRY_VERIFY_WITH_TIMEOUT(!verificato.isEmpty() && !finestra.ruolo().isEmpty(), 15000);
         QCOMPARE(finestra.ruolo(), QStringLiteral("amministratore"));
 

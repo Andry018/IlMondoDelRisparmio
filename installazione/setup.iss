@@ -56,7 +56,7 @@ const
 var
   PaginaRuolo: TInputOptionWizardPage;      // Cassa / Ufficio con server / Ufficio senza / Tutti
   PaginaServer: TInputOptionWizardPage;     // server nuovo / trasloco
-  PaginaAccount: TInputQueryWizardPage;     // primo amministratore: nome e PIN
+  PaginaAccount: TInputQueryWizardPage;     // primo amministratore: nome
   PaginaTrasloco: TInputDirWizardPage;      // cartella MDR-trasloco-...
   PaginaOpzioni: TInputOptionWizardPage;    // anche la cassa, rete privata
   PaginaAvvio: TInputOptionWizardPage;      // Tutti e due: cassa all'accensione
@@ -132,10 +132,8 @@ begin
 
   PaginaAccount := CreateInputQueryPage(PaginaServer.ID, 'Primo amministratore',
     'Con questo utente si entra nella gestione e si creano gli altri.',
-    'Nome: come comparirà nel programma (es. Mario). PIN: da 4 a 8 cifre, si scrive a ogni apertura della gestione.');
+    'Nome: come comparirà nel programma (es. Mario). Gli altri utenti si creano poi dalla gestione.');
   PaginaAccount.Add('Nome:', False);
-  PaginaAccount.Add('PIN:', True);
-  PaginaAccount.Add('Ripetere il PIN:', True);
 
   PaginaTrasloco := CreateInputDirPage(PaginaAccount.ID, 'Trasloco da un altro PC',
     'Scegliere la cartella MDR-trasloco-... creata sul PC vecchio.',
@@ -169,15 +167,6 @@ begin
   else if PageID = PaginaAvvio.ID then Result := Ruolo <> 'Tutti';
 end;
 
-function PinValido(Pin: String): Boolean;
-var
-  I: Integer;
-begin
-  Result := (Length(Pin) >= 4) and (Length(Pin) <= 8);
-  for I := 1 to Length(Pin) do
-    if (Pin[I] < '0') or (Pin[I] > '9') then Result := False;
-end;
-
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Nome: String;
@@ -187,12 +176,6 @@ begin
     Nome := Trim(PaginaAccount.Values[0]);
     if (Nome = '') or (Pos('"', Nome) > 0) or (Pos('@', Nome) > 0) then begin
       MsgBox('Scrivere il nome, es. Mario.', mbError, MB_OK);
-      Result := False;
-    end else if not PinValido(PaginaAccount.Values[1]) then begin
-      MsgBox('Il PIN deve avere da 4 a 8 cifre (solo numeri).', mbError, MB_OK);
-      Result := False;
-    end else if PaginaAccount.Values[1] <> PaginaAccount.Values[2] then begin
-      MsgBox('I due PIN non sono uguali.', mbError, MB_OK);
       Result := False;
     end;
   end else if CurPageID = PaginaTrasloco.ID then begin
@@ -234,7 +217,7 @@ end;
 
 procedure InstallaServer;
 var
-  Parametri, FilePin: String;
+  Parametri: String;
   Codice: Integer;
 begin
   WizardForm.StatusLabel.Caption := 'Installazione del server del negozio (finestra a parte, qualche minuto)...';
@@ -243,10 +226,7 @@ begin
   if Trasloco then
     Parametri := Parametri + ' -Importa "' + RemoveBackslashUnlessRoot(PaginaTrasloco.Values[0]) + '"'
   else if ServerNuovo then begin
-    // Il PIN passa in un file (il server lo legge e lo cancella), mai sulla riga di comando
-    FilePin := ExpandConstant('{tmp}\amministratore.txt');
-    SaveStringsToUTF8File(FilePin, [PaginaAccount.Values[1]], False);
-    Parametri := Parametri + ' -Amministratore "' + Trim(PaginaAccount.Values[0]) + '" -FilePin "' + FilePin + '"';
+    Parametri := Parametri + ' -Amministratore "' + Trim(PaginaAccount.Values[0]) + '"';
   end;
   if ServerNuovo and (Trim(PaginaBackup.Values[0]) <> '') then
     Parametri := Parametri + ' -BackupCopia "' + RemoveBackslashUnlessRoot(Trim(PaginaBackup.Values[0])) + '"';

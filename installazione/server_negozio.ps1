@@ -14,7 +14,6 @@ param(
     [int]$Porta = 8000,
     [string]$Importa = "",          # trasloco: cartella MDR-trasloco-... (esporta_server.ps1 sul PC vecchio)
     [string]$Amministratore = "",   # nome del primo amministratore (senza domande)
-    [string]$FilePin = "",          # PIN dell'amministratore in un file (letto e cancellato subito)
     [string]$BackupCopia = "",
     [switch]$SenzaDomande,         # per il programma di installazione grafico: tutto dai parametri
     [string]$FileEsito = "",       # aggiornamento da aggiorna.ps1: qui si scrive "OK" oppure "ERRORE|motivo"
@@ -24,11 +23,6 @@ param(
 $ErrorActionPreference = "Continue"
 # Dal programma di installazione grafico la finestra si chiude da sola: resta il registro
 if ($SenzaDomande) { Start-Transcript -Path (Join-Path $env:TEMP "mdr_server_negozio.log") -Force | Out-Null }
-$PinAmministratore = ""
-if ($FilePin -and (Test-Path $FilePin)) {
-    $PinAmministratore = [System.IO.File]::ReadAllText($FilePin).Trim()
-    Remove-Item -Force $FilePin -ErrorAction SilentlyContinue
-}
 
 function Esito([string]$testo) {
     if ($FileEsito) { [System.IO.File]::WriteAllText($FileEsito, $testo, (New-Object System.Text.UTF8Encoding($false))) }
@@ -124,7 +118,6 @@ if ($Importa) {
     }
     if ($Amministratore) {
         $parametri["Amministratore"] = $Amministratore
-        if ($PinAmministratore) { $parametri["PinAmministratore"] = $PinAmministratore }
     }
 }
 if ($nuovo -and -not $BackupCopia -and -not $SenzaDomande) {

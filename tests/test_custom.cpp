@@ -606,6 +606,92 @@ private slots:
         QVERIFY(richieste.last().contains("beginFiscalReceipt"));
     }
 
+    void codice_a_barre_in_fondo()
+    {
+        auto conf = ConfigurazioneCustom::predefinita();
+        auto c = carrelloDiProva();
+        c.impostaCodiceBarre(QStringLiteral("9912345678909"));
+        QVERIFY(!xmlScontrino(c, conf).contains("printBarCode"));   // spento finché non si prova
+        for (int modo = 1; modo <= kModiBarcode; ++modo) {
+            conf.barcode = modo;
+            const auto xml = xmlScontrino(c, conf);
+            const int dove = xml.indexOf("<printBarCode ");
+            QVERIFY(dove > xml.lastIndexOf("printRecTotal"));
+            QVERIFY(dove < xml.indexOf("endFiscalReceiptCut"));
+            QVERIFY(xml.contains("code=\"9912345678909\""));
+            const auto prova = xmlProvaBarcode(modo, QStringLiteral("9912345678909"));
+            QVERIFY(prova.contains("printerNotFiscal") && prova.contains("printBarCode"));
+            QVERIFY(!prova.contains("Fiscal>") || !prova.contains("beginFiscalReceipt"));
+        }
+        c.impostaCodiceBarre({});
+        QVERIFY(!xmlScontrino(c, conf).contains("printBarCode"));
+    }
+
+    // Il registratore non vuole il codice a barre: la vendita esce lo stesso, senza, una volta sola
+    void codice_a_barre_rifiutato()
+    {
+        for (const bool uscitoLoStesso : {false, true}) {
+            QList<QByteArray> richieste;
+            int numero = 7;
+            QString totale = QStringLiteral("12.00");
+            auto trasporto = std::make_unique<TrasportoFinto>(richieste, [&](const QByteArray& xml) {
+                if (xml.contains("getInfo"))
+                    return ok(info(41));
+                if (xml.contains("getVatTotalsOnDemand"))
+                    return ok(ultimo(numero, totale));
+                if (xml.contains("resetPrinter"))
+                    return ok(risposta({}));
+                if (xml.contains("printBarCode")) {
+                    if (uscitoLoStesso) {
+                        ++numero;
+                        totale = QStringLiteral("7.70");
+                    }
+                    return ok(risposta({}, false, 3));
+                }
+                ++numero;
+                totale = QStringLiteral("7.70");
+                return ok(risposta(QStringLiteral("<nClose>0042</nClose><fiscalDoc>%1</fiscalDoc>").arg(numero, 4, 10, QChar('0'))));
+            });
+            auto conf = ConfigurazioneCustom::predefinita();
+            conf.barcode = 1;
+            StampanteCustomXml rt(std::move(trasporto), conf);
+            rt.impostaPausaRiprova(0);
+            auto c = carrelloDiProva();
+            c.impostaCodiceBarre(QStringLiteral("9912345678909"));
+            const auto e = rt.emettiDocumentoCommerciale(c);
+            QVERIFY2(e.ok, qPrintable(e.errore));
+            QCOMPARE(e.numeroDocumento, 8);
+            QCOMPARE(numero, 8);   // un documento solo
+            QVERIFY(e.avvisi.join(' ').contains(QStringLiteral("codice a barre")));
+            QCOMPARE(rt.modoBarcode(), 0);
+            const auto scontrini = std::count_if(richieste.cbegin(), richieste.cend(), [](const QByteArray& r) { return r.contains("beginFiscalReceipt"); });
+            QCOMPARE(scontrini, uscitoLoStesso ? 1 : 2);
+        }
+    }
+
+    // Carta finita col codice a barre acceso: non è colpa sua, resta acceso e non si riprova
+    void codice_a_barre_e_carta_finita()
+    {
+        QList<QByteArray> richieste;
+        auto trasporto = std::make_unique<TrasportoFinto>(richieste, [](const QByteArray& xml) {
+            if (xml.contains("getInfo"))
+                return ok(info(41));
+            if (xml.contains("getVatTotalsOnDemand"))
+                return ok(ultimo(7, QStringLiteral("12.00")));
+            if (xml.contains("resetPrinter"))
+                return ok(risposta({}));
+            return ok(risposta({}, false, 16));
+        });
+        auto conf = ConfigurazioneCustom::predefinita();
+        conf.barcode = 1;
+        StampanteCustomXml rt(std::move(trasporto), conf);
+        auto c = carrelloDiProva();
+        c.impostaCodiceBarre(QStringLiteral("9912345678909"));
+        QVERIFY(!rt.emettiDocumentoCommerciale(c).ok);
+        QCOMPARE(rt.modoBarcode(), 1);
+        QCOMPARE(std::count_if(richieste.cbegin(), richieste.cend(), [](const QByteArray& r) { return r.contains("beginFiscalReceipt"); }), 1);
+    }
+
     void scontrino_rifiutato()
     {
         QList<QByteArray> richieste;

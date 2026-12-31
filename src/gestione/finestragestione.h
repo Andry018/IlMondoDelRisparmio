@@ -35,7 +35,7 @@ class VistaServer;
 // Finestra di mdr-gestione: anagrafiche e amministrazione. Non emette scontrini e non usa il
 // registratore, quindi può girare su qualsiasi PC accanto a mdr-cassa.
 //
-// Con un server configurato all'apertura c'è solo la schermata di accesso (nome e PIN): le schede
+// Con un server configurato all'apertura c'è solo la schermata di accesso (si tocca il nome): le schede
 // compaiono dopo. Le schede che lavorano sul server si abilitano solo con un accesso valido e un ruolo adatto
 // (ruolo_corrente): amministratore e responsabile tutto, magazziniere solo il magazzino.
 class FinestraGestione : public FinestraBase {
@@ -77,7 +77,7 @@ private:
     void abilita(const QString& ruolo, const QString& messaggio);
     void sondaServer();      // dalla schermata di accesso: il server risponde? (senza essere collegati)
     void serverSondato(bool risponde);
-    void mostraAccesso();    // schermata con nome e PIN al posto delle schede
+    void mostraAccesso();    // schermata con i nomi al posto delle schede
     void ricordaNomi(QStringList nomi);   // da toccare alla prossima apertura (accesso/nomi nel file .ini)
     void leggiAnni();        // dal primo anno con vendite o fatture a oggi (accesso/primo_anno nel file .ini)
     void apriTrovato(const QString& tipo, const QJsonObject& riga);   // risultato di CercaOvunque

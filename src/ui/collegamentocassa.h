@@ -16,7 +16,7 @@ namespace mdr {
 class ClientServer;
 
 // Collega questo PC al server come una delle casse del negozio (CASSA1, CASSA2...): un
-// amministratore scrive nome e PIN, il server prepara il collegamento (collega_cassa) e il
+// amministratore scrive il suo nome, il server prepara il collegamento (collega_cassa) e il
 // programma lo usa subito. Da lì in poi il PC resta collegato da solo: niente password da
 // scrivere o da conservare. La sessione dell'amministratore non si salva.
 // Usata dalla prima installazione e da Impostazioni > "Collega la cassa...".
@@ -27,7 +27,7 @@ public:
     explicit CollegamentoCassa(QObject* parent = nullptr);
 
     void configura(const QUrl& server, const QString& apiKey);   // un altro server: si ricomincia
-    void entra(const QString& nome, const QString& pin);         // → entrato() o errore()
+    void entra(const QString& nome);         // → entrato() o errore()
     bool pronto() const { return m_entrato; }                    // amministratore riconosciuto
     bool inCorso() const { return m_inCorso; }
 
@@ -62,7 +62,7 @@ private:
     bool m_inCorso = false;
 };
 
-// Impostazioni della cassa: nome e PIN di un amministratore e quale cassa è questo PC.
+// Impostazioni della cassa: nome di un amministratore e quale cassa è questo PC.
 class DialogoCollegaCassa : public QDialog {
     Q_OBJECT
 
@@ -82,7 +82,6 @@ private:
 
     CollegamentoCassa* m_collegamento;
     QLineEdit* m_nome;
-    QLineEdit* m_pin;
     QLineEdit* m_cassa;
     QCheckBox* m_sostituisci;
     QLabel* m_stato;

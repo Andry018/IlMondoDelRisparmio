@@ -80,6 +80,39 @@ private slots:
         QCOMPARE(aggiungiIva(Money::fromCents(1000), iva22).cents(), 1220);
     }
 
+    void codice_a_barre_dello_scontrino()
+    {
+        const QUuid id(QStringLiteral("ffffffff-1234-4321-8888-0123456789ab"));
+        const QString codice = codiceScontrino(id);
+        QCOMPARE(codice.left(12), QStringLiteral("994294967295"));
+        QVERIFY(barcodeValido(codice));
+        QCOMPARE(idDaCodiceScontrino(codice), QStringLiteral("ffffffff"));
+        const QUuid zeri(QStringLiteral("0000000a-1234-4321-8888-0123456789ab"));
+        QCOMPARE(idDaCodiceScontrino(codiceScontrino(zeri)), QStringLiteral("0000000a"));
+        QVERIFY(idDaCodiceScontrino(QStringLiteral("4006381333931")).isEmpty());   // un articolo
+        QVERIFY(idDaCodiceScontrino(QString(codice).replace(12, 1, QChar('x'))).isEmpty());
+        QVERIFY(idDaCodiceScontrino(QStringLiteral("9999999999994")).isEmpty());   // oltre 8 cifre esadecimali
+    }
+
+    void credito_del_cambio()
+    {
+        Carrello c;
+        c.aggiungiRiga(RigaCarrello{QUuid::createUuid(), QStringLiteral("Pane"), QStringLiteral("1"), {2200, {}},
+                                Quantita::pezzi(1), Money::fromCents(500)});
+        c.impostaCredito(Money::fromCents(300));
+        QCOMPARE(c.residuo().cents(), 200);
+        c.aggiungiPagamento({TipoPagamento::Carta, Money::fromCents(200)});
+        QVERIFY(c.residuo().isZero());
+        const auto daEmettere = c.conCreditoIncassato();
+        QVERIFY(daEmettere.credito().isZero());
+        QVERIFY(daEmettere.residuo().isZero());
+        QCOMPARE(daEmettere.pagamenti().size(), 2);
+        QCOMPARE(daEmettere.pagamenti().first().tipo, TipoPagamento::Contanti);
+        QCOMPARE(daEmettere.pagamenti().first().importo.cents(), 300);
+        c.svuota();
+        QVERIFY(c.credito().isZero());
+    }
+
     void barcode()
     {
         QVERIFY(barcodeValido("4006381333931"));

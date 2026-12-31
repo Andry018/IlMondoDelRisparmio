@@ -24,7 +24,7 @@ trovare i problemi adesso e non il giorno del passaggio.
       fatto: il registratore dice se lo conosce, senza annullarlo. Tenere il registro
       (`Documenti\prova-rt`): serve per correggere il programma se qualche passo dà errore.
 - [ ] Una cassa in **modalità prova** (Impostazioni > Registratore: stampa non fiscale): al primo avvio la
-      cassa apre la **prima installazione guidata** (il server si trova da solo, nome e PIN di
+      cassa apre la **prima installazione guidata** (il server si trova da solo, nome di
       un amministratore, codice CASSA1, indirizzo del registratore con *Prova registratore*), poi vendite in contanti e carta, uno sconto. Resi, annulli e chiusura Z in modalità prova non si fanno: si
       provano il giorno del passaggio.
 - [ ] Staccare il cavo di rete della cassa, fare due vendite, riattaccarlo: devono arrivare al
@@ -57,7 +57,7 @@ Alla fine il database di prova si butta: il giorno del passaggio si ricarica tut
 4. [ ] `estrai.ps1` e `carica.ps1` sul server. Controllare i conteggi e `anomalie.txt`.
 5. [ ] Backup subito (`backup.ps1`), prima di qualsiasi vendita.
 6. [ ] Casse: prima installazione guidata (o `mdr-cassa --prima-installazione` se la cassa era
-       già configurata) con nome e PIN di un amministratore, prima sincronizzazione (14.000 articoli:
+       già configurata) col nome di un amministratore, prima sincronizzazione (14.000 articoli:
        una decina di secondi), *Prova collegamento* col registratore **vero** (non addestramento).
        In basso a sinistra **non** deve esserci nessuna striscia rossa (né "ADDESTRAMENTO" né
        "SIMULATORE"): con la striscia gli scontrini non sono fiscali.

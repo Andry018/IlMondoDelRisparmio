@@ -11,6 +11,7 @@ add_library(mdr_cassa STATIC
     dialogofattura.h     dialogofattura.cpp
     dialogooperatore.h   dialogooperatore.cpp
     aspettocassa.h       aspettocassa.cpp
+    editorlinguette.h    editorlinguette.cpp
     vistaaspetto.h       vistaaspetto.cpp
     schermocliente.h     schermocliente.cpp
     schermatalinguette.h schermatalinguette.cpp
@@ -24,5 +25,8 @@ target_link_libraries(mdr_cassa PUBLIC mdr_ui mdr_fiscal)
 
 # Logo (risorse/icona.svg, da cui icona.png e icona.ico): finestra ed eseguibile
 qt_add_resources(MDR_ICONA_CASSA risorse/icona.qrc)
-add_executable(mdr-cassa WIN32 main.cpp ${MDR_ICONA_CASSA} risorse/mdr-cassa.rc)
+add_executable(mdr-cassa WIN32 main.cpp ${MDR_ICONA_CASSA})
+if(WIN32)
+    target_sources(mdr-cassa PRIVATE risorse/mdr-cassa.rc)
+endif()
 target_link_libraries(mdr-cassa PRIVATE mdr_cassa)

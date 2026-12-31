@@ -25,18 +25,24 @@ namespace {
 
 std::optional<bool> s_pcDelServer;
 
-// Gli argomenti con cui ripartire dopo l'aggiornamento: quelli attuali, senza quelli di aggiorna.ps1.
-QString argomentiDiRiavvio()
+// Gli argomenti con cui ripartire dopo l'aggiornamento: quelli attuali, senza quelli di aggiorna.ps1 (.sh).
+QStringList argomentiDiRiavvio()
 {
-    QStringList parti;
-    const auto argomenti = QCoreApplication::arguments().mid(1);
-    for (const auto& a : argomenti) {
-        if (a == QLatin1String("--conferma-avvio") || a == QLatin1String("--dopo-aggiornamento"))
-            continue;
-        parti << (a.contains(QLatin1Char(' ')) ? QLatin1Char('"') + a + QLatin1Char('"') : a);
-    }
-    return parti.join(QLatin1Char(' '));
+    QStringList argomenti = QCoreApplication::arguments().mid(1);
+    argomenti.removeAll(QStringLiteral("--conferma-avvio"));
+    argomenti.removeAll(QStringLiteral("--dopo-aggiornamento"));
+    return argomenti;
 }
+
+#ifdef Q_OS_WIN
+QString inUnaRiga(QStringList argomenti)
+{
+    for (auto& a : argomenti)
+        if (a.contains(QLatin1Char(' ')))
+            a = QLatin1Char('"') + a + QLatin1Char('"');
+    return argomenti.join(QLatin1Char(' '));
+}
+#endif
 
 } // namespace
 
@@ -50,19 +56,25 @@ bool avviaInstallazioneAggiornamento(const QString& zip, const QString& versione
     };
 
     const QDir programma(QCoreApplication::applicationDirPath());
-    const QString script = programma.filePath(QStringLiteral("aggiorna.ps1"));
+#ifdef Q_OS_WIN
+    const QString nomeScript = QStringLiteral("aggiorna.ps1");
+#else
+    const QString nomeScript = QStringLiteral("aggiorna.sh");
+#endif
+    const QString script = programma.filePath(nomeScript);
     if (!QFile::exists(script))
-        return fallito(QStringLiteral("Questa copia non è installata con Installa.bat: aggiornare a mano."));
+        return fallito(QStringLiteral("Questa copia non è stata installata dal pacchetto: aggiornare a mano."));
     if (!QFile::exists(zip))
         return fallito(QStringLiteral("Pacchetto non trovato: %1").arg(zip));
 
     // Lo script lavora sulla cartella del programma: si esegue da una copia in TEMP.
     const QString copia = QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
-                              .filePath(QStringLiteral("mdr_aggiorna.ps1"));
+                              .filePath(QStringLiteral("mdr_") + nomeScript);
     QFile::remove(copia);
     if (!QFile::copy(script, copia))
         return fallito(QStringLiteral("Impossibile preparare lo script di aggiornamento."));
 
+#ifdef Q_OS_WIN
     const QStringList argomenti = {
         QStringLiteral("-NoProfile"), QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
         QStringLiteral("-WindowStyle"), QStringLiteral("Hidden"),
@@ -73,24 +85,33 @@ bool avviaInstallazioneAggiornamento(const QString& zip, const QString& versione
         QStringLiteral("-Versione"), versione,
         QStringLiteral("-IdCassa"), QString::number(QCoreApplication::applicationPid()),
         QStringLiteral("-Programma"), QFileInfo(QCoreApplication::applicationFilePath()).fileName(),
-        QStringLiteral("-ArgomentiB64"), QString::fromLatin1((QLatin1Char(' ') + argomentiDiRiavvio()).toUtf8().toBase64()),
+        QStringLiteral("-ArgomentiB64"), QString::fromLatin1((QLatin1Char(' ') + inUnaRiga(argomentiDiRiavvio())).toUtf8().toBase64()),
     };
     // Cartella di lavoro FUORI da quella del programma: Windows non lascia spostare una cartella che
     // è la cartella corrente di un processo, e lo scambio fallirebbe sempre ("è in uso", 0.3.0)
     if (!QProcess::startDetached(QStringLiteral("powershell.exe"), argomenti, QFileInfo(copia).absolutePath()))
         return fallito(QStringLiteral("Impossibile avviare PowerShell."));
+#else
+    const QStringList argomenti = QStringList{copia, zip, programma.absolutePath(), cartellaDati, versione,
+                                              QString::number(QCoreApplication::applicationPid()),
+                                              QFileInfo(QCoreApplication::applicationFilePath()).fileName()}
+                                + argomentiDiRiavvio();
+    if (!QProcess::startDetached(QStringLiteral("/bin/bash"), argomenti, QFileInfo(copia).absolutePath()))
+        return fallito(QStringLiteral("Impossibile avviare l'aggiornamento."));
+#endif
     return true;
 }
 
 bool altroProgrammaAperto(QString* nome)
 {
     const bool siamoLaCassa = QCoreApplication::applicationName() == QLatin1String("mdr-cassa");
-    const QString exe = siamoLaCassa ? QStringLiteral("mdr-gestione.exe") : QStringLiteral("mdr-cassa.exe");
+    const QString altro = siamoLaCassa ? QStringLiteral("mdr-gestione") : QStringLiteral("mdr-cassa");
     if (nome)
         *nome = siamoLaCassa ? QStringLiteral("la gestione") : QStringLiteral("la cassa");
 #ifdef Q_OS_WIN
     // Conta solo quello di questa cartella, che l'aggiornamento sostituisce: una cassa di prova
     // aperta da un'altra cartella non c'entra.
+    const QString exe = altro + QLatin1String(".exe");
     const QString cercato = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(exe);
     const HANDLE elenco = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (elenco == INVALID_HANDLE_VALUE)
@@ -98,7 +119,7 @@ bool altroProgrammaAperto(QString* nome)
     bool aperto = false;
     PROCESSENTRY32W voce{};
     voce.dwSize = sizeof(voce);
-    for (BOOL altro = Process32FirstW(elenco, &voce); altro && !aperto; altro = Process32NextW(elenco, &voce)) {
+    for (BOOL ce = Process32FirstW(elenco, &voce); ce && !aperto; ce = Process32NextW(elenco, &voce)) {
         if (QString::fromWCharArray(voce.szExeFile).compare(exe, Qt::CaseInsensitive) != 0)
             continue;
         aperto = true;   // se non si riesce a leggere il percorso (altro utente) si resta prudenti
@@ -114,6 +135,10 @@ bool altroProgrammaAperto(QString* nome)
     CloseHandle(elenco);
     return aperto;
 #else
+    const QString cercato = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(altro);
+    for (const auto& processo : QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (processo.front().isDigit() && QFile::symLinkTarget(QStringLiteral("/proc/%1/exe").arg(processo)) == cercato)
+            return true;
     return false;
 #endif
 }

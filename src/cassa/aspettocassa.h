@@ -64,6 +64,49 @@ struct Comando {
 const QList<Comando>& tuttiIComandi();
 std::optional<Comando> comando(const QString& chiave);
 
+// Quello che può fare un tasto delle linguette: chiave capita da VistaCassa::premiLinguette, nome per
+// sceglierla, scritta sul tasto, icona (iconaMenu) e colore di partenza (coloriTasti, vuoto = quello del tema).
+struct AzioneCassa {
+    QString chiave;
+    QString nome;
+    QString scritta;
+    QString icona;
+    QString colore;
+};
+const QList<AzioneCassa>& azioniCassa();
+std::optional<AzioneCassa> azioneCassa(const QString& chiave);
+
+// Tasto di una linguetta fatta dall'utente.
+struct TastoPagina {
+    enum class Tipo { Azione, Articolo, Reparto, Banconota };
+    Tipo tipo = Tipo::Azione;
+    QString valore;    // chiave dell'azione, codice dell'articolo, numero del reparto, centesimi
+    QString scritta;   // vuota = quella solita
+    QString colore;    // di coloriTasti(); vuoto = quello del tema
+
+    QString testo() const;   // la scritta, o quella solita
+    bool operator==(const TastoPagina&) const = default;
+};
+
+// Linguetta della schermata di vendita. Quelle del programma hanno i loro tasti: si possono spostare,
+// nascondere, rinominare e copiare. Quelle dell'utente hanno i tasti che vuole lui.
+struct PaginaCassa {
+    QString chiave;          // "pagamenti", "reparti"... oppure "mia_N"
+    QString nome;
+    QColor colore;
+    bool lato = false;       // sul lato destro invece che in alto
+    bool visibile = true;
+    int perRiga = 0;         // tasti per riga, 2-4; 0 = secondo quanti sono
+    QList<TastoPagina> tasti;
+
+    bool delProgramma() const { return !chiave.startsWith(QLatin1String("mia_")); }
+    int colonne() const;     // tasti per riga da usare
+    bool operator==(const PaginaCassa&) const = default;
+};
+// Tasti di una linguetta del programma, per farne una copia (senza "reparti", che dipendono dall'aspetto)
+QList<TastoPagina> tastiDelProgramma(const QString& chiave);
+const QList<QColor>& coloriLinguetta();
+
 // Aspetto e disposizione della cassa, per postazione: sezione [aspetto] del file .ini.
 struct AspettoCassa {
     using Tema = TemaStile;
@@ -97,6 +140,14 @@ struct AspettoCassa {
     bool colonnaSconto = true;
     // Banconote e monete dei contanti fissi, in ordine (centesimi); quelle che mancano non si vedono
     QList<int> tagliContanti = tagliPredefiniti();
+
+    // Linguette della schermata, nell'ordine (quelle in alto e quelle di lato ognuna per conto suo)
+    static constexpr int massimoInAlto = 5;
+    static constexpr int massimoDiLato = 6;
+    static constexpr int massimoTastiPagina = 16;
+    QList<PaginaCassa> pagine = paginePredefinite();
+    static QList<PaginaCassa> paginePredefinite();
+    QString chiaveNuova() const;               // "mia_N" non ancora usata
 
     static QList<TastoRapido> predefiniti();   // lo shopper da 0,10
     int tastoShopper() const;                  // primo tasto rapido "Shopper..." (-1 = nessuno), per il tasto accanto al tastierino

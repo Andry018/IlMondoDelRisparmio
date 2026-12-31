@@ -12,6 +12,9 @@ mdr_test(test_custom)
 
 mdr_test(test_sync)
 mdr_test(test_aggiornamento)
+if(UNIX)
+    add_test(NAME prova_aggiorna_linux COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/prova_aggiorna_linux.sh)
+endif()
 
 # Prova delle viste Qt senza finestre a schermo.
 function(mdr_test_vista nome libreria)

@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "cambiomerce.h"
+
 #include "aspettocassa.h"
 #include "core/carrello.h"
 #include "core/promozioni.h"
@@ -44,7 +46,14 @@ class VistaCassa : public QWidget {
 public:
     VistaCassa(ArchivioLocale& archivio, OperazioniCassa& operazioni, QWidget* parent = nullptr);
 
-    bool scontrinoAperto() const { return !m_carrelli[0].vuoto() || !m_carrelli[1].vuoto(); }
+    bool scontrinoAperto() const
+    {
+        return !m_carrelli[0].vuoto() || !m_carrelli[1].vuoto() || m_cambi[0] || m_cambi[1];
+    }
+    // Cambio merce: il valore reso si scala dallo scontrino in corso (anche già cominciato).
+    // false se quello scontrino ha già un cambio col reso stampato.
+    bool iniziaCambio(const CambioMerce& cambio);
+    const std::optional<CambioMerce>& cambio() const { return m_cambi[m_attivo]; }
     void log(const QString& riga);
     // Il giornale della cassa anche su disco: <cartella>/cassa-AAAAMMGG.log, un file al giorno;
     // quelli più vecchi di "giorni" si cancellano. Senza cartella resta solo a schermo.
@@ -86,7 +95,7 @@ public:
     const Carrello& carrello(int indice) const { return m_carrelli[indice]; }
     int scontrinoAttivo() const { return m_attivo; }
     void cambiaScontrino(int indice);
-    // Chiede nome e PIN del nuovo operatore (tasto Operatore, F1).
+    // Chiede chi è il nuovo operatore (tasto Operatore, F1).
     void cambiaOperatore();
     // Mostra il prezzo senza aggiungere l'articolo. Senza codice: il prossimo articolo letto
     // viene solo mostrato.
@@ -94,6 +103,7 @@ public:
     // Tasto rapido (AspettoCassa::tastiRapidi): l'articolo col suo codice, o un articolo libero
     // al 22% se manca e il tasto ha un prezzo. Un numero digitato prima (es. 3) è la quantità.
     void vendiTastoRapido(int indice);
+    void vendiTasto(const TastoRapido& t);
     // Storno di una riga dello scontrino (✕ sulla riga, F4 per quella scelta).
     void stornaRiga(int riga);
     // Quantità di una riga senza finestre (pensato per il touch): tocco sulla quantità della riga
@@ -166,6 +176,7 @@ signals:
     void altreImpostazioni();            // tasto "Altre impostazioni…" della barra
     void fatturaRichiesta(bool ultimo);  // pagina Fattura: dell'ultimo scontrino o di uno da scegliere
     void resoRichiesto();                // "Reso": si sceglie lo scontrino nella scheda Vendite
+    void scontrinoLetto(const QString& codice);   // letto il codice a barre in fondo a uno scontrino
     void aspettoRichiesto();             // "Stile e aspetto" nella pagina Sistema
 
 protected:
@@ -179,6 +190,7 @@ private:
     void rimuoviRiga();
     void sconto();   // finestra con i quattro modi
     void emetti();
+    bool emettiResoDelCambio();   // false: il reso non è uscito, lo scontrino nuovo non si fa
     void annullaScontrino();
     void chiusuraGiornaliera();
 
@@ -205,6 +217,7 @@ private:
     Carrello& carr() { return m_carrelli[m_attivo]; }
 
     std::array<Carrello, 2> m_carrelli;
+    std::array<std::optional<CambioMerce>, 2> m_cambi;   // cambio merce di ognuno dei due scontrini
     int m_attivo = 0;
     bool m_modoVerifica = false;
     int m_rigaQuantita = -1;   // riga di cui si sta scrivendo la quantità

@@ -100,14 +100,13 @@ private slots:
         QVERIFY(m_archivio->contaOperatori() >= 4);
         QVERIFY(m_archivio->cerca("1001"));
 
-        // Prima vendita: la cassa chiede l'operatore (PIN sbagliato, poi giusto).
+        // Prima vendita: la cassa chiede l'operatore (basta il nome).
         bool chiesto = false;
         QTimer::singleShot(0, this, [&chiesto] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
             QVERIFY(d);
-            QVERIFY(!d->prova("Sara (cassiera)", "0000"));
-            QVERIFY(d->prova("Sara (cassiera)", "3333"));
-            d->accept();
+            QVERIFY(!d->scegli("Nessuno"));
+            QVERIFY(d->scegli("Sara (cassiera)"));
             chiesto = true;
         });
         auto* cassa = m_finestra->cassa();

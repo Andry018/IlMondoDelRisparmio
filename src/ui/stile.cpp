@@ -1,6 +1,14 @@
 #include "stile.h"
 
 #include <algorithm>
+#include <QTabWidget>
+#include <QTabBar>
+#include <QTableWidget>
+#include <QScroller>
+#include <QLineEdit>
+#include <QComboBox>
+#include <QCheckBox>
+#include <QAbstractSpinBox>
 #include <QTableView>
 #include <QHeaderView>
 #include <QApplication>
@@ -155,6 +163,7 @@ QString foglioDiStile(const ColoriStile& c)
     // le frecce). I tasti colorati della cassa hanno il loro stile, che vince su questo.
     return QStringLiteral(R"(
 QMainWindow, QDialog { background: %1; }
+QDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }
 QPushButton {
     background: %2; color: %3; border: 1px solid %4; border-radius: 6px; padding: 5px 8px;
 }
@@ -240,7 +249,8 @@ void aggiornaStiliDeiWidget(const ColoriStile& da, const ColoriStile& a)
                         nuovo = y;
                     break;
                 }
-            dopo += QStringView(prima).mid(fine, m.capturedStart(2) - fine) + nuovo;
+            dopo += QStringView(prima).mid(fine, m.capturedStart(2) - fine);
+            dopo += nuovo;
             fine = m.capturedEnd();
         }
         dopo += QStringView(prima).mid(fine);
@@ -614,7 +624,6 @@ QString iconaPerTesto(const QString& testo)
         {QStringLiteral("nota di credito"), QStringLiteral("resi")},
         {QStringLiteral("per il commercialista"), QStringLiteral("fatture")},
         {QStringLiteral("cambia password"), QStringLiteral("chiave")},
-        {QStringLiteral("imposta pin"), QStringLiteral("chiave")},
         {QStringLiteral("giacenze da file"), QStringLiteral("importa")},
         {QStringLiteral("scegli file"), QStringLiteral("importa")},
         {QStringLiteral("pagina di prova"), QStringLiteral("ristampa")},
@@ -746,6 +755,35 @@ protected:
 constexpr int kAltezzaTitolo = 25;   // titolo di un gruppo del menu
 
 } // namespace
+
+void ingrandisciPagina(QWidget* pagina)
+{
+    // Col foglio di stile e non con setFont: al cambio di stile (applicaStile) il carattere tornerebbe piccolo
+    pagina->setStyleSheet(QStringLiteral(
+        "QLabel, QLineEdit, QComboBox, QAbstractSpinBox, QAbstractItemView, QPlainTextEdit, QGroupBox, QCheckBox { font-size: 13pt; }"
+        "QHeaderView::section { font-size: 11pt; }"
+        "QCheckBox { padding: 6px 0; } QCheckBox::indicator { width: 26px; height: 26px; }"));
+    for (auto* w : pagina->findChildren<QWidget*>()) {
+        if (qobject_cast<QLineEdit*>(w) || qobject_cast<QComboBox*>(w) || qobject_cast<QAbstractSpinBox*>(w)) {
+            w->setMinimumHeight(42);
+        } else if (qobject_cast<QPushButton*>(w)) {
+            w->setMinimumHeight(std::max(54, w->minimumHeight()));
+            if (!w->property("icona_fissa").toBool())
+                w->setStyleSheet(QStringLiteral("QPushButton { font-size: 13pt; }"));
+        } else if (auto* tabella = qobject_cast<QTableWidget*>(w)) {
+            tabella->verticalHeader()->setDefaultSectionSize(46);
+            tabella->setFocusPolicy(Qt::NoFocus);
+            tabella->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+            QScroller::grabGesture(tabella->viewport(), QScroller::TouchGesture);
+        }
+    }
+}
+
+void ingrandisciLinguette(QTabWidget* pagine)
+{
+    pagine->setFocusPolicy(Qt::NoFocus);
+    pagine->tabBar()->setStyleSheet(QStringLiteral("QTabBar { font-size: 14pt; } QTabBar::tab { padding: 11px 18px; }"));
+}
 
 void installaTabelleComode()
 {

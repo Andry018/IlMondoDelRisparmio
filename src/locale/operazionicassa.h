@@ -4,6 +4,7 @@
 #include "fiscal/stampantefiscale.h"
 
 #include <QMap>
+#include <optional>
 
 namespace mdr {
 
@@ -58,12 +59,13 @@ public:
     OperazioniCassa(ArchivioLocale& archivio, StampanteFiscale& rt, QString terminaleId);
 
     void impostaTerminale(const QString& id) { m_terminaleId = id; }
-    // Operatore identificato con nome e PIN: va in vendite, resi, annulli e chiusure.
+    // Operatore scelto col nome: va in vendite, resi, annulli e chiusure.
     void impostaOperatore(const QUuid& id) { m_operatore = id; }
     QUuid operatore() const { return m_operatore; }
     QString terminale() const { return m_terminaleId; }
     StampanteFiscale& rt() { return m_rt; }
 
+    // Con un credito (cambio merce) il reso va già emesso: qui il credito paga come contanti.
     EsitoOperazione vendi(const Carrello& carrello);
     EsitoOperazione annulla(const QUuid& venditaId);
     // righeRese: righe della vendita con la quantità da rendere; pagamenti = rimborso.
@@ -93,13 +95,21 @@ private:
     bool mettiDaParte(const QString& operazione, QJsonObject dati);
     bool recupera(const QJsonObject& dati, QString* errore);
 
-    EsitoOperazione registra(const Carrello& carrello, const EsitoFiscale& fiscale, const QUuid& origine);
+    EsitoOperazione registra(const Carrello& carrello, const EsitoFiscale& fiscale, const QUuid& origine,
+                             const QUuid& id = QUuid::createUuid());
     void salvaStato(const EsitoFiscale& e);
 
     ArchivioLocale& m_archivio;
     StampanteFiscale& m_rt;
     QString m_terminaleId;
     QUuid m_operatore;
+    // Vendita non riuscita: ripetendola resta lo stesso id, perché lo scontrino può essere uscito lo
+    // stesso (risposta persa) e il suo codice a barre deve portare alla vendita che si registra.
+    struct Tentativo {
+        QUuid id;
+        Money totale;
+    };
+    std::optional<Tentativo> m_tentativo;
     QString m_cartellaRecupero;   // vuota: nessun recupero (test)
     int m_progressivoRecupero = 0;   // nel nome dei file: tiene l'ordine anche nello stesso millisecondo
 };

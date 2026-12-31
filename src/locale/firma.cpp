@@ -7,6 +7,13 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <bcrypt.h>
+#else
+#include <memory>
+#include <openssl/bn.h>
+#include <openssl/core_names.h>
+#include <openssl/evp.h>
+#include <openssl/param_build.h>
+#include <openssl/rsa.h>
 #endif
 
 namespace mdr {
@@ -49,11 +56,31 @@ bool verificaFirma(const QByteArray& dati, const QByteArray& firma, const QByteA
     BCryptCloseAlgorithmProvider(algoritmo, 0);
     return ok;
 #else
-    Q_UNUSED(dati);
-    Q_UNUSED(firma);
-    Q_UNUSED(modulo);
-    Q_UNUSED(esponente);
-    return false;   // gli aggiornamenti automatici esistono solo su Windows
+    if (modulo.isEmpty() || firma.size() != modulo.size())
+        return false;
+
+    // Stesso controllo di Windows (RSA PKCS#1 v1.5 con SHA-256), con OpenSSL 3
+    auto via = [](auto* p, auto libera) { return std::unique_ptr<std::remove_pointer_t<decltype(p)>, decltype(libera)>(p, libera); };
+    const auto n = via(BN_bin2bn(reinterpret_cast<const unsigned char*>(modulo.constData()), int(modulo.size()), nullptr), &BN_free);
+    const auto e = via(BN_new(), &BN_free);
+    const auto parti = via(OSSL_PARAM_BLD_new(), &OSSL_PARAM_BLD_free);
+    if (!n || !e || !parti || !BN_set_word(e.get(), esponente)
+        || !OSSL_PARAM_BLD_push_BN(parti.get(), OSSL_PKEY_PARAM_RSA_N, n.get())
+        || !OSSL_PARAM_BLD_push_BN(parti.get(), OSSL_PKEY_PARAM_RSA_E, e.get()))
+        return false;
+    const auto parametri = via(OSSL_PARAM_BLD_to_param(parti.get()), &OSSL_PARAM_free);
+    const auto creazione = via(EVP_PKEY_CTX_new_from_name(nullptr, "RSA", nullptr), &EVP_PKEY_CTX_free);
+    EVP_PKEY* letta = nullptr;
+    if (!parametri || !creazione || EVP_PKEY_fromdata_init(creazione.get()) <= 0
+        || EVP_PKEY_fromdata(creazione.get(), &letta, EVP_PKEY_PUBLIC_KEY, parametri.get()) <= 0)
+        return false;
+    const auto chiave = via(letta, &EVP_PKEY_free);
+    const auto controllo = via(EVP_MD_CTX_new(), &EVP_MD_CTX_free);
+    EVP_PKEY_CTX* opzioni = nullptr;   // è di controllo
+    return controllo && EVP_DigestVerifyInit(controllo.get(), &opzioni, EVP_sha256(), nullptr, chiave.get()) > 0
+        && EVP_PKEY_CTX_set_rsa_padding(opzioni, RSA_PKCS1_PADDING) > 0
+        && EVP_DigestVerify(controllo.get(), reinterpret_cast<const unsigned char*>(firma.constData()), size_t(firma.size()),
+                            reinterpret_cast<const unsigned char*>(dati.constData()), size_t(dati.size())) == 1;
 #endif
 }
 

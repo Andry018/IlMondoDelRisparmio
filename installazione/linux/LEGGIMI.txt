@@ -1,0 +1,12 @@
+MONDO DEL RISPARMIO - CASSA PER LINUX
+
+Serve Debian 13 a 64 bit con Xfce (4 GB di memoria bastano), collegato a internet.
+1. Copiare qui il pacchetto e aprirlo (tasto destro, Estrai qui).
+2. Nella cartella estratta: tasto destro, Apri terminale qui, poi scrivere
+       sudo bash installa.sh
+3. Riavviare: la cassa si apre da sola e chiede server e registratore.
+
+Vendite e impostazioni: ~/.local/share/Mondo del Risparmio/mdr-cassa
+Programma:              ~/MondoDelRisparmio/app
+Gli aggiornamenti arrivano da soli, come su Windows; se una versione nuova non parte torna
+quella di prima. Il server e la gestione restano su Windows.

@@ -72,7 +72,7 @@ private:
     void ricercaFinita(const QList<ServerTrovato>& trovati);
 
     ArchivioLocale& m_archivio;
-    // Cassa: resta collegata da un'accensione all'altra. Gestione: nome e PIN a ogni apertura,
+    // Cassa: resta collegata da un'accensione all'altra. Gestione: il nome a ogni apertura,
     // quindi il token di rinnovo non si scrive nel file delle impostazioni.
     bool m_ricordaSessione;
     Impostazioni m_impIniziali;

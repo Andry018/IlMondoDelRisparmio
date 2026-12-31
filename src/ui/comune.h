@@ -2,6 +2,7 @@
 
 #include "core/money.h"
 
+#include <QColor>
 #include <QFont>
 #include <QGridLayout>
 #include <QKeySequence>
@@ -38,6 +39,30 @@ inline QPushButton* pulsanteComando(const QString& testo, const QKeySequence& ta
     b->setFocusPolicy(Qt::NoFocus);   // il fuoco resta sul campo del lettore barcode
     return b;
 }
+
+// Tasto con la scritta grande delle schermate Vendite e Impostazioni della cassa. Non prende il fuoco:
+// l'Invio del lettore non lo preme mai. Senza sfondo prende i colori del tema.
+inline QPushButton* tastoGrande(const QString& testo, const QString& nome, int altezza, const QColor& sfondo, QWidget* parent, int punti = 15)
+{
+    auto* b = new QPushButton(testo, parent);
+    b->setObjectName(nome);
+    b->setProperty("icona_fissa", true);
+    b->setAutoDefault(false);
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setMinimumHeight(altezza);
+    b->setFont(fontGrande(parent->font(), punti, true));
+    if (sfondo.isValid())
+        b->setStyleSheet(QStringLiteral("QPushButton { background: %1; color: white; border: 1px solid %2; border-radius: 8px; padding: 4px 10px; }"
+                                        "QPushButton:pressed { background: %2; }"
+                                        "QPushButton:disabled { background: rgba(128,128,128,50); color: rgba(128,128,128,220); border-color: rgba(128,128,128,90); }")
+                             .arg(sfondo.name(), sfondo.darker(125).name()));
+    return b;
+}
+
+// Non i colori dei temi: applicaStile li cambierebbe insieme al tema
+inline const QColor kArancio(0xb4, 0x53, 0x09);   // reso: soldi che escono
+inline const QColor kVerde(0x0d, 0x7a, 0x5f);     // cambio (non il colore dei temi: applicaStile lo cambierebbe)
+inline const QColor kBlu(0x1d, 0x4e, 0xd8);       // fattura
 
 // Titolo di una sezione: solo il titolo sullo schermo, la spiegazione al passaggio del mouse
 // (chi lavora lì tutti i giorni non ha bisogno di rileggerla ogni volta).

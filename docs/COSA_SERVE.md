@@ -61,7 +61,7 @@ Provate in sandbox l'8/10 (3 fatture consegnate).
 - [ ] Campione del palmare (Kingtop KP58H): lettore in modalità tastiera con Invio, Wi-Fi 5 GHz.
 
 ### Decisioni sui dati
-- [ ] **Etichette**: formato dei fogli adesivi (misure, quante per foglio).
+- [ ] **Etichette**: misure vere del foglio e di ogni etichetta (si scrivono in Gestione → Etichette → Misure…; di partenza 105×48 mm, 12 per foglio).
 - [ ] **Ordini**: ogni quanti giorni ordini da ogni fornitore (campo "si ordina ogni" nei fornitori).
 - [ ] **Pulizia**: guardando l'Excel del controllo dati (fornitore fittizio, descrizioni doppie,
       barcode non validi, articoli sotto costo). Le giacenze negative si sistemano con l'inventario.

@@ -187,9 +187,9 @@ FinestraGestione::FinestraGestione(ArchivioLocale& archivio, Impostazioni impost
     connect(m_sonda, &RicercaServer::presentazione, this,
             [this](const QUrl&, const QString& chiave, const QString&) { serverSondato(!chiave.isEmpty()); });
     connect(m_accesso, &PaginaAccesso::accessoRichiesto, this,
-            [this](const QString& nome, const QString& pin) {
+            [this](const QString& nome) {
         m_nomeScritto = nome;
-        client().accediConPin(nome, pin);
+        client().accediConNome(nome);
     });
     connect(&client(), &ClientServer::accessoFallito, m_accesso, &PaginaAccesso::mostraErrore);
     connect(m_accesso, &PaginaAccesso::impostazioniRichieste, this, [this] {
@@ -254,8 +254,11 @@ FinestraGestione::FinestraGestione(ArchivioLocale& archivio, Impostazioni impost
                         : dove == QLatin1String("etichette")  ? static_cast<QWidget*>(m_etichette)
                                                               : static_cast<QWidget*>(m_magazzino);
         schede()->setCurrentWidget(scheda);
+        if (scheda == m_etichette)
+            m_etichette->apriDaRifare();
     });
     m_fatture->impostaFileImpostazioni(FinestraBase::fileImpostazioni());
+    m_etichette->impostaFileImpostazioni(FinestraBase::fileImpostazioni());
     connect(m_fatture, &VistaFatture::controllaFattura, this, [this](const QString& id) {
         schede()->setCurrentWidget(m_magazzino);
         m_magazzino->controllaFattura(id);
@@ -303,7 +306,7 @@ void FinestraGestione::verificaAccesso()
         return;
     }
     if (!client().autenticato()) {
-        abilita({}, QStringLiteral("Entrare con nome e PIN"));
+        abilita({}, QStringLiteral("Entrare toccando il proprio nome"));
         sondaServer();
         return;
     }
@@ -611,11 +614,11 @@ void FinestraGestione::abilita(const QString& ruolo, const QString& messaggio)
         m_accesso->prepara();
         m_pila->setCurrentWidget(m_accesso);
     } else if (accesso && client().autenticato()) {
-        m_accesso->mostraErrore(messaggio);   // PIN giusto, ma il server poi non ha risposto
+        m_accesso->mostraErrore(messaggio);   // nome giusto, ma il server poi non ha risposto
     } else if (!accesso && eraAccesso) {
         m_pila->setCurrentWidget(m_dentro);
         impostaAnno(tutto ? m_accesso->anno() : 0);   // il magazziniere lavora solo sull'anno in corso
-        m_accesso->prepara();   // il PIN non resta scritto
+        m_accesso->prepara();
         m_accesso->scegliAnno(0);   // la prossima volta si riparte dall'anno in corso
         for (int i = 0; dentro && i < schede()->count(); ++i)
             if (schede()->isTabEnabled(i) && schede()->isTabVisible(i)) {

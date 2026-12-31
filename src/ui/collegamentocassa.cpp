@@ -66,13 +66,13 @@ void CollegamentoCassa::fallito(const QString& testo)
     emit errore(testo);
 }
 
-void CollegamentoCassa::entra(const QString& nome, const QString& pin)
+void CollegamentoCassa::entra(const QString& nome)
 {
     if (m_inCorso)
         return;
     m_inCorso = true;
     m_entrato = false;
-    m_amministratore->accediConPin(nome, pin);
+    m_amministratore->accediConNome(nome);
 }
 
 QStringList CollegamentoCassa::casse() const
@@ -148,7 +148,7 @@ DialogoCollegaCassa::DialogoCollegaCassa(const QUrl& server, const QString& apiK
     m_collegamento->configura(server, apiKey);
 
     auto* layout = new QVBoxLayout(this);
-    layout->addWidget(nota(QStringLiteral("Serve una volta sola, col nome e il PIN di un amministratore. Poi questo PC "
+    layout->addWidget(nota(QStringLiteral("Serve una volta sola, col nome di un amministratore. Poi questo PC "
                                           "resta collegato da solo."),
                            this));
     auto* form = new QFormLayout;
@@ -159,16 +159,10 @@ DialogoCollegaCassa::DialogoCollegaCassa(const QUrl& server, const QString& apiK
     m_nome = new QLineEdit(this);
     m_nome->setObjectName("collega_nome");
     m_nome->setPlaceholderText(QStringLiteral("un amministratore"));
-    m_pin = new QLineEdit(this);
-    m_pin->setObjectName("collega_pin");
-    m_pin->setEchoMode(QLineEdit::Password);
-    m_pin->setInputMethodHints(Qt::ImhDigitsOnly);
-    m_pin->setMaxLength(8);
     form->addRow(QStringLiteral("Questa cassa è"), m_cassa);
     form->addRow(QStringLiteral("Nome"), m_nome);
-    form->addRow(QStringLiteral("PIN"), m_pin);
     layout->addLayout(form);
-    layout->addWidget(new Tastierino({m_pin}, this, 44));
+    layout->addWidget(new TastieraLettere(m_nome, this));
     m_sostituisci = new QCheckBox(QStringLiteral("Questo PC prende il posto di quello di prima"), this);
     m_sostituisci->setObjectName("collega_sostituisci");
     m_sostituisci->hide();
@@ -207,8 +201,7 @@ DialogoCollegaCassa::DialogoCollegaCassa(const QUrl& server, const QString& apiK
     });
     connect(m_collegamento, &CollegamentoCassa::errore, this, [this](const QString& testo) {
         mostra(testo, true);
-        m_pin->clear();
-        m_pin->setFocus();
+        m_nome->setFocus();
     });
     connect(m_collegamento, &CollegamentoCassa::collegata, this,
             [this](const QString& codice, const QString& account, const QString& refreshToken) {
@@ -240,10 +233,10 @@ void DialogoCollegaCassa::avvia()
         return;
     if (!CollegamentoCassa::codiceValido(m_cassa->text().trimmed().toUpper()))
         return mostra(QStringLiteral("Nome della cassa: lettere, numeri, - e _ (es. CASSA1)."), true);
-    if (m_nome->text().trimmed().isEmpty() || m_pin->text().isEmpty())
-        return mostra(QStringLiteral("Scrivere nome e PIN di un amministratore."), true);
+    if (m_nome->text().trimmed().isEmpty())
+        return mostra(QStringLiteral("Scrivere il nome di un amministratore."), true);
     mostra(QStringLiteral("Collegamento in corso…"), false);
-    m_collegamento->entra(m_nome->text(), m_pin->text());
+    m_collegamento->entra(m_nome->text());
 }
 
 } // namespace mdr

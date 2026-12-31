@@ -6,6 +6,7 @@
 // supabase/seed.sql. MDR_RT_ALIQUOTE=reparto prova senza codici IVA in cassa (vale il reparto, come nel
 // negozio). Con MDR_XML_GIORNATA=<cartella> salva ogni XML mandato al registratore.
 
+#include "core/barcode.h"
 #include "dialogooperatore.h"
 #include "finestracassa.h"
 #include "fiscal/customxml.h"
@@ -42,6 +43,7 @@ namespace {
 struct Filo {
     QList<QByteArray> richieste;
     QByteArray perdi;        // perde la risposta della prossima richiesta che contiene questo testo
+    QByteArray staccaDopo;   // il cavo si stacca dopo la prossima richiesta che contiene questo testo
     bool staccato = false;   // cavo staccato: non arriva niente
 };
 
@@ -63,6 +65,10 @@ public:
                 f.write(xml);
         }
         auto r = m_vero.invia(xml, attesaMs);
+        if (!m_filo.staccaDopo.isEmpty() && xml.contains(m_filo.staccaDopo) && !xml.contains("checkOnly")) {
+            m_filo.staccaDopo.clear();
+            m_filo.staccato = true;
+        }
         if (!m_filo.perdi.isEmpty() && xml.contains(m_filo.perdi) && !xml.contains("checkOnly")) {
             m_filo.perdi.clear();
             return {false, true, {}, QStringLiteral("rete caduta")};
@@ -200,9 +206,7 @@ class TestGiornata : public QObject {
         vendite->aggiorna();
         vendite->findChild<QLineEdit*>("vendite_cerca")->setText(
             QStringLiteral("%1-%2").arg(v.azzeramento, 4, 10, QChar('0')).arg(v.numero, 4, 10, QChar('0')));
-        for (auto* b : vendite->findChildren<QPushButton*>())
-            if (b->text() == QLatin1String("Annulla vendita"))
-                b->click();
+        vendite->findChild<QPushButton*>("vendite_annulla")->click();
     }
 
     int contaRichieste(const QByteArray& testo)
@@ -238,9 +242,11 @@ private slots:
         usaItaliano(*qApp);
         m_archivio = std::make_unique<ArchivioLocale>(QStringLiteral(":memory:"));
         QVERIFY(m_archivio->apri());
+        auto conf = ConfigurazioneCustom::daTesto({}, qEnvironmentVariable("MDR_RT_ALIQUOTE", QStringLiteral("2200=1; 1000=2; 400=3; 500=4; N4=5")));
+        conf.barcode = 1;   // codice a barre in fondo a ogni scontrino
         m_rt = std::make_unique<StampanteCustomXml>(
             std::make_unique<TrasportoConGuasti>(qEnvironmentVariable("MDR_RT_FINTO"), m_filo),
-            ConfigurazioneCustom::daTesto({}, qEnvironmentVariable("MDR_RT_ALIQUOTE", QStringLiteral("2200=1; 1000=2; 400=3; 500=4; N4=5"))));
+            conf);
         m_rt->impostaPausaRiprova(0);
         QString errore;
         QVERIFY2(m_rt->leggiInformazioni(&errore), qPrintable(errore));
@@ -275,8 +281,7 @@ private slots:
             m_giacenze[c] = giacenza(c);
         QTimer::singleShot(0, this, [] {
             auto* d = qobject_cast<DialogoOperatore*>(QApplication::activeModalWidget());
-            QVERIFY(d && d->prova("Sara (cassiera)", "3333"));
-            d->accept();
+            QVERIFY(d && d->scegli("Sara (cassiera)"));
         });
         cassa()->cambiaOperatore();
         QVERIFY(!m_op->operatore().isNull());
@@ -422,6 +427,54 @@ private slots:
         QVERIFY(!m_op->annulla(mista.id).ok);
     }
 
+    // Cambio merce dal codice a barre dello scontrino, letto alla cassa
+    void avviaCambio(const VenditaLocale& v)
+    {
+        auto* vendite = m_finestra->vendite();
+        vendite->esegui = [](QDialog& d) {
+            d.findChild<QPushButton*>("reso_piu_0")->click();
+            return int(QDialog::Accepted);
+        };
+        cassa()->leggi(codiceScontrino(v.id));
+        clic("vendite_cambio");
+        QVERIFY(cassa()->cambio());
+    }
+
+    void i2_cambio_merce()
+    {
+        // 2,49 per uno da 1,89: si rendono 60 centesimi
+        cassa()->leggi("1002");
+        incassa(TipoPagamento::Contanti, 249, 249);
+        const auto prima = ultima();
+        QCOMPARE(contaRichieste("code=\"" + codiceScontrino(prima.id).toUtf8() + "\""), 1);
+        avviaCambio(prima);
+        cassa()->leggi("1001");
+        const auto n = m_archivio->vendite(QDate::currentDate()).size();
+        cassa()->paga(TipoPagamento::Contanti);
+        QVERIFY2(cassa()->carrello().vuoto(), qPrintable(m_messaggi.join('\n')));
+        QCOMPARE(m_archivio->vendite(QDate::currentDate()).size(), n + 2);
+        QCOMPARE(cassa()->restoMostrato().cents(), 60);
+
+        // 0,99 per uno da 2,49, differenza sulla carta. Dopo il reso il registratore si stacca: il
+        // reso non si ripete, si ripete solo lo scontrino nuovo.
+        cassa()->leggi("1003");
+        incassa(TipoPagamento::Contanti, 99, 99);
+        avviaCambio(ultima());
+        cassa()->leggi("1002");
+        const int resi = contaRichieste("beginRtDocRefund");
+        m_filo.staccaDopo = "beginRtDocRefund";
+        cassa()->paga(TipoPagamento::Carta);
+        QVERIFY(cassa()->cambio() && cassa()->cambio()->emesso);
+        QCOMPARE(cassa()->carrello().residuo().cents(), 150);
+        QVERIFY2(m_messaggi.last().contains("non si ripete"), qPrintable(m_messaggi.last()));
+        m_filo.staccato = false;
+        cassa()->paga(TipoPagamento::Carta);
+        QVERIFY(!cassa()->cambio());
+        QVERIFY(cassa()->carrello().vuoto());
+        QCOMPARE(contaRichieste("beginRtDocRefund"), resi + 1);
+        QCOMPARE(ultima().totale.cents(), 249);
+    }
+
     void j_annullo_e_ristampa()
     {
         cassa()->leggi("2002");
@@ -476,15 +529,17 @@ private slots:
     {
         const auto r = m_op->riepilogo();
         // Conti rifatti a mano dalle prove qui sopra
-        const qint64 vendite = 467 + 99 + 1413 + 189 + 297 + 996 + 178 + 112 + 467 + 135 + 206 + 198 + 249 + 189;
-        const qint64 resi = 467 + 249 + 112 + 300 + 500;
+        const qint64 vendite = 467 + 99 + 1413 + 189 + 297 + 996 + 178 + 112 + 467 + 135 + 206 + 198 + 249 + 189
+                               + 249 + 189 + 99 + 249;   // cambi
+        const qint64 resi = 467 + 249 + 112 + 300 + 500 + 249 + 99;
         const qint64 annullate = 229 + 99;
         QCOMPARE(r.totaleVendite.cents(), vendite);
         QCOMPARE(r.totaleResi.cents(), resi);
         QCOMPARE(r.totaleAnnullate.cents(), annullate);
-        const qint64 contanti = 467 + 99 + 500 + 78 + 112 + 467 + 135 + 198 + 249 - 467 - 112;
+        const qint64 contanti = 467 + 99 + 500 + 78 + 112 + 467 + 135 + 198 + 249 - 467 - 112
+                                + 249 - 60 + 99;   // cambi: entra la spesa, esce la differenza
         QCOMPARE(r.perPagamento[TipoPagamento::Contanti].cents(), contanti);
-        QCOMPARE(r.perPagamento[TipoPagamento::Carta].cents(), 1413 + 496 + 100 + 206 + 189 - 249 - 300 - 500);
+        QCOMPARE(r.perPagamento[TipoPagamento::Carta].cents(), 1413 + 496 + 100 + 206 + 189 - 249 - 300 - 500 + 150);
         QCOMPARE(r.perPagamento[TipoPagamento::Bancomat].cents(), 189);
         QCOMPARE(r.perPagamento[TipoPagamento::NonRiscosso].cents(), 297);
         QCOMPARE(r.contantiCassetto().cents(), 10000 + contanti - 5000);
@@ -516,7 +571,7 @@ private slots:
     void o_giacenze()
     {
         // Venduto meno reso, in millesimi; gli annulli rimettono la merce
-        const QMap<QString, qint64> usciti{{"1001", 2000 + 1000 + 3000 - 3000 + 1000}, {"1002", 1000 + 4000 - 1000 + 1000},
+        const QMap<QString, qint64> usciti{{"1001", 2000 + 1000 + 3000 - 3000 + 1000 + 1000}, {"1002", 1000 + 4000 - 1000 + 1000 + 1000},
                                            {"1003", 1000 + 3000 + 3000}, {"2001", 1000 + 2000}, {"2002", 1000 + 1000},
                                            {"3001", 1000 + 1000}, {"3002", 0}};
         for (auto it = usciti.cbegin(); it != usciti.cend(); ++it)

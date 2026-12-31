@@ -37,9 +37,9 @@ struct EsitoProvaRt {
 
 // Prima installazione guidata di cassa e gestione: al primo avvio (nessun file .ini) al posto di
 // compilare le Impostazioni a mano. Passi: come si usa la postazione (negozio o prova) → server e
-// chiave, con la prova del collegamento → solo cassa: nome e PIN di un amministratore, poi quale
+// chiave, con la prova del collegamento → solo cassa: nome di un amministratore, poi quale
 // cassa è (il PC si collega da solo) e registratore, con la prova → riepilogo. La gestione chiede
-// nome e PIN nella sua schermata, a ogni apertura. Si può rifare con
+// il nome nella sua schermata, a ogni apertura. Si può rifare con
 // --prima-installazione; annullando restano le impostazioni di prima.
 class PrimaInstallazione : public QWizard {
     Q_OBJECT
@@ -59,7 +59,7 @@ public:
 
     bool soloProva() const;
     bool collegato() const { return m_collegato; }
-    bool amministratoreEntrato() const;            // cassa: nome e PIN giusti
+    bool amministratoreEntrato() const;            // cassa: nome giusto
     bool cassaCollegata() const;                   // il server ha collegato questo PC come la cassa scelta
 
     int nextId() const override;
@@ -98,7 +98,7 @@ private:
     QLineEdit* m_chiave;
     QLabel* m_statoServer;
     QLineEdit* m_nome = nullptr;       // amministratore: solo cassa
-    QLineEdit* m_pin = nullptr;
+    QString m_nomeEntrato;        // già controllato dal server
     QCheckBox* m_sostituisci = nullptr;
     QLabel* m_statoAccesso = nullptr;
     QLineEdit* m_terminale = nullptr;

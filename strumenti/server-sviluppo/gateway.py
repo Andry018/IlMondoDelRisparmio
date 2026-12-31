@@ -86,15 +86,15 @@ def utente_dal_database(email, password):
     return uid if r.returncode == 0 and len(uid) == 36 else None
 
 
-def utente_dal_pin(nome, pin):
-    """(id, email, nome) dell'operatore con quel nome (o vecchio nome utente) e quel PIN, come
-    accesso.token_pin (qui senza limite di tentativi); None altrimenti."""
+def utente_dal_nome(nome):
+    """(id, email, nome) dell'operatore con quel nome (o vecchio nome utente), come
+    accesso.token_pin: il PIN non si chiede più. None se non c'è."""
     import subprocess
     email = nome if "@" in nome else nome + "@negozio.lan"
-    sql = ("select u.id || '|' || lower(u.email) || '|' || o.nome from auth.users u join operatori o on o.id = u.id join operatori_pin p on p.operatore_id = o.id "
-           "where (lower(u.email) = :'email' or lower(trim(o.nome)) = :'nome') and o.attivo and p.hash = calcola_hash_pin(p.sale, :'pin');\n")
+    sql = ("select u.id || '|' || lower(u.email) || '|' || o.nome from auth.users u join operatori o on o.id = u.id"
+           " where (lower(u.email) = :'email' or lower(trim(o.nome)) = :'nome') and o.attivo;\n")
     try:
-        r = subprocess.run(["psql", "-X", "-q", "-t", "-A", "-d", "mdr", "-v", "email=" + email, "-v", "nome=" + nome, "-v", "pin=" + pin,
+        r = subprocess.run(["psql", "-X", "-q", "-t", "-A", "-d", "mdr", "-v", "email=" + email, "-v", "nome=" + nome,
                             "-f", "-"], input=sql, capture_output=True, encoding="utf-8", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -181,14 +181,14 @@ class Gestore(BaseHTTPRequestHandler):
                     return self.json(200, sessione(email))
                 return self.json(400, {"error": "invalid_grant", "error_description": "Invalid login credentials"})
             if tipo == "pin":
-                trovato = utente_dal_pin((richiesta.get("nome") or "").strip().lower(), richiesta.get("pin") or "")
+                trovato = utente_dal_nome((richiesta.get("nome") or "").strip().lower())
                 if trovato:
                     with _blocco:
                         _id_dal_database[trovato[1]] = trovato[0]
                     s = sessione(trovato[1])
                     s["user"]["nome"] = trovato[2]
                     return self.json(200, s)
-                return self.json(400, {"error": "invalid_grant", "error_description": "Nome o PIN non corretti"})
+                return self.json(400, {"error": "invalid_grant", "error_description": "Nessun utente si chiama così"})
             if tipo == "refresh_token":
                 with _blocco:
                     email = _rinnovi.pop(richiesta.get("refresh_token") or "", None)

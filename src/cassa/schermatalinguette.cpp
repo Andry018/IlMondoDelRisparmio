@@ -53,18 +53,42 @@ QString rigaConto(const QString& a, const QString& b, bool forte = false)
 
 } // namespace
 
+QString testoSuRighe(const QString& testo, int lettere)
+{
+    QStringList righe;
+    for (QString parola : testo.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        if (parola.size() > lettere)
+            parola = parola.left(lettere - 1) + QStringLiteral("…");
+        if (!righe.isEmpty() && righe.last().size() + 1 + parola.size() <= lettere)
+            righe.last() += QLatin1Char(' ') + parola;
+        else
+            righe << parola;
+    }
+    if (righe.size() > 3) {
+        righe.resize(3);
+        righe.last() = righe.last().left(lettere - 1) + QStringLiteral("…");
+    }
+    return righe.join(QLatin1Char('\n'));
+}
+
 // ---------------------------------------------------------------------------
 // Linguetta
 // ---------------------------------------------------------------------------
 
 Linguetta::Linguetta(const QString& testo, const QColor& colore, bool verticale, QWidget* parent)
     : QPushButton(testo, parent)
-    , m_colore(colore)
-    , m_verticale(verticale)
 {
     setCheckable(true);
     setFocusPolicy(Qt::NoFocus);
     setProperty("icona_fissa", true);
+    imposta(testo, colore, verticale);
+}
+
+void Linguetta::imposta(const QString& testo, const QColor& colore, bool verticale)
+{
+    setText(testo);
+    m_colore = colore;
+    m_verticale = verticale;
     setSizePolicy(verticale ? QSizePolicy::Fixed : QSizePolicy::Expanding,
                   verticale ? QSizePolicy::Expanding : QSizePolicy::Fixed);
 }
@@ -79,7 +103,7 @@ QSize Linguetta::sizeHint() const
 QSize Linguetta::minimumSizeHint() const
 {
     const QSize s = sizeHint();
-    return m_verticale ? QSize(s.width(), s.height() - 18) : s;
+    return m_verticale ? QSize(s.width(), std::min(s.height() - 18, 62)) : QSize(std::min(s.width(), 90), s.height());
 }
 
 void Linguetta::paintEvent(QPaintEvent*)
@@ -112,9 +136,13 @@ void Linguetta::paintEvent(QPaintEvent*)
     p.drawRoundedRect(QRectF(r.left() + 10, r.top() + 4, r.width() - 20, 4), 2, 2);
     QFont f = font();
     f.setBold(aperta);
+    const int posto = s.width() - 8;
+    while (f.pointSize() > 8 && QFontMetrics(f).horizontalAdvance(text()) > posto)
+        f.setPointSize(f.pointSize() - 1);
     p.setFont(f);
     p.setPen(aperta ? c.testo : c.testoSecondario);
-    p.drawText(QRectF(0, r.top() + 6, s.width(), s.height() - r.top() - 6), Qt::AlignCenter, text());
+    p.drawText(QRectF(0, r.top() + 6, s.width(), s.height() - r.top() - 6), Qt::AlignCenter,
+               QFontMetrics(f).elidedText(text(), Qt::ElideRight, posto));
 }
 
 // ---------------------------------------------------------------------------
@@ -224,10 +252,9 @@ SchermataLinguette::SchermataLinguette(QWidget* parent)
             g->setColumnStretch(c, 1);
         m_postiPagina[pagina]->addLayout(g, 1);
     };
-    const QColor verde(0x43, 0xa0, 0x47), blu(0x1e, 0x88, 0xe5), arancio(0xfb, 0x8c, 0x00), rosso(0xe5, 0x39, 0x35),
-        viola(0x8e, 0x44, 0xad), giallo(0xf2, 0xb7, 0x05);
+    // Nome, colore e posto delle linguette stanno nell'aspetto (paginePredefinite): vedi aggiornaPagine
 
-    aggiungiPagina(QStringLiteral("pagamenti"), QStringLiteral("Pagamenti"), rosso, false);
+    aggiungiPagina(QStringLiteral("pagamenti"));
     auto taglio = [this](int centesimi) {
         auto* b = tasto(QStringLiteral("banconota_%1").arg(centesimi), QStringLiteral("€ %1").arg(centesimi / 100),
                         QStringLiteral("contanti"), Tinta::Arancio, 15);
@@ -241,26 +268,23 @@ SchermataLinguette::SchermataLinguette(QWidget* parent)
             {tasto("contanti", QStringLiteral("Contanti\nF5"), "contanti", Tinta::Verde, 13),
              tasto("carta", QStringLiteral("Carta /\nBancomat"), "carta", Tinta::Blu, 13),
              taglio(500), taglio(1000),
-             tasto("reso", QStringLiteral("Reso"), "resi", Tinta::Arancio, 13),
+             tasto("reso", QStringLiteral("Reso /\ncambio"), "resi", Tinta::Arancio, 13),
              tasto("non_riscosso", QStringLiteral("Non\nriscosso"), "pagamenti", Tinta::Normale),
              taglio(2000), taglio(5000),
              tasto("sconto", QStringLiteral("Sconto\nF3"), "sconto", Tinta::Normale),
              tasto("codice_fiscale", QStringLiteral("Codice\nfiscale"), "codice_fiscale", Tinta::Normale),
              taglio(10000),
              tasto("annulla", QStringLiteral("Annulla\nF8"), "annulla", Tinta::Rosso)});
-    aggiungiPagina(QStringLiteral("contanti"), QStringLiteral("Contanti e resto"), verde, false);
-    aggiungiPagina(QStringLiteral("reparti"), QStringLiteral("Reparti e articoli"), arancio, false);
-    // Tanti tasti o tutte le banconote: la pagina scorre, non allunga la finestra oltre i 768 punti
-    for (auto [area, pagina] : {std::pair{&m_scorriContanti, "contanti"}, std::pair{&m_scorriReparti, "reparti"}}) {
-        *area = new QScrollArea(this);
-        (*area)->setWidgetResizable(true);
-        (*area)->setFrameShape(QFrame::NoFrame);
-        (*area)->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        (*area)->viewport()->setAutoFillBackground(false);
-        m_postiPagina[QLatin1String(pagina)]->addWidget(*area);
-    }
+    aggiungiPagina(QStringLiteral("reparti"));
+    // Tanti tasti: la pagina scorre, non allunga la finestra oltre i 768 punti
+    m_scorriReparti = new QScrollArea(this);
+    m_scorriReparti->setWidgetResizable(true);
+    m_scorriReparti->setFrameShape(QFrame::NoFrame);
+    m_scorriReparti->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scorriReparti->viewport()->setAutoFillBackground(false);
+    m_postiPagina[QStringLiteral("reparti")]->addWidget(m_scorriReparti);
 
-    aggiungiPagina(QStringLiteral("scontrino"), QStringLiteral("SCONTRINO"), giallo, true);
+    aggiungiPagina(QStringLiteral("scontrino"));
     griglia(QStringLiteral("scontrino"), 3,
             {tasto("quantita_riga", QStringLiteral("Quantità\nF9"), "quantita", Tinta::Normale),
              tasto("storna", QStringLiteral("Storna riga\nF4"), "storna", Tinta::Normale),
@@ -268,8 +292,8 @@ SchermataLinguette::SchermataLinguette(QWidget* parent)
              tasto("articolo_libero", QStringLiteral("Articolo\nlibero F2"), "articolo_libero", Tinta::Normale),
              tasto("verifica_prezzo", QStringLiteral("Verifica\nprezzo F12"), "verifica_prezzo", Tinta::Normale),
              tasto("lotteria", QStringLiteral("Codice\nlotteria"), "promozioni", Tinta::Normale)});
-    aggiungiPagina(QStringLiteral("cassa"), QStringLiteral("CASSA"), blu, true);
-    // Apri cassetto e operatore sono già fra i tasti sempre in vista, accanto al tastierino
+    aggiungiPagina(QStringLiteral("cassa"));
+    // Apri cassetto è già fra i tasti sempre in vista, accanto al tastierino
     griglia(QStringLiteral("cassa"), 2,
             {tasto("fondo_cassa", QStringLiteral("Fondo cassa"), "contanti", Tinta::Verde),
              tasto("prelievo", QStringLiteral("Prelievo"), "cassetto", Tinta::Normale),
@@ -277,7 +301,7 @@ SchermataLinguette::SchermataLinguette(QWidget* parent)
              tasto("ristampa", QStringLiteral("Ristampa\nultimo scontrino"), "ristampa", Tinta::Normale),
              tasto("operatore_cassa", QStringLiteral("Cambia operatore\nF1"), "operatore", Tinta::Normale),
              tasto("chiusura_z", QStringLiteral("Chiusura Z\nF10"), "chiusure", Tinta::Arancio)});
-    aggiungiPagina(QStringLiteral("fattura"), QStringLiteral("FATTURA"), verde, true);
+    aggiungiPagina(QStringLiteral("fattura"));
     auto* spiega = new QLabel(QStringLiteral("Prima si incassa e si stampa lo scontrino, poi si fa la fattura: "
                                              "articoli e importi sono quelli dello scontrino."), this);
     spiega->setObjectName("fattura_spiega");
@@ -286,7 +310,7 @@ SchermataLinguette::SchermataLinguette(QWidget* parent)
     griglia(QStringLiteral("fattura"), 2,
             {tasto("fattura_ultimo", QStringLiteral("Fattura\nultimo scontrino"), "fatture", Tinta::Verde, 13),
              tasto("fattura_altro", QStringLiteral("Fattura di un\naltro scontrino"), "fatture", Tinta::Normale, 13)});
-    aggiungiPagina(QStringLiteral("sistema"), QStringLiteral("SISTEMA"), viola, true);
+    aggiungiPagina(QStringLiteral("sistema"));
     griglia(QStringLiteral("sistema"), 2,
             {tasto("aspetto", QStringLiteral("Stile e aspetto"), "aspetto", Tinta::Normale),
              tasto("guida", QStringLiteral("Guida dei tasti"), "elenco", Tinta::Normale)});
@@ -301,19 +325,18 @@ SchermataLinguette::SchermataLinguette(QWidget* parent)
     destra->addLayout(sotto, 10);
     auto* fila = new QVBoxLayout;
     fila->setSpacing(6);
-    fila->addWidget(tasto("operatore", QStringLiteral("Operatore"), "operatore", Tinta::Normale, 11));
-    fila->addWidget(tasto("cassetto", QStringLiteral("Apri cassetto"), "cassetto", Tinta::Normale, 11));
-    m_shopper = tasto("shopper", QStringLiteral("Shopper"), "shopper", Tinta::Arancio, 11);
+    fila->addWidget(tasto("cassetto", QStringLiteral("Apri cassetto"), "cassetto", Tinta::Normale, 12));
+    m_shopper = tasto("shopper", QStringLiteral("Shopper"), "shopper", Tinta::Arancio, 12);
     fila->addWidget(m_shopper);
-    fila->addWidget(tasto("cerca", QStringLiteral("Cerca articolo"), "cerca", Tinta::Normale, 11));
+    fila->addWidget(tasto("cerca", QStringLiteral("Cerca articolo"), "cerca", Tinta::Normale, 12));
     sotto->addLayout(fila, 3);
     m_postoTastierino = new QVBoxLayout;
     sotto->addLayout(m_postoTastierino, 8);
 
-    apriPagina(QStringLiteral("pagamenti"));
+    aggiornaPagine(AspettoCassa::paginePredefinite());
 }
 
-QWidget* SchermataLinguette::aggiungiPagina(const QString& chiave, const QString& titolo, const QColor& colore, bool lato)
+QWidget* SchermataLinguette::aggiungiPagina(const QString& chiave)
 {
     auto* pagina = new QWidget(m_pila);
     auto* l = new QVBoxLayout(pagina);
@@ -322,15 +345,81 @@ QWidget* SchermataLinguette::aggiungiPagina(const QString& chiave, const QString
     m_postiPagina.insert(chiave, l);
     m_pagine.insert(chiave, pagina);
     m_pila->addWidget(pagina);
-    auto* linguetta = new Linguetta(titolo, colore, lato, this);
+    auto* linguetta = new Linguetta({}, {}, false, this);
     linguetta->setObjectName(QStringLiteral("linguetta_%1").arg(chiave));
-    connect(linguetta, &QPushButton::clicked, this, [this, chiave] { apriPagina(chiave); });
+    connect(linguetta, &QPushButton::clicked, this, [this, chiave] {
+        m_toccata = true;
+        apriPagina(chiave);
+    });
     m_linguette.insert(chiave, linguetta);
-    if (lato)
-        m_lato->addWidget(linguetta);
-    else
-        m_sopra->addWidget(linguetta);
     return pagina;
+}
+
+void SchermataLinguette::aggiornaPagine(const QList<PaginaCassa>& pagine)
+{
+    if (pagine == m_disposte)
+        return;
+    // Quelle dell'utente si rifanno da capo
+    for (const auto& vecchia : std::as_const(m_disposte)) {
+        if (vecchia.delProgramma())
+            continue;
+        auto* w = m_pagine.take(vecchia.chiave);
+        m_postiPagina.remove(vecchia.chiave);
+        m_tasti.removeIf([w](const Tasto& t) { return w->isAncestorOf(t.pulsante); });
+        delete w;
+        delete m_linguette.take(vecchia.chiave);
+    }
+    m_disposte = pagine;
+    QString prima;   // la prima che si vede, se quella aperta non c'è più
+    bool aperta = false;
+    for (const auto& p : pagine) {
+        if (!p.delProgramma()) {
+            aggiungiPagina(p.chiave);
+            riempi(p);
+        }
+        auto* l = m_linguette.value(p.chiave);
+        m_sopra->removeWidget(l);
+        m_lato->removeWidget(l);
+        l->imposta(p.nome, p.colore, p.lato);
+        (p.lato ? static_cast<QBoxLayout*>(m_lato) : m_sopra)->addWidget(l);
+        l->setVisible(p.visibile);
+        if (p.visibile && prima.isEmpty())
+            prima = p.chiave;
+        aperta |= p.visibile && p.chiave == m_pagina;
+    }
+    // All'avvio si apre la prima; poi resta aperta quella toccata
+    apriPagina(aperta && m_toccata ? m_pagina : prima);
+}
+
+void SchermataLinguette::riempi(const PaginaCassa& pagina)
+{
+    auto* g = new QGridLayout;
+    g->setSpacing(6);
+    const int colonne = pagina.colonne();
+    const int lettere = colonne == 2 ? 22 : colonne == 3 ? 13 : 10;
+    for (int i = 0; i < pagina.tasti.size(); ++i) {
+        const auto& t = pagina.tasti[i];
+        const auto azione = t.tipo == TastoPagina::Tipo::Azione ? azioneCassa(t.valore) : std::nullopt;
+        auto* b = tasto(QString(), testoSuRighe(t.testo(), lettere),
+                        azione ? azione->icona : t.tipo == TastoPagina::Tipo::Banconota ? QStringLiteral("contanti") : QString(),
+                        Tinta::Normale, colonne == 2 ? 14 : 12);
+        b->setObjectName(QStringLiteral("%1_%2").arg(pagina.chiave).arg(i));
+        b->disconnect(this);
+        connect(b, &QPushButton::clicked, this, [this, t] {
+            switch (t.tipo) {
+            case TastoPagina::Tipo::Azione: emit premuto(t.valore); break;
+            case TastoPagina::Tipo::Articolo: emit articolo(t.valore, t.testo()); break;
+            case TastoPagina::Tipo::Reparto: emit reparto(t.valore.toInt()); break;
+            case TastoPagina::Tipo::Banconota: emit banconota(t.valore.toInt()); break;
+            }
+        });
+        if (!t.colore.isEmpty())
+            m_tasti.last().sfondo = coloreTasto(t.colore);
+        g->addWidget(b, i / colonne, i % colonne);
+    }
+    for (int c = 0; c < colonne; ++c)
+        g->setColumnStretch(c, 1);
+    m_postiPagina[pagina.chiave]->addLayout(g, 1);
 }
 
 void SchermataLinguette::apriPagina(const QString& chiave)
@@ -365,21 +454,20 @@ void SchermataLinguette::ospita(const Pezzi& p)
     m_postoCodice->addWidget(p.codice);
     m_postoTastierino->addWidget(p.tastierino);
     m_scorriReparti->setWidget(p.reparti);
-    m_scorriContanti->setWidget(p.contanti);
     m_postoGiornale->addWidget(p.giornale);
-    for (auto* w : {p.righe, p.messaggio, p.scontrini, p.codice, p.tastierino, p.reparti, p.contanti, p.giornale})
+    for (auto* w : {p.righe, p.messaggio, p.scontrini, p.codice, p.tastierino, p.reparti, p.giornale})
         w->show();
 }
 
 void SchermataLinguette::lascia()
 {
-    for (auto* area : {m_scorriReparti, m_scorriContanti})
-        if (auto* w = area->takeWidget())
-            w->setParent(parentWidget());
+    if (auto* w = m_scorriReparti->takeWidget())
+        w->setParent(parentWidget());
 }
 
 void SchermataLinguette::applica(const AspettoCassa& a)
 {
+    aggiornaPagine(a.pagine);
     m_scala = a.scala();
     const auto& c = coloriAttuali();
     auto carattere = [&a](QWidget* w, int punti, bool grassetto, const QString& famiglia = {}) {
@@ -434,16 +522,21 @@ void SchermataLinguette::applica(const AspettoCassa& a)
         case Tinta::Arancio: bordo = c.avviso; break;
         case Tinta::Rosso: bordo = c.pericolo; testo = c.pericolo; break;
         }
+        const bool pieno = t.tinta == Tinta::Verde || t.tinta == Tinta::Blu || t.sfondo.isValid();
+        if (t.sfondo.isValid()) {
+            sfondo = t.sfondo;
+            bordo = t.sfondo.lighter(150);
+            testo = Qt::white;
+        }
         t.pulsante->setStyleSheet(QStringLiteral("QPushButton { background: %1; color: %2; border: 2px solid %3;"
                                                  " border-radius: 8px; padding: 2px 4px; }"
                                                  "QPushButton:pressed { background: %4; }")
                                       .arg(sfondo.name(), testo.name(), bordo.name(),
-                                           t.tinta == Tinta::Verde || t.tinta == Tinta::Blu ? sfondo.darker(140).name()
-                                                                                            : c.primarioTenue.name()));
+                                           pieno ? sfondo.darker(140).name() : c.primarioTenue.name()));
         carattere(t.pulsante, t.punti, true);
         const int lato = a.punti(22);
         // Col testo molto grande lo spazio serve alla scritta
-        t.pulsante->setIcon(a.testo == AspettoCassa::Testo::MoltoGrande ? QIcon() : iconaMenu(t.icona, testo, lato * 2));
+        t.pulsante->setIcon(a.testo == AspettoCassa::Testo::MoltoGrande || t.icona.isEmpty() ? QIcon() : iconaMenu(t.icona, testo, lato * 2));
         t.pulsante->setIconSize(QSize(lato, lato));
     }
     for (auto it = m_banconote.cbegin(); it != m_banconote.cend(); ++it)
@@ -481,9 +574,11 @@ void SchermataLinguette::mostraRiquadro(const QString& titolo, Money importo, qi
 QList<SchermataLinguette::RigaConto> SchermataLinguette::conto(const Carrello& c) const
 {
     QList<RigaConto> t{{QStringLiteral("TOTALE COMPLESSIVO"), c.totale().toString(), true}};
+    if (!c.credito().isZero())
+        t.append({QStringLiteral("MERCE RESA"), QStringLiteral("-") + c.credito().toString()});
     for (const auto& p : c.pagamenti())
         t.append({nomePagamento(p.tipo).toUpper(), p.importo.toString()});
-    if (!c.pagamenti().isEmpty()) {
+    if (!c.pagamenti().isEmpty() || !c.credito().isZero()) {
         const Money residuo = c.residuo();
         t.append(residuo > Money() ? RigaConto{QStringLiteral("DA PAGARE"), residuo.toString(), true}
                                    : RigaConto{QStringLiteral("RESTO"), (-residuo).toString(), true});

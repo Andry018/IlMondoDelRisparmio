@@ -11,8 +11,8 @@ Cassa e gestione, aperte la prima volta, propongono la **prima installazione gui
 2. Server: si **cerca da solo** nella rete del negozio (il server dev'essere acceso) e compila
    indirizzo e chiave. Se non si trova: scrivere solo l'indirizzo del server (es. `192.168.1.10`),
    la chiave la dà il server; come ultima strada *Apri chiavi.txt…* (`config\chiavi.txt` sul server).
-3. Solo cassa: nome e PIN di un amministratore, una volta sola: la cassa si collega e resta collegata.
-   La gestione chiede nome e PIN a ogni apertura. A destra ci sono gli **anni**: è già scelto quello in
+3. Solo cassa: il nome di un amministratore, una volta sola: la cassa si collega e resta collegata.
+   Nella gestione si tocca il proprio nome a ogni apertura. A destra ci sono gli **anni**: è già scelto quello in
    corso. Con un anno passato si aprono solo Vendite, Fatture e Chiusure, da guardare ed esportare; in alto
    resta scritto l'anno, con il tasto per tornare a oggi. Si cambia anche dal tasto **Anno** in basso.
 4. Solo cassa: codice (già proposto: CASSA1, CASSA2…) e indirizzo IP del registratore, con *Prova registratore*
@@ -28,7 +28,8 @@ Cassa e gestione, aperte la prima volta, propongono la **prima installazione gui
 ### Inizio giornata
 
 1. Accendere il registratore telematico, poi aprire la cassa.
-2. Premere **F1** (o il tasto **Operatore**), toccare il proprio nome e scrivere il PIN. Senza operatore la cassa non vende.
+2. Premere **F1** (o il tasto **Operatore**), toccare il proprio nome (senza PIN). Se in negozio
+   c'è un utente solo, la cassa lo sceglie da sola.
 3. In basso a destra si vede lo stato: operazioni in coda verso il server, terminale, registratore.
    Se compare **OROLOGIO DELLA CASSA SBAGLIATO** sistemare l'ora di Windows prima di vendere.
 
@@ -45,15 +46,15 @@ A **destra**, sopra, i tasti divisi in pagine: si tocca la linguetta e si apre l
 
 | Linguetta | Cosa c'è |
 |---|---|
-| **Pagamenti** | contanti, carta, **reso**, non riscosso, sconto, codice fiscale, annulla e le **banconote**: toccare `€ 20` vuol dire che il cliente ha dato 20 euro, lo scontrino esce e si vede il resto |
-| **Contanti e resto** | banconote e monete da sommare, poi **Incassa contanti** |
+| **Pagamenti** | contanti, carta, **reso / cambio**, non riscosso, sconto, codice fiscale, annulla e le **banconote**: toccare `€ 20` vuol dire che il cliente ha dato 20 euro, lo scontrino esce e si vede il resto |
 | **Reparti e articoli** | reparti e tasti rapidi |
 | **Scontrino** (di lato) | quantità, storna riga, sconto, articolo libero, verifica prezzo, codice lotteria |
 | **Cassa** (di lato) | fondo cassa, prelievo, rapporto di cassa, ristampa, cambia operatore, chiusura Z |
 | **Fattura** (di lato) | fattura dell'ultimo scontrino, o di uno da scegliere |
 | **Sistema** (di lato) | stile e aspetto, guida dei tasti, giornale del registratore |
 
-Sotto, il **tastierino** e i tasti di sempre: Operatore, Apri cassetto, Shopper, Cerca articolo.
+Sotto, il **tastierino** e i tasti di sempre: Apri cassetto, Shopper, Cerca articolo (l'operatore si cambia
+da **Cassa → Cambia operatore**). **Sconto** apre una finestra coi numeri da toccare, virgola compresa.
 Chi preferisce la schermata di prima, a colonne, la rimette in **Aspetto → Schermata**.
 
 ### Vendere
@@ -96,19 +97,60 @@ vale come ricevuto. **Carta (F6)**, **Bancomat (F7)**, **Non riscosso**.
 Si possono combinare: parte in contanti e il resto con la carta; lo scontrino esce quando il
 totale è coperto. **Ristampa (Ctrl+P)** fa una copia dell'ultimo scontrino.
 
-### Resi e annulli (scheda Vendite)
+### Reso, cambio e annulli
 
-1. Tasto **Reso** nella pagina Pagamenti, oppure scheda **Vendite**: scrivere il numero dello scontrino (es. `12`) o **leggere il barcode
-   dell'articolo reso**: restano solo gli scontrini che lo contengono.
-2. **Reso…**: con **−** e **+** si sceglie quanto rendere di ogni riga, oppure **Tutto**.
-   Il rimborso è proposto come il pagamento dello scontrino; in contanti si apre il cassetto.
-3. **Annulla vendita** annulla tutto lo scontrino (solo se non ci sono già resi).
+Il cliente riporta qualcosa: tasto **Reso / cambio** nella pagina Pagamenti. La cassa chiede cosa vuole:
+
+- **RESO**: riporta la merce e riprende i soldi;
+- **CAMBIO**: riporta la merce e prende altro, si paga solo la differenza.
+
+Poi, in tutti e due i casi:
+
+1. **Leggere col lettore** lo scontrino (codice a barre in fondo) o il **prodotto**. Si cerca in tutti i giorni. Se gli scontrini
+   con quel prodotto sono più di uno si tocca quello giusto, poi **AVANTI**. Senza lettore: tasto **123** e il numero dello scontrino.
+2. **Cosa riporta il cliente?** Leggere i prodotti col lettore o toccare **+** (**Tutti** per la riga intera).
+3. **Reso**: scegliere come si rendono i soldi (è già proposto il pagamento dello scontrino) e **STAMPA IL RESO**.
+   In contanti si apre il cassetto.
+4. **Cambio**: **AVANTI** torna alla cassa.
+   - Si leggono i prodotti nuovi. Lo schermo dice **DA PAGARE** o **DA RENDERE**: solo la differenza.
+   - Si paga la differenza in contanti o con la carta; se è alla pari o c'è da rendere, basta toccare **Contanti**.
+   - Escono due documenti: il reso e lo scontrino nuovo. Fino a quel momento non si stampa niente e con **Annulla** si torna indietro.
+   - Se esce il reso ma non lo scontrino nuovo (carta finita, registratore spento), rimettere a posto e ripetere **solo il
+     pagamento**: il reso non esce due volte.
+
+Il codice a barre dello scontrino si può leggere anche direttamente alla cassa: si apre quello scontrino e si sceglie sotto.
+
+### Gli scontrini fatti (scheda Vendite)
+
+A sinistra gli scontrini del giorno (frecce, calendario o **Oggi** per cambiarlo), a destra i prodotti di quello toccato, sotto i
+tasti: **Annulla scontrino**, **Fattura**, **CAMBIO**, **RESO**. In rosso i resi, in grigio gli annullati.
+**Annulla scontrino** lo annulla tutto (solo se non ci sono già resi: se ce ne sono, si fa il reso di quello che resta).
+
+Il **codice a barre in fondo allo scontrino** si accende una volta sola: *Impostazioni → Registratore → Prova barcode*. Esce un
+foglietto non fiscale; se il codice a barre c'è, **Salva** e riavviare la cassa. Vale per gli scontrini da lì in poi, e si legge sulla
+cassa che li ha fatti; quelli di prima si cercano col numero.
+
+### Le impostazioni della cassa
+
+La prima pagina, **Comandi**, dice in grande come va: server, registratore, vendite ancora da inviare (in rosso quello da guardare).
+Sotto, un tasto per ogni cosa:
+
+- **Aggiorna prezzi e vendite**: manda le vendite e prende i prezzi nuovi subito (lo fa già da sola ogni minuto);
+- **Prova il registratore** e **Stampa di prova**: controllano il registratore, senza scontrini fiscali;
+- **Cerca una versione nuova**: quando c'è, il tasto diventa verde e la installa;
+- **Metti in finestra / a schermo intero**, **Riduci a icona**, **Riavvia la cassa**, **Chiudi la cassa**.
+
+Le altre pagine (Server, Registratore, Pagamenti e IVA, Assistenza) si toccano una volta sola: dopo una modifica **Salva**, e in fondo
+compare «Salvato».
+
+**Schermo intero**: se lo schermo è touch la cassa si apre a schermo intero, bloccata; se è uno schermo normale si apre grande ma in
+finestra, con la barra del computer e la X. Si cambia col tasto in Comandi e la cassa se lo ricorda.
 
 ### Fattura dalla cassa
 
 1. Incassare e stampare lo scontrino come sempre.
 2. Linguetta **Fattura → Fattura ultimo scontrino** (per uno di prima: **Fattura di un altro scontrino**, oppure
-   scheda **Vendite → Fattura…**).
+   scheda **Vendite → Fattura**).
 3. Cercare il cliente per nome, partita IVA o codice fiscale e toccarlo. Se non c'è, **Cliente nuovo**.
 4. Controllare i dati e toccare **Emetti fattura**: articoli, importi e pagamento sono quelli dello scontrino.
 
@@ -142,12 +184,12 @@ aggiornamenti, se ce ne sono.
 
 ### Aspetto della cassa (scheda Aspetto)
 
-Ogni cassa ha il suo aspetto, salvato su quel PC:
+Ogni cassa ha il suo aspetto, salvato su quel PC. Quattro pagine: **Schermo**, **Tasti rapidi**, **Tasti reparto**, **Linguette**.
 
-- **Stile (colori)**: chiaro, azzurro, blu notte, scuro, alto contrasto (per luce forte o vista
+- **Colori**: un tasto per stile, chiaro, azzurro, blu notte, scuro, alto contrasto (per luce forte o vista
   stanca). Cambia appena scelto;
 - **Schermata**: a linguette, oppure a colonne (l'unica che si personalizza trascinando i pezzi);
-- **Testo**: normale, grande, molto grande;
+- **Scritte della cassa**: normale, grande, molto grande;
 - **Personalizza la schermata della cassa…** (solo a colonne): si apre una finestra sopra la cassa e ogni modifica
   si vede subito. Si scelgono i pannelli (scontrino, giornale, tasti reparto e rapidi, tastierino,
   comandi, **contanti fissi**), in quale colonna stanno e in che ordine, la larghezza delle colonne,
@@ -155,13 +197,32 @@ Ogni cassa ha il suo aspetto, salvato su quel PC:
   ordine (un comando tolto va nella pagina **Altro…** e resta sul suo tasto F; all'inizio ci sono
   chiusura Z, operatore, quantità e storno), quanti tasti per riga, le colonne Prezzo e
   Sconto dello scontrino, tema e testo. **Salva** la tiene, **Annulla** torna a com'era;
-- **Tasti reparto**: quali reparti mostrare;
+- **Tasti reparto**: quali reparti mostrare, basta toccare la riga;
 - **Tasti rapidi**: scritta, codice dell'articolo, colore, prezzo se l'articolo non c'è e **pagina**
   (es. Frutta, Pane, Casa). Con più pagine la cassa mostra delle linguette sopra i tasti; fino a
   8 pagine da 12 tasti. Senza pagina il tasto va nella prima ("Rapidi");
 - **Schermata per il cliente** sul secondo monitor (per quando ci sarà un monitor compatibile col POS).
 
-**Salva e applica** cambia subito la cassa.
+#### Linguette fatte da te (Aspetto → Linguette)
+
+Oltre a Pagamenti, Reparti, Scontrino… si possono aggiungere linguette proprie, coi tasti che si vogliono.
+Ogni modifica vale subito, senza Salva.
+
+- **+ Nuova**: si scrive il nome, poi **+ Tasto** per ogni tasto (fino a 16). Il tasto può essere una
+  **funzione** della cassa (contanti, sconto, reso, cassetto, chiusura Z…), un **articolo** (col lettore o
+  cercandolo per nome), un **reparto** (prima il prezzo sul tastierino) o una **banconota**. Poi scritta e colore.
+- Un tocco su un tasto lo sceglie: sotto si modifica, si sposta o si toglie.
+- In cima: nome, **In alto** o **Di lato**, **Si vede**/**Nascosta**, colore. Con ▲ ▼ si cambia l'ordine: la
+  prima dell'elenco è quella che si apre all'avvio.
+- **Copia** fa una linguetta uguale a quella scelta. Serve per cambiare quelle del programma: si copia Pagamenti,
+  si modifica la copia e si nasconde l'originale.
+- Si vedono al massimo 5 linguette in alto e 6 di lato. Un tasto Contanti in vista deve esserci sempre: se
+  manca, Pagamenti torna da sola.
+- **Come prima** rimette le linguette di partenza e cancella quelle aggiunte.
+
+Valgono per la schermata a linguette e solo per quella cassa.
+
+**Salva** cambia subito la cassa.
 
 ---
 
@@ -266,10 +327,24 @@ Nell'elenco, per ogni promozione: **Scontrini**, **Pezzi venduti**, **Incasso** 
 
 ### Etichette
 
-L'elenco delle etichette da stampare (prezzi cambiati, richieste dal palmare o dalla scheda). Si
-sceglie il **foglio adesivo** (A4 3×8, 3×7, 4×10, 5×13, 2×7) e **da quale posizione** partire per
-riusare un foglio già in parte usato; **Copie** per articolo. **Anteprima e stampa…** o **Salva PDF…**,
-poi **Segna come stampate**. Prima di usare un foglio nuovo: **Pagina di prova…** stampa su carta normale
+**Passa i prodotti**: si legge un prodotto dopo l'altro col lettore (o si scrive il codice e Invio) e ognuno
+prende il suo posto sul foglio A4, che si vede a destra mentre si riempie: `7 su 12`, poi **Foglio pieno**. Su
+ogni etichetta: descrizione, prezzo, codice a barre e numero (senza un codice a barre valido, il codice del
+prodotto). Lo stesso prodotto passato due volte fa due copie; la **✕** lo toglie; a foglio pieno si continua su un
+secondo. **Stampa** sceglie la stampante e poi chiede se le etichette sono uscite bene: con Sì l'elenco si
+svuota. **Salva PDF…** per stamparle da un altro PC.
+
+**Da rifare**: l'elenco delle etichette da ristampare (prezzi cambiati, richieste dal palmare o dalla scheda).
+
+**Misure…**: si scrivono larghezza e altezza dell'etichetta in millimetri e il programma calcola quante ne stanno
+sull'A4, le centra e adatta scritte, prezzo e codice a barre; si vede subito il foglio. Per i fogli adesivi con uno
+spazio vuoto tra un'etichetta e l'altra si scrive anche quello. Le misure restano per la volta dopo. Sotto i 32 mm di
+larghezza il codice a barre può essere troppo fitto per il lettore (il programma avvisa).
+
+In basso, per tutte e due, il **foglio** (**su misura** oppure A4 2×6 e 3×4 da 12, 3×8, 3×7, 4×10, 5×13, 2×7), le **linee per il
+taglio** (da togliere coi fogli adesivi già tagliati) e **da quale posizione** partire per
+riusare un foglio già in parte usato. In **Da rifare**: **Copie** per articolo, **Anteprima e stampa…** o
+**Salva PDF…**, poi **Segna come stampate**. Prima di usare un foglio nuovo: **Pagina di prova…** stampa su carta normale
 i contorni numerati del formato scelto (al 100%, senza "adatta alla pagina"); controluce sopra il foglio
 adesivo si vede subito se il formato è giusto e se la stampante sposta la stampa.
 
@@ -287,7 +362,7 @@ importate da SystemApp vale il costo che l'articolo aveva all'importazione. Se u
 costo, controllare che il suo costo sia quello di un pezzo e non della confezione intera.
 
 **Vendite** (report), **Fatture** (emesse ai clienti), **Clienti**, **Fornitori**, **Chiusure**
-(confronto con il registratore), **Resi da verificare**, **Operatori** (utenti: nome, PIN e ruolo; casse; *Elimina* per gli uni e le altre),
+(confronto con il registratore), **Resi da verificare**, **Operatori** (utenti: nome e ruolo; casse; *Elimina* per gli uni e le altre),
 **Negozio** (dati per le fatture), **Palmare** (QR per collegare i palmari), **Impostazioni**.
 
 ### Fatture elettroniche con Aruba
@@ -316,11 +391,9 @@ prezzi: giacenze e prezzi cambiano solo confermando il carico.
 
 ### Entrare e uscire
 
-All'apertura la gestione chiede **chi sei**: si tocca il proprio nome e si scrive il PIN col tastierino; le
-schede compaiono dopo. Funziona anche solo col tocco, sul PC della cassa. Un nome che non c'è si scrive con
+All'apertura la gestione chiede **chi sei**: si tocca il proprio nome e si entra, senza PIN. Funziona anche solo col tocco, sul PC della cassa. Un nome che non c'è si scrive con
 *Altro nome…*; quando entra un amministratore l'elenco si completa da solo (i cassieri non ci sono: lavorano in cassa). *Esci / cambia utente* è in
-basso a destra. PIN dimenticato: *Operatori* → *Cambia PIN…*, o sul PC del server menu Start →
-*PIN della gestione*.
+basso a destra.
 
 ---
 
@@ -347,7 +420,7 @@ Senza Wi-Fi il palmare continua a contare e spuntare: invia tutto quando la rete
 | In cassa "Articolo non trovato" ma in gestione c'è | aspettare la sincronizzazione (pochi minuti) o controllare che la cassa sia collegata (Impostazioni) |
 | "N operazioni da inviare" che non scende | il server non risponde: la cassa continua a vendere; avvisare chi segue il server |
 | Operazioni **RIFIUTATE** (in rosso) | scheda Vendite della cassa: il server ha rifiutato i dati, avvisare il responsabile |
-| Registratore non disponibile | controllare che sia acceso e in rete, poi Impostazioni > prova registratore |
+| Registratore non disponibile | controllare che sia acceso e in rete, poi Impostazioni > Prova il registratore |
 | "Esito incerto: non si sa se lo scontrino è uscito" | il registratore ha smesso di rispondere a metà scontrino. **Non chiudere la cassa** e non cambiare lo scontrino: controllare che il registratore sia acceso e in rete, poi ripetere il pagamento. Se lo scontrino era già uscito la cassa lo ritrova e non lo stampa due volte; se non era uscito lo stampa adesso |
 | Riga rossa nello stato del server (Cruscotto) | backup non riuscito o vecchio: avvisare subito chi segue il server |
 | In basso a sinistra in cassa **REGISTRATORE IN ADDESTRAMENTO** | il registratore è in prova: gli scontrini non sono fiscali, non vendere; far rimettere il registratore in servizio |

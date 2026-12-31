@@ -18,7 +18,7 @@ INSTALLARE
      2  UFFICIO con il SERVER  gestione + server del negozio: UNO SOLO nel negozio, acceso
                                durante l'orario. Si apre una finestra da amministratore che
                                installa da sola il database (PostgreSQL, serve Internet) e chiede
-                               il nome e il PIN del primo amministratore (o la cartella del
+                               il nome del primo amministratore (o la cartella del
                                trasloco, vedi sotto). Da allora il server parte
                                all'accensione del PC, e la gestione si apre da sola.
                                Chiede poi se su questo PC si vende anche: con S c'e' anche la
@@ -32,13 +32,10 @@ PROGRAMMA DI INSTALLAZIONE CON LE FINESTRE
 Accanto allo zip c'e' MondoDelRisparmio-Setup-<versione>.exe: fa le stesse cose di Installa.bat,
 con le finestre (che PC e', amministratore, trasloco, backup). Basta uno dei due.
 
-UTENTI: NOME, PIN E RUOLO
-Gli stessi nome e PIN valgono in gestione, in cassa (si tocca il proprio nome) e sul palmare. Si
+UTENTI: NOME E RUOLO
+Si entra toccando il proprio nome, senza PIN ne' password: in gestione e in cassa. Gli utenti si
 creano, si cambiano e si eliminano in gestione, scheda Operatori. Una cassa nuova si collega dal
-suo PC, al primo avvio, con nome e PIN di un amministratore; si elimina dalla stessa scheda.
-Nella gestione si entra a ogni apertura. PIN dimenticato (o server installato con una versione fino
-alla 0.4.5, che usava la password): sul PC del server, menu Start > Mondo del Risparmio >
-"PIN della gestione".
+suo PC, al primo avvio, col nome di un amministratore; si elimina dalla stessa scheda.
 
 TRASLOCO DEL SERVER SU UN ALTRO PC
 1. Sul PC vecchio: menu Start > Mondo del Risparmio > "Trasloco - esporta il server", scegliere la
@@ -58,7 +55,7 @@ Se poi il PC del server cambia indirizzo, la cassa lo ritrova da sola entro un p
 Il PC del server deve essere acceso, con la rete impostata come "Privata" (l'installazione lo controlla).
 
 Vengono creati:
-   - sul desktop: "Cassa Mondo del Risparmio" (a schermo intero) e/o "Gestione Mondo del Risparmio"
+   - sul desktop: "Cassa Mondo del Risparmio" e/o "Gestione Mondo del Risparmio"
    - nel menu Start, cartella "Mondo del Risparmio": Cassa, Cassa (in finestra) e/o Gestione, Disinstalla
 
 Se Windows mostra "Windows ha protetto il PC": "Ulteriori informazioni" > "Esegui comunque".
@@ -77,15 +74,19 @@ Se la nuova versione non parte, torna da sola quella di prima (registro in
 %LOCALAPPDATA%\Mondo del Risparmio\mdr-cassa\aggiornamento.log).
 
 Aggiornamento a mano (senza internet): estrarre lo zip della nuova versione e rifare doppio
-clic su Installa.bat, dopo aver chiuso cassa e gestione (Impostazioni > Esci dal programma).
+clic su Installa.bat, dopo aver chiuso cassa e gestione (Impostazioni > Chiudi la cassa / Esci dal programma).
 Vendite, coda di invio e impostazioni restano come sono.
 
-USCIRE DAL PROGRAMMA A SCHERMO INTERO
-Scheda Impostazioni > "Esci dal programma" (oppure Alt+F4 con la tastiera).
+CASSA A SCHERMO INTERO O IN FINESTRA
+Lo decide da sola: se lo schermo e' touch si apre a schermo intero, bloccata; se e' uno schermo
+normale si apre grande ma in finestra, con le icone di Windows e la X per chiuderla.
+Per cambiare: scheda Impostazioni > "Metti in finestra" / "Metti a schermo intero" (se lo ricorda).
+Serve anche se lo schermo e' touch ma vecchio, e Windows lo vede come un mouse.
+Per uscire dallo schermo intero: Impostazioni > "Chiudi la cassa" (oppure Alt+F4 con la tastiera).
 
 SE UNA CASSA SI GUASTA
 Su un altro PC aprire "Cassa (in finestra)" dal menu Start, scheda Impostazioni:
-   - "Collega la cassa...": la cassa guasta (es. CASSA1), nome e PIN di un amministratore e la
+   - "Collega la cassa...": la cassa guasta (es. CASSA1), nome di un amministratore e la
      spunta "Questo PC prende il posto di quello di prima"
    - Registratore: "Rete" e l'indirizzo IP del registratore, poi Salva
 Poi si vende. Una cassa alla volta per registratore.

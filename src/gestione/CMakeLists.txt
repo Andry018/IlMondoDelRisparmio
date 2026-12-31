@@ -49,5 +49,8 @@ target_link_libraries(mdr_gestione PUBLIC mdr_ui Qt6::PrintSupport PRIVATE ZLIB:
 
 # Logo (risorse/icona.svg, da cui icona.png e icona.ico): finestra ed eseguibile
 qt_add_resources(MDR_ICONA_GESTIONE risorse/icona.qrc)
-add_executable(mdr-gestione WIN32 main.cpp ${MDR_ICONA_GESTIONE} risorse/mdr-gestione.rc)
+add_executable(mdr-gestione WIN32 main.cpp ${MDR_ICONA_GESTIONE})
+if(WIN32)
+    target_sources(mdr-gestione PRIVATE risorse/mdr-gestione.rc)
+endif()
 target_link_libraries(mdr-gestione PRIVATE mdr_gestione)

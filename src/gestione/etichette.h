@@ -33,15 +33,21 @@ struct FormatoEtichette {
     QRectF posizioneMm(int indice) const;   // indice nel foglio, per righe
 };
 const QList<FormatoEtichette>& formatiEtichette();
+// Misure scelte a mano: quante ne stanno su un A4 (almeno una), centrate sul foglio.
+FormatoEtichette formatoSuMisura(double larghezza, double altezza, double spazioOrizzontale = 0, double spazioVerticale = 0);
+// Sotto questa larghezza (mm) le barre di un EAN-13 escono troppo fitte per molti lettori
+constexpr double kLarghezzaMinimaEan = 32;
 
 // Moduli dell'EAN ("1" barra, "0" spazio): 95 per EAN-13 (e UPC-A con lo 0 davanti), 67 per
 // EAN-8. Vuoto se il codice non è un EAN valido.
 QString moduliEan(const QString& codice);
 
-// Disegna l'etichetta nel rettangolo (coordinate del dispositivo); il carattere si adatta.
-void disegnaEtichetta(QPainter& p, const QRectF& r, const Etichetta& e);
+// Disegna l'etichetta nel rettangolo (coordinate del dispositivo, "perMm" punti per millimetro).
+// Caratteri e disposizione si adattano alle misure: prezzo accanto alle barre, oppure uno sotto
+// l'altro se è alta o se accanto le barre verrebbero troppo fitte.
+void disegnaEtichetta(QPainter& p, const QRectF& r, const Etichetta& e, double perMm);
 // Barre e cifre; false se il codice non è un EAN valido (non disegna nulla).
-bool disegnaEan(QPainter& p, const QRectF& r, const QString& codice);
+bool disegnaEan(QPainter& p, const QRectF& r, const QString& codice, bool centrato = false);
 
 // Tutte le etichette sui fogli del dispositivo (stampante o PDF), saltando le prime "salta"
 // posizioni del primo foglio (foglio già in parte usato). Restituisce i fogli usati.

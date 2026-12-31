@@ -25,6 +25,7 @@
 #include "gestione/vistamagazzino.h"
 #include <QCheckBox>
 #include <QSettings>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QTextBrowser>
 #include <QCheckBox>
@@ -221,6 +222,27 @@ private slots:
         risponditore.stop();
         QCOMPARE(finestre, (QStringList{"Chiudi inventario", "Inventario chiuso"}));
         QVERIFY(d.findChild<QPushButton*>("nuovo_inventario")->isEnabled());
+    }
+
+    // Etichette: i prodotti letti uno dietro l'altro, anche più in fretta di quanto risponde il server
+    void etichette_passando_i_prodotti()
+    {
+        apri(QStringLiteral("responsabile@negozio.lan"));
+        auto* lettore = m_finestra->findChild<QLineEdit*>("etichette_lettore");
+        auto* tabella = m_finestra->findChild<QTableWidget*>("etichette_lette");
+        QVERIFY(lettore && tabella);
+        for (const char* codice : {"1001", "8000000000019", "99999999", "1002", "2001"}) {   // i primi due: stesso prodotto
+            lettore->setText(codice);
+            QTest::keyClick(lettore, Qt::Key_Return);
+            QVERIFY(lettore->text().isEmpty());
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(tabella->rowCount(), 3, 8000);
+        QCOMPARE(tabella->item(0, 2)->text(), QStringLiteral("8000000000019"));   // letto il codice: il barcode arriva dal server
+        QCOMPARE(qobject_cast<QSpinBox*>(tabella->cellWidget(0, 3))->value(), 2);
+        QVERIFY(m_finestra->findChild<QLabel*>("etichette_conto")->text().startsWith("4 su 12"));
+        lettore->setText("99999999");
+        QTest::keyClick(lettore, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(m_finestra->findChild<QLabel*>("etichette_esito")->text().contains("non trovato"), 5000);
     }
 
     void promozione_dalla_gestione_alla_cassa()
@@ -516,20 +538,16 @@ private slots:
         guida.next();
         QVERIFY(!guida.button(QWizard::NextButton)->isEnabled());
         auto* nome = guida.findChild<QLineEdit*>("guida_nome");
-        auto* pin = guida.findChild<QLineEdit*>("guida_pin");
         auto* esito = guida.findChild<QLabel*>("guida_stato_accesso");
-        nome->setText("Andrea (amministratore)");
-        pin->setText("0000");
+        nome->setText("Nessuno");
         guida.next();
-        QTRY_COMPARE_WITH_TIMEOUT(esito->text(), QStringLiteral("Nome o PIN non corretti"), 8000);
+        QTRY_COMPARE_WITH_TIMEOUT(esito->text(), QStringLiteral("Nessun utente si chiama così"), 8000);
         QCOMPARE(guida.currentId(), int(PrimaInstallazione::Accesso));
         // Il responsabile non collega le casse
         nome->setText("responsabile");
-        pin->setText("2222");
         guida.next();
         QTRY_VERIFY_WITH_TIMEOUT(esito->text().contains("serve un amministratore"), 8000);
         nome->setText("Andrea (amministratore)");
-        pin->setText("1111");
         guida.next();
         QTRY_COMPARE_WITH_TIMEOUT(guida.currentId(), int(PrimaInstallazione::Cassa), 8000);
         QVERIFY(guida.amministratoreEntrato());
@@ -563,7 +581,6 @@ private slots:
         DialogoCollegaCassa d(QUrl(imp.server), imp.apiKey, prova);
         d.show();
         d.findChild<QLineEdit*>("collega_nome")->setText("admin");   // il vecchio nome utente vale ancora
-        d.findChild<QLineEdit*>("collega_pin")->setText("1111");
         d.findChild<QPushButton*>("collega_ok")->click();
         auto* spunta = d.findChild<QCheckBox*>("collega_sostituisci");
         QTRY_VERIFY_WITH_TIMEOUT(spunta->isVisible(), 8000);
@@ -580,7 +597,7 @@ private slots:
         ClientServer admin;
         admin.configura(QUrl(imp.server), imp.apiKey);
         QSignalSpy entrato(&admin, &ClientServer::accessoRiuscito);
-        admin.accediConPin("ANDREA (amministratore)", "1111");
+        admin.accediConNome("ANDREA (amministratore)");
         QVERIFY(entrato.wait(8000));
         QCOMPARE(entrato.first().first().toString(), QStringLiteral("Andrea (amministratore)"));
         std::optional<RispostaServer> eliminata;
@@ -591,7 +608,7 @@ private slots:
 
     void prima_installazione_col_server()
     {
-        // Tutta la procedura contro il server di sviluppo: chiave sbagliata, poi giusta; accesso col PIN
+        // Tutta la procedura contro il server di sviluppo: chiave sbagliata, poi giusta; accesso col nome
         PrimaInstallazione guida(Postazione::Gestione, Impostazioni{});
         guida.show();
         guida.next();
@@ -607,22 +624,22 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(guida.collegato(), 8000);
         QVERIFY(guida.button(QWizard::NextButton)->isEnabled());
         guida.next();
-        QCOMPARE(guida.currentId(), int(PrimaInstallazione::Fine));   // niente account: nome e PIN dopo
+        QCOMPARE(guida.currentId(), int(PrimaInstallazione::Fine));   // niente account: il nome dopo
         const auto imp = guida.impostazioni();
         QVERIFY(imp.server.startsWith("http"));
 
-        // La gestione aperta con queste impostazioni chiede nome e PIN
+        // La gestione aperta con queste impostazioni chiede il nome
         m_archivio = std::make_unique<ArchivioLocale>(QStringLiteral(":memory:"));
         QVERIFY(m_archivio->apri());
         m_finestra = std::make_unique<FinestraGestione>(*m_archivio, imp, m_dir.filePath("guida.ini"), QStringLiteral("prova"));
         m_finestra->show();
         QVERIFY(!schede()->isVisible());
-        m_finestra->findChild<QLineEdit*>("accesso_nome")->setText("responsabile");
-        m_finestra->findChild<QLineEdit*>("accesso_pin")->setText("0000");
-        auto* entra = m_finestra->findChild<QPushButton*>("accesso_entra");
+        auto* nome = m_finestra->findChild<QLineEdit*>("accesso_nome");
+        nome->setText("nessuno");
+        auto* entra = m_finestra->findChild<QPushButton*>("accesso_avanti");
         entra->click();
-        QTRY_COMPARE_WITH_TIMEOUT(m_finestra->findChild<QLabel*>("accesso_esito")->text(), QStringLiteral("Nome o PIN non corretti"), 10000);
-        m_finestra->findChild<QLineEdit*>("accesso_pin")->setText("2222");
+        QTRY_COMPARE_WITH_TIMEOUT(m_finestra->findChild<QLabel*>("accesso_esito")->text(), QStringLiteral("Nessun utente si chiama così"), 10000);
+        nome->setText("responsabile");
         entra->click();
         QTRY_VERIFY_WITH_TIMEOUT(m_finestra->ruolo() == QLatin1String("responsabile"), 10000);
         QVERIFY(schede()->isVisible());
@@ -1308,8 +1325,7 @@ private slots:
         m_finestra = std::make_unique<FinestraGestione>(*m_archivio, imp, m_dir.filePath("cassiera.ini"), QStringLiteral("prova"));
         m_finestra->show();
         m_finestra->findChild<QLineEdit*>("accesso_nome")->setText("Sara (cassiera)");
-        m_finestra->findChild<QLineEdit*>("accesso_pin")->setText("3333");
-        m_finestra->findChild<QPushButton*>("accesso_entra")->click();
+        m_finestra->findChild<QPushButton*>("accesso_avanti")->click();
         auto* esito = m_finestra->findChild<QLabel*>("accesso_esito");
         QTRY_VERIFY_WITH_TIMEOUT(esito->text().contains("solo in cassa"), 10000);
         QTest::qWait(200);

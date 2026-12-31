@@ -1,5 +1,5 @@
 -- Utenti dalla gestione: nome, PIN e ruolo; modifica ed eliminazione.
--- Migrazione 20261229120000_nome_pin_ruolo.sql
+-- Migrazioni 20261229120000_nome_pin_ruolo.sql e 20261231100000_senza_pin.sql
 \set ON_ERROR_STOP on
 \set QUIET on
 \o NUL
@@ -19,7 +19,6 @@ select test.errore($$select crea_utente('{"nome": "mario rossi", "pin": "4321", 
 select test.errore($$select crea_utente('{"nome": "Capo-Utenti", "pin": "4321", "ruolo": "cassiere"}')$$, 'Esiste già un utente');
 select test.errore($$select crea_utente('{"nome": " ", "pin": "4321", "ruolo": "cassiere"}')$$, 'Nome mancante');
 select test.errore($$select crea_utente('{"nome": "x@y.it", "pin": "4321", "ruolo": "cassiere"}')$$, 'Nome non valido');
-select test.errore($$select crea_utente('{"nome": "Kappa", "ruolo": "cassiere"}')$$, 'da 4 a 8 cifre');
 select test.errore($$select crea_utente('{"nome": "Kappa", "pin": "12", "ruolo": "cassiere"}')$$, 'da 4 a 8 cifre');
 select test.errore($$select crea_utente('{"nome": "Kappa", "pin": "4321"}')$$, 'Ruolo mancante');
 select test.errore($$select crea_utente('{"nome": "Kappa", "pin": "4321", "ruolo": "capo"}')$$, 'Ruolo non valido');
@@ -56,7 +55,7 @@ select elimina_utente(:'lucia');
 select test.errore(format('select elimina_utente(%L)', :'lucia'), 'Utente inesistente');
 select test.errore(format('select modifica_utente(%L)', jsonb_build_object('id', :'lucia', 'attivo', true)), 'Utente inesistente');
 select test.errore($$select elimina_utente('00000000-0000-0000-0011-0000000000a1')$$, 'con cui si è entrati');
-select crea_utente('{"nome": "Lucia", "pin": "5678", "ruolo": "cassiere"}') as lucia2 \gset
+select crea_utente('{"nome": "Lucia", "ruolo": "cassiere"}') as lucia2 \gset
 do $$ begin
     assert exists (select 1 from v_operatori_cassa where nome = 'Lucia' and not attivo and pin_hash is null),
            'le casse vengono a sapere che non lavora più';

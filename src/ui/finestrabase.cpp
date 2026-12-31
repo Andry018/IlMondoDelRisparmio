@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QShortcut>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
 
 #include "stile.h"
@@ -57,8 +58,12 @@ FinestraBase::FinestraBase(Postazione postazione, ArchivioLocale& archivio, Impo
     // lasciano tutta la larghezza dello schermo del POS alla vendita.
     if (postazione == Postazione::Gestione)
         m_schede = new SchedeLaterali(this);
-    else
+    else {
         m_schede = new QTabWidget(this);
+        // Da lontano e col dito: linguette più grandi di quelle normali
+        m_schede->tabBar()->setStyleSheet(QStringLiteral("QTabBar { font-size: 13pt; } QTabBar::tab { padding: 8px 18px; }"));
+        m_schede->setIconSize(QSize(22, 22));
+    }
     m_schede->setFocusPolicy(Qt::NoFocus);
     setCentralWidget(m_schede);
     m_impostazioni = new VistaImpostazioni(postazione, std::move(impostazioni), archivio, *m_sync,

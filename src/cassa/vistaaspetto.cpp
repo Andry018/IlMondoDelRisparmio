@@ -1,13 +1,13 @@
 #include "vistaaspetto.h"
 
 #include "comune.h"
+#include "editorlinguette.h"
 #include "locale/archiviolocale.h"
 #include "stile.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QStyle>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QVBoxLayout>
 
@@ -42,18 +43,40 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     , m_salvato(std::move(aspetto))
 {
     auto* principale = new QVBoxLayout(this);
-    auto* colonne = new QHBoxLayout;
-    principale->addLayout(colonne, 1);
+    principale->setContentsMargins(6, 0, 6, 6);
+    auto* pagine = new QTabWidget(this);
+    pagine->setObjectName("aspetto_pagine");
+    ingrandisciLinguette(pagine);
+    principale->addWidget(pagine, 1);
 
-    // Sinistra: schermo e tasti reparto
-    auto* sinistra = new QVBoxLayout;
-    auto* schermo = new QGroupBox(QStringLiteral("Schermo"), this);
+    // Pagina 1: colori, scritte, schermo del cliente
+    auto* schermo = new QWidget(pagine);
     auto* form = new QFormLayout(schermo);
+    form->setVerticalSpacing(12);
+    form->setHorizontalSpacing(16);
+    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_tema = new QComboBox(schermo);
     m_tema->setObjectName("aspetto_tema");
     for (const auto t : tuttiITemi())
         m_tema->addItem(campioneTema(t), nomeTema(t), int(t));
-    m_tema->setIconSize(QSize(28, 18));
+    // Lo stile si sceglie toccando i tasti coi colori; la casella tiene solo la scelta
+    m_tema->hide();
+    auto* stili = new QHBoxLayout;
+    stili->setSpacing(10);
+    for (int i = 0; i < m_tema->count(); ++i) {
+        auto* b = tastoGrande(QStringLiteral(" ") + m_tema->itemText(i), QStringLiteral("aspetto_stile_%1").arg(i), 74, {}, schermo, 13);
+        b->setIcon(m_tema->itemIcon(i));
+        b->setIconSize(QSize(42, 27));
+        b->setCheckable(true);
+        stili->addWidget(b, 1);
+        m_stili << b;
+        connect(b, &QPushButton::clicked, this, [this, i] {
+            m_tema->setCurrentIndex(i);
+            segnaStile();   // toccato quello già scelto: resta acceso
+            emit m_tema->activated(i);
+        });
+    }
+    connect(m_tema, &QComboBox::currentIndexChanged, this, &VistaAspetto::segnaStile);
     m_testo = new QComboBox(schermo);
     m_testo->setObjectName("aspetto_testo");
     m_testo->addItem(QStringLiteral("Normale"), int(AspettoCassa::Testo::Normale));
@@ -62,7 +85,6 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     auto* personalizza = new QPushButton(style()->standardIcon(QStyle::SP_DesktopIcon),
                                          QStringLiteral("Personalizza la schermata della cassa…"), schermo);
     personalizza->setObjectName("aspetto_personalizza");
-    personalizza->setMinimumHeight(44);
     personalizza->setToolTip(QStringLiteral("Pannelli, colonne, comandi, contanti fissi: si vede subito sulla cassa"));
     connect(personalizza, &QPushButton::clicked, this, &VistaAspetto::personalizza);
     m_personalizza = personalizza;
@@ -73,10 +95,10 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     m_schermata->addItem(QStringLiteral("A colonne (si sposta tutto col dito)"), int(AspettoCassa::Schermata::Colonne));
     m_schermata->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_schermata->setMinimumContentsLength(18);
-    form->addRow(QStringLiteral("Stile (colori)"), m_tema);
+    form->addRow(QStringLiteral("Colori"), stili);
     form->addRow(QStringLiteral("Schermata"), m_schermata);
     form->addRow(personalizza);
-    form->addRow(QStringLiteral("Testo"), m_testo);
+    form->addRow(QStringLiteral("Scritte della cassa"), m_testo);
     m_cliente = new QCheckBox(QStringLiteral("Schermata per il cliente sul secondo monitor"), schermo);
     m_cliente->setObjectName("aspetto_schermo_cliente");
     m_cliente->setToolTip(QStringLiteral("Righe, totale e resto su un secondo schermo rivolto al cliente"));
@@ -85,7 +107,7 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     form->addRow(m_cliente);
     m_blocco = new QComboBox(schermo);
     m_blocco->setObjectName("aspetto_blocco");
-    m_blocco->setToolTip(QStringLiteral("Senza attività l'operatore esce: per vendere si rimettono nome e PIN (F1). "
+    m_blocco->setToolTip(QStringLiteral("Senza attività l'operatore esce: per vendere si tocca di nuovo il nome (F1). "
                                         "Gli scontrini in corso restano"));
     m_blocco->addItem(QStringLiteral("Mai"), 0);
     for (const int m : {2, 5, 10, 15, 30})
@@ -93,22 +115,10 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     form->addRow(QStringLiteral("Esci operatore"), m_blocco);
     form->addRow(QStringLiteral("Benvenuto"), m_messaggioCliente);
     connect(m_cliente, &QCheckBox::toggled, m_messaggioCliente, &QWidget::setEnabled);
-    sinistra->addWidget(schermo);
+    pagine->addTab(schermo, QStringLiteral("Schermo"));
 
-    auto* gruppoReparti = new QGroupBox(QStringLiteral("Tasti reparto (articolo libero: prezzo + reparto)"), this);
-    auto* lr = new QVBoxLayout(gruppoReparti);
-    m_reparti = new QListWidget(gruppoReparti);
-    m_reparti->setObjectName("aspetto_reparti");
-    lr->addWidget(m_reparti);
-    lr->addWidget(nota(QStringLiteral("Nessuno spuntato: i reparti al 22% e al 5%."), gruppoReparti));
-    sinistra->addWidget(gruppoReparti, 1);
-    colonne->addLayout(sinistra, 2);
-
-    // Destra: tasti rapidi
-    auto* gruppoRapidi = new QGroupBox(QStringLiteral("Tasti rapidi (fino a %1 pagine da %2)")
-                                           .arg(AspettoCassa::massimoPagine)
-                                           .arg(AspettoCassa::massimoTastiPerPagina),
-                                       this);
+    // Pagina 2: tasti rapidi
+    auto* gruppoRapidi = new QWidget(pagine);
     auto* lt = new QVBoxLayout(gruppoRapidi);
     m_rapidi = new QTableWidget(0, NumeroColonne, gruppoRapidi);
     m_rapidi->setObjectName("aspetto_tasti_rapidi");
@@ -133,27 +143,66 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     giu->setToolTip(QStringLiteral("Sposta dopo"));
     auto* shopper = new QPushButton(QStringLiteral("Rimetti lo shopper"), gruppoRapidi);
     shopper->setToolTip(QStringLiteral("Rimette il tasto shopper da 0,10"));
+    for (auto* b : {su, giu})
+        b->setMinimumWidth(64);
     for (auto* b : {aggiungi, togli, su, giu})
         barra->addWidget(b);
     barra->addStretch();
     barra->addWidget(shopper);
     lt->addLayout(barra);
-    colonne->addWidget(gruppoRapidi, 3);
+    lt->addWidget(nota(QStringLiteral("Toccare due volte una casella per scriverci. Fino a %1 pagine da %2 tasti: pagine diverse, linguette diverse in cassa.")
+                           .arg(AspettoCassa::massimoPagine).arg(AspettoCassa::massimoTastiPerPagina), gruppoRapidi));
+    pagine->addTab(gruppoRapidi, QStringLiteral("Tasti rapidi"));
+
+    // Pagina 3: tasti reparto
+    auto* gruppoReparti = new QWidget(pagine);
+    auto* lr = new QVBoxLayout(gruppoReparti);
+    lr->addWidget(nota(QStringLiteral("I tasti per vendere un articolo libero (prezzo + reparto). Toccare quelli da mettere in cassa: "
+                                      "nessuno spuntato = i reparti al 22% e al 5%."), gruppoReparti));
+    m_reparti = new QListWidget(gruppoReparti);
+    m_reparti->setObjectName("aspetto_reparti");
+    m_reparti->setFocusPolicy(Qt::NoFocus);
+    m_reparti->setSelectionMode(QAbstractItemView::NoSelection);
+    m_reparti->setSpacing(4);
+    m_reparti->setStyleSheet(QStringLiteral("QListView::indicator { width: 28px; height: 28px; } QListView::item { padding: 8px; min-height: 36px; }"));
+    lr->addWidget(m_reparti, 1);
+    pagine->addTab(gruppoReparti, QStringLiteral("Tasti reparto"));
+    // Basta toccare la riga: la spunta la mette questa, non il quadratino da solo (vedi mostra)
+    connect(m_reparti, &QListWidget::itemClicked, this, [](QListWidgetItem* item) {
+        if (item->data(Qt::UserRole).isValid())
+            item->setCheckState(item->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
+    });
+    // Pagina 4: linguette della schermata di vendita. Vale subito, senza Salva
+    m_linguette = new EditorLinguette(archivio, pagine);
+    pagine->addTab(m_linguette, QStringLiteral("Linguette"));
+    connect(m_linguette, &EditorLinguette::cambiate, this, [this](const QList<PaginaCassa>& p) {
+        m_salvato.pagine = p;
+        emit aspettoCambiato(m_salvato);
+        m_stato->setText(QStringLiteral("Fatto: la cassa è già cambiata."));
+    });
+    for (auto* pagina : {schermo, gruppoRapidi, gruppoReparti, static_cast<QWidget*>(m_linguette)})
+        ingrandisciPagina(pagina);
 
     // In fondo: stato e pulsanti
     auto* fondo = new QHBoxLayout;
     m_stato = new QLabel(this);
     m_stato->setObjectName("aspetto_stato");
+    m_stato->setFont(fontGrande(font(), 13, true));
+    m_stato->setWordWrap(true);
     fondo->addWidget(m_stato, 1);
-    auto* ripristina = new QPushButton(style()->standardIcon(QStyle::SP_DialogResetButton), QStringLiteral("Valori iniziali"), this);
+    auto* ripristina = tastoGrande(QStringLiteral("Valori iniziali"), QStringLiteral("aspetto_iniziali"), 58, {}, this, 13);
     ripristina->setToolTip(QStringLiteral("Aspetto di partenza della cassa (non salva finché non si preme Salva)"));
-    auto* annulla = new QPushButton(style()->standardIcon(QStyle::SP_DialogCancelButton), QStringLiteral("Annulla modifiche"), this);
-    auto* salva = new QPushButton(style()->standardIcon(QStyle::SP_DialogSaveButton), QStringLiteral("Salva e applica"), this);
-    salva->setObjectName("aspetto_salva");
-    salva->setMinimumHeight(40);
+    auto* annulla = tastoGrande(QStringLiteral("Annulla modifiche"), QStringLiteral("aspetto_annulla"), 58, {}, this, 13);
+    auto* salva = tastoGrande(QStringLiteral("Salva"), QStringLiteral("aspetto_salva"), 58, kVerde, this, 16);
+    salva->setMinimumWidth(220);
     for (auto* b : {ripristina, annulla, salva})
         fondo->addWidget(b);
     principale->addLayout(fondo);
+    // Le linguette valgono subito: lì "Salva" farebbe solo venire il dubbio
+    connect(pagine, &QTabWidget::currentChanged, this, [=, this](int i) {
+        for (auto* b : {ripristina, annulla, salva})
+            b->setVisible(pagine->widget(i) != m_linguette);
+    });
 
     connect(aggiungi, &QPushButton::clicked, this, [this] {
         if (m_rapidi->rowCount() >= AspettoCassa::massimoTastiRapidi) {
@@ -187,9 +236,11 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     });
     connect(ripristina, &QPushButton::clicked, this, [this] {
         const auto salvato = m_salvato;
-        mostra(AspettoCassa{});
+        AspettoCassa iniziale;
+        iniziale.pagine = salvato.pagine;   // le linguette hanno il loro "Come prima"
+        mostra(iniziale);
         m_salvato = salvato;
-        m_stato->setText(QStringLiteral("Valori iniziali: premere Salva e applica per usarli."));
+        m_stato->setText(QStringLiteral("Valori iniziali: premere Salva per usarli."));
     });
     connect(annulla, &QPushButton::clicked, this, [this] { mostra(m_salvato); });
     // Lo stile si vede appena scelto, senza Salva (gli altri campi restano da salvare)
@@ -203,10 +254,17 @@ VistaAspetto::VistaAspetto(ArchivioLocale& archivio, AspettoCassa aspetto, QWidg
     mostra(m_salvato);
 }
 
+void VistaAspetto::segnaStile()
+{
+    for (int i = 0; i < m_stili.size(); ++i)
+        m_stili[i]->setChecked(i == m_tema->currentIndex());
+}
+
 void VistaAspetto::mostra(const AspettoCassa& a)
 {
     m_salvato = a;
     m_tema->setCurrentIndex(std::max(0, m_tema->findData(int(a.tema))));
+    segnaStile();
     m_testo->setCurrentIndex(std::max(0, m_testo->findData(int(a.testo))));
     m_schermata->setCurrentIndex(std::max(0, m_schermata->findData(int(a.schermata))));
     // Si trascina solo la schermata a colonne: quella a linguette ha i posti fissi
@@ -223,7 +281,7 @@ void VistaAspetto::mostra(const AspettoCassa& a)
                                                    : r.iva.natura;
         auto* item = new QListWidgetItem(QStringLiteral("%1 — %2 (%3)").arg(r.numero).arg(r.descrizione, iva), m_reparti);
         item->setData(Qt::UserRole, r.numero);
-        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setFlags(Qt::ItemIsEnabled);
         item->setCheckState(a.reparti.contains(r.numero) ? Qt::Checked : Qt::Unchecked);
     }
     if (m_reparti->count() == 0)
@@ -232,6 +290,7 @@ void VistaAspetto::mostra(const AspettoCassa& a)
     m_rapidi->setRowCount(0);
     for (const auto& t : a.tastiRapidi)
         aggiungiRiga(t);
+    m_linguette->mostra(a);
     m_stato->clear();
 }
 
