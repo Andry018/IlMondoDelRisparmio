@@ -412,17 +412,36 @@ basso a destra.
 
 ## 3. Il palmare
 
-Si collega leggendo il **QR della scheda Palmare** della gestione. Schede in basso:
+Si collega leggendo il **QR della scheda Palmare** della gestione, o con **Cerca il server** (il palmare dev'essere sul
+Wi-Fi del negozio). Poi si **tocca il proprio nome**: niente PIN, e resta collegato anche dopo averlo spento. La prima
+volta il nome si scrive; dopo compaiono da soli tutti quelli che possono usarlo. Per cambiare persona: le iniziali in
+alto a destra > *Cambia persona*. Nel menu:
 
-- **Prezzi**: legge un articolo, mostra prezzo e giacenza, richiede l'etichetta.
+- **Cerca articolo**: legge un articolo, mostra prezzo e giacenza, richiede l'etichetta.
 - **Inventario**: conta per reparto o per tutto il negozio; più palmari possono contare insieme
-  lo stesso inventario. Alla chiusura le giacenze si correggono.
+  lo stesso inventario. Alla chiusura le giacenze diventano quelle contate (vedi sotto).
 - **Ricevimento merce**: si spunta la merce arrivata contro la fattura del fornitore; il carico va
   poi **approvato in gestione**.
 - **Carico merce**: carico diretto con DDT, anche di articoli nuovi creati sul momento.
 - **Etichette**: i cartellini da ristampare.
 
 Senza Wi-Fi il palmare continua a contare e spuntare: invia tutto quando la rete torna.
+
+### Rifare la conta di tutto il negozio (ripartire da zero)
+
+Le giacenze vecchie **non si azzerano prima**: lo fa la chiusura della conta, tutto insieme e senza lasciare buchi.
+
+1. Fare la **copia dei dati** e finire o eliminare i carichi ancora da approvare in gestione: approvati dopo, si
+   aggiungerebbero alla merce già contata.
+2. Sul palmare, un amministratore o responsabile: **Inventario > Inizia una conta > Tutto il negozio**.
+3. Gli altri palmari la vedono in **Inventario** e premono *Partecipa*: è una conta sola, ognuno va dove vuole. Leggere il codice, scrivere quanti sono, *Conta*. Tre scatole da 12 si
+   scrivono `3×12`. Se l'articolo è **già contato** il palmare lo dice: *Aggiungi* se sono altri pezzi, *In tutto sono
+   questi* per correggere. Un codice che il gestionale non conosce si crea subito, o si lascia fra i *Codici da sistemare*.
+4. Alla fine **Controlla e chiudi**: *Non contati* mostra cosa manca ancora. Quando è tutto a posto, **Abbiamo contato
+   tutto: azzera il resto**. Gli articoli contati prendono la quantità contata, tutti gli altri vanno a **zero**.
+
+La conta può durare più giorni e il negozio può restare aperto: le vendite fatte dopo aver contato un articolo si
+tolgono da sole. Dopo la chiusura non si torna indietro: si corregge contando di nuovo.
 
 ---
 

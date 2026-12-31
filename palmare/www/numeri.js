@@ -9,6 +9,16 @@ export function millesimiDaTesto(testo) {
     return Number(m[1]) * 1000 + Number((m[2] ?? "").padEnd(3, "0"));
 }
 
+// Come millesimiDaTesto, ma anche "3×12" = 36: tre scatole da dodici si contano senza fare i conti
+export function quantitaDaTesto(testo) {
+    const parti = String(testo ?? "").split(/[x×*]/i);
+    if (parti.length > 2) return null;
+    const [a, b = 1000] = parti.map(millesimiDaTesto);
+    if (a === null || b === null) return null;
+    const prodotto = BigInt(a) * BigInt(b);
+    return prodotto % 1000n || prodotto > 9_999_999_999_000n ? null : Number(prodotto / 1000n);
+}
+
 // 1500 → "1,5", 2000 → "2", 350 → "0,35" (senza zeri finali).
 export function testoDaMillesimi(millesimi) {
     const segno = millesimi < 0 ? "-" : "";

@@ -27,9 +27,9 @@ export function indirizzoServer(testo) {
 
 // Chiave anon data dal server stesso (GET /mdr/presentazione, senza chiave: vedi il Caddyfile
 // del server del negozio): chi configura il palmare scrive solo l'indirizzo.
-export async function chiaveDalServer(url, rete = fetch) {
+export async function chiaveDalServer(url, rete = fetch, attesa = 6000) {
     const controllo = new AbortController();
-    const timer = setTimeout(() => controllo.abort(), 6000);
+    const timer = setTimeout(() => controllo.abort(), attesa);
     try {
         const r = await rete(`${url}/mdr/presentazione`, { signal: controllo.signal });
         if (!r.ok) throw new Error(`il server non si presenta (errore ${r.status})`);
@@ -44,6 +44,34 @@ export async function chiaveDalServer(url, rete = fetch) {
     }
 }
 
+// Reti di casa e negozio più comuni, da provare quando l'indirizzo del server non si sa (o è cambiato):
+// prima quella dell'ultimo server conosciuto.
+export function retiDaProvare(url = "") {
+    const m = /^https?:\/\/(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}(?::|$)/.exec(url);
+    return [...new Set([...(m ? [m[1]] : []), "192.168.1", "192.168.0", "192.168.178", "192.168.8", "10.0.0"])];
+}
+
+// Cerca il server del negozio nella rete, come fanno le casse. chiedi(url) -> chiave, o un errore.
+// Restituisce { url, chiave } o null.
+export async function cercaServer(reti, chiedi, { insieme = 64, avanzamento = () => {} } = {}) {
+    for (const rete of reti) {
+        avanzamento(rete);
+        let prossimo = 1, trovato = null;
+        const operaio = async () => {
+            while (!trovato && prossimo < 255) {
+                const url = `http://${rete}.${prossimo++}:8000`;
+                try {
+                    const chiave = await chiedi(url);
+                    if (chiave) trovato ??= { url, chiave };
+                } catch { /* qui non c'è */ }
+            }
+        };
+        await Promise.all(Array.from({ length: insieme }, operaio));
+        if (trovato) return trovato;
+    }
+    return null;
+}
+
 const TIMEOUT_MS = 15000;
 
 export class Server {
@@ -53,13 +81,21 @@ export class Server {
         this.apikey = archivio.getItem("mdr.apikey") || "";
         this.refresh = archivio.getItem("mdr.refresh") || "";
         this.utente = archivio.getItem("mdr.utente") || "";   // id dell'utente Auth (= operatori.id)
+        this.nome = archivio.getItem("mdr.entrato") || this._nomeDiPrima();   // chi è entrato: rientra da solo
+        this.rinnovo = null;            // rinnovo in corso: uno solo per tutte le richieste
         this.access = "";
         this.scadenza = 0;
         this.alCambioRete = () => {};   // true se il server ha risposto, false se non raggiungibile
     }
 
     get configurato() { return Boolean(this.url && this.apikey); }
-    get collegato() { return Boolean(this.refresh); }
+    get collegato() { return Boolean(this.refresh || this.nome); }
+
+    // Fino alla 1.4.0 il nome stava solo nei dati dell'operatore
+    _nomeDiPrima() {
+        if (!this.refresh) return "";
+        try { return JSON.parse(this.archivio.getItem("mdr.operatore"))?.nome || ""; } catch { return ""; }
+    }
 
     configura(url, apikey) {
         this.url = String(url || "").trim().replace(/\/+$/, "");
@@ -111,39 +147,68 @@ export class Server {
         }
     }
 
-    // Nome e PIN dell'operatore, gli stessi di gestione e cassa
-    async accedi(nome, pin) {
-        const dati = await this._fetch("POST", "/auth/v1/token?grant_type=pin", { nome: String(nome).trim(), pin }, false);
+    // Basta il nome, come in gestione e in cassa (server dalla 0.9.6)
+    async accedi(nome) {
+        const n = String(nome).trim();
+        const dati = await this._fetch("POST", "/auth/v1/token?grant_type=pin", { nome: n }, false);
         this._salvaToken(dati);
+        this.nome = n;
+        this.archivio.setItem("mdr.entrato", n);
     }
 
     esci() {
         this.access = "";
         this.refresh = "";
         this.utente = "";
+        this.nome = "";
+        this.archivio.removeItem("mdr.entrato");
         this.archivio.removeItem("mdr.refresh");
         this.archivio.removeItem("mdr.utente");
     }
 
-    async _token() {
-        if (this.access && Date.now() < this.scadenza) return;
-        if (!this.refresh) throw new ErroreServer(401, null, "Accesso richiesto");
+    // Il token di rinnovo vale una volta sola: due rinnovi insieme (menu, coda, archivio) o una risposta
+    // persa col Wi-Fi lo bruciano. Perciò il rinnovo è uno per tutti e, se il server non lo accetta più,
+    // si rientra col nome senza chiedere niente a nessuno.
+    _token() {
+        if (this.access && Date.now() < this.scadenza) return Promise.resolve();
+        this.rinnovo ??= this._rinnova().finally(() => { this.rinnovo = null; });
+        return this.rinnovo;
+    }
+
+    async _rinnova() {
+        if (this.refresh) {
+            try {
+                this._salvaToken(await this._fetch("POST", "/auth/v1/token?grant_type=refresh_token",
+                                                   { refresh_token: this.refresh }, false));
+                return;
+            } catch (e) {
+                if (e.stato !== 400 && e.stato !== 401) throw e;
+            }
+        }
+        if (!this.nome) { this.esci(); throw new ErroreServer(401, null, "Accesso richiesto"); }
         try {
-            this._salvaToken(await this._fetch("POST", "/auth/v1/token?grant_type=refresh_token",
-                                               { refresh_token: this.refresh }, false));
+            await this.accedi(this.nome);
         } catch (e) {
-            if (e.stato === 400 || e.stato === 401) this.esci();   // sessione revocata
+            // 400: quella persona non c'è più (o è stata disattivata). Il resto si riprova più tardi.
+            if (e.stato === 400) { this.esci(); throw new ErroreServer(401, null, e.message); }
             throw e;
         }
     }
 
-    async rpc(nome, parametri = {}) {
+    async _chiedi(metodo, percorso, corpo) {
         await this._token();
-        return this._fetch("POST", `/rest/v1/rpc/${nome}`, parametri, true);
+        try {
+            return await this._fetch(metodo, percorso, corpo, true);
+        } catch (e) {
+            if (e.stato !== 401) throw e;
+            // Token non più buono prima del tempo (server reinstallato, orologio cambiato): una volta sola
+            this.access = "";
+            await this._token();
+            return this._fetch(metodo, percorso, corpo, true);
+        }
     }
 
-    async leggi(percorso) {
-        await this._token();
-        return this._fetch("GET", `/rest/v1/${percorso}`, undefined, true);
-    }
+    rpc(nome, parametri = {}) { return this._chiedi("POST", `/rest/v1/rpc/${nome}`, parametri); }
+
+    leggi(percorso) { return this._chiedi("GET", `/rest/v1/${percorso}`); }
 }

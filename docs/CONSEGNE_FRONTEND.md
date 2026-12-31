@@ -50,7 +50,8 @@ Test: 9 suite C++ verdi (`test_custom` anche contro il registratore finto con `M
   `printBarCode` sul K3-F vero non è verificata**: tre modi in `scriviBarcode` (`customxml.cpp`), si sceglie con «Prova barcode»
   (non fiscale), spento finché non si prova. Se il registratore lo rifiuta, lo scontrino esce senza.
 - **Niente PIN** (31/12/2026, non ancora pubblicato): in cassa e in gestione si tocca il nome. Il server ignora il PIN
-  (`accesso.token_pin`), così entrano anche casse e palmare di prima. Il palmare chiede ancora un PIN: toglierlo quando si rifà.
+  (`accesso.token_pin`), così entrano anche casse e palmare di prima. Il palmare senza PIN dalla 1.5.0
+  (rientra da solo col nome quando la sessione scade).
 - **Reso / cambio** (31/12/2026, non ancora pubblicato): `l_reso` → `VistaVendite::chiediResoCambio` → `prepara(Reso|Cambio)`. Lettore
   + Invio con uno scontrino solo apre `DialogoReso`; lì il lettore aggiunge pezzi e il suo Invio non stampa mai.
 - **Vendite rifatta** (31/12/2026, non ancora pubblicato): elenco a sinistra, prodotti a destra, quattro tasti sotto. La ricerca per

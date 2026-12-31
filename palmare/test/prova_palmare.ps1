@@ -55,6 +55,7 @@ $python = (Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Ob
 $chrome = @("C:\Program Files\Google\Chrome\Application\chrome.exe",
             "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
             "C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            "C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
             "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\Application\brave.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $postgrest -or -not $python) { Write-Host "Servono PostgREST e Python" -ForegroundColor Red; exit 1 }
 
@@ -100,14 +101,14 @@ try {
     Attendi-Http "http://127.0.0.1:$portaApi/"
 
     @{
-        "marco" = @{ pin = "4444"; sub = "00000000-0000-0000-00aa-0000000000c1" }
-        "laura" = @{ pin = "2222"; sub = "00000000-0000-0000-00aa-0000000000a1" }
+        "marco" = "00000000-0000-0000-00aa-0000000000c1"
+        "laura" = "00000000-0000-0000-00aa-0000000000a1"
     } | ConvertTo-Json | Set-Content -Encoding ascii "$dati\utenti.json"
     $ascolta = if ($Rete) { "0.0.0.0" } else { "127.0.0.1" }
     $processi += Start-Process $python -ArgumentList "-I -B `"$PSScriptRoot\gateway_prova.py`" --ascolta $ascolta --porta $PortaApp --postgrest http://127.0.0.1:$portaApi --segreto $segreto --utenti `"$dati\utenti.json`"" `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput "$dati\gateway.log" -RedirectStandardError "$dati\gateway.err"
     Attendi-Http "http://127.0.0.1:$PortaApp/config.json"
-    Write-Host "Palmare di prova su http://127.0.0.1:$PortaApp  (marco, PIN 4444 / laura, PIN 2222)"
+    Write-Host "Palmare di prova su http://127.0.0.1:$PortaApp  (si entra come marco o laura)"
 
     if ($Rete) {
         Get-NetIPAddress -AddressFamily IPv4 -PrefixOrigin Dhcp, Manual -ErrorAction SilentlyContinue |
@@ -132,7 +133,7 @@ select 'fattura caricata: ' || (documento_id is not null) from fatture_passive;
 "@
     $righe = $prima | & psql -X -A -t -d mdr_palmare
     $righe | ForEach-Object { Write-Host "  prima dell'approvazione: $_" }
-    foreach ($a in @("in attesa: 1", "DET-001 giacenza 12000", "SPU-010 giacenza 10000", "PAS-500 giacenza 70000", "8007770000011 giacenza 5000", "fattura caricata: false")) {
+    foreach ($a in @("in attesa: 1", "DET-001 giacenza 5000", "SPU-010 giacenza 0", "PAS-500 giacenza 0", "8007770000011 giacenza 0", "fattura caricata: false")) {
         if ($righe -notcontains $a) { throw "Atteso prima dell'approvazione: $a" }
     }
     # Il responsabile approva dalla gestione (qui con la stessa funzione)
@@ -147,7 +148,8 @@ commit;
 
     # Il risultato nel database
     $controllo = @"
-select 'inventario ' || stato || ' ' || (riepilogo->>'articoli_contati') || ' articoli' from inventari;
+select 'inventario ' || stato || ' ' || (riepilogo->>'articoli_contati') || ' articoli, azzerati ' || (riepilogo->>'articoli_azzerati') from inventari;
+select 'giacenze diverse dai movimenti: ' || count(*) from giacenze g where quantita <> (select coalesce(sum(quantita), 0) from movimenti_magazzino m where m.articolo_id = g.articolo_id);
 select codice || ' giacenza ' || quantita from giacenze g join articoli a on a.id = g.articolo_id where codice in ('DET-001','SPU-010','PAS-500','8007770000011') order by codice;
 select 'nuovo ' || descrizione || ' ' || prezzo_vendita || ' ' || costo_ultimo from articoli where codice = '8007770000011';
 select 'fattura caricata: ' || (documento_id is not null) from fatture_passive;
@@ -155,8 +157,8 @@ select 'etichette aperte: ' || count(*) from etichette_richieste where stampata_
 "@
     $righe = $controllo | & psql -X -A -t -d mdr_palmare
     $righe | ForEach-Object { Write-Host "  $_" }
-    $atteso = @("inventario chiuso 2 articoli", "DET-001 giacenza 24000", "SPU-010 giacenza 30000",
-                "PAS-500 giacenza 70000", "8007770000011 giacenza 5000", "nuovo BORRACCIA TERMICA 500 ML 1290 610",
+    $atteso = @("inventario chiuso 3 articoli, azzerati 0", "inventario chiuso 1 articoli, azzerati 5", "giacenze diverse dai movimenti: 0",
+                "DET-001 giacenza 17000", "SPU-010 giacenza 20000", "PAS-500 giacenza 0", "8007770000011 giacenza 0", "nuovo BORRACCIA TERMICA 500 ML 1290 610",
                 "fattura caricata: true", "etichette aperte: 1")
     foreach ($a in $atteso) { if ($righe -notcontains $a) { throw "Atteso nel database: $a" } }
     Write-Host "Screenshot in $Screenshot"

@@ -1,6 +1,6 @@
 // Service worker: funziona solo se il palmare apre l'app in https (contesto sicuro).
 // Tiene in cache i file dell'app, così si apre anche senza rete; i dati passano sempre dal server.
-const VERSIONE = "palmare-3";
+const VERSIONE = "palmare-4";
 const FILE = ["./", "index.html", "stile.css", "app.js", "api.js", "coda.js", "numeri.js", "archivio.js", "aggiornamenti.js", "versione.js", "icone.js", "icona.svg", "manifest.webmanifest"];
 
 self.addEventListener("install", (ev) => {

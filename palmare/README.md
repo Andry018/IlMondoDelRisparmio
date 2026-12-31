@@ -27,7 +27,7 @@ API usate: `docs/API.md`, sezione "Palmare".
 ## Costruire l'APK
 
 Servono Node, **JDK 21** e l'**Android SDK** (piattaforma 36). Sul PC di sviluppo il JDK è in
-`%LOCALAPPDATA%\Mondo del Risparmio\strumenti\jdk-21…` e l'SDK in `%LOCALAPPDATA%\Android\Sdk`.
+`%USERPROFILE%\MDR-strumenti\jdk-21…` e l'SDK in `%USERPROFILE%\MDR-strumenti\android-sdk`.
 
 ```powershell
 .\palmare\crea_apk.ps1            # → palmare\apk\palmare-mdr-<versione>-debug.apk
@@ -39,7 +39,7 @@ Lo script copia `www/` nel progetto Android (`npx cap sync android`) e lancia Gr
 
 **Firma.** I palmari del negozio usano l'APK di release (`-Release`), firmato con la chiave del
 negozio: `%USERPROFILE%\.mondodelrisparmio\palmare-firma.jks` + `palmare-firma.properties`
-(creata il 16/10/2026, **fuori dal repository**). Va copiata su chiavetta insieme a
+(rifatta il 31/12/2026 con la 1.5.0, **fuori dal repository**: le app fino alla 1.4.0 vanno disinstallate una volta). Va copiata su chiavetta insieme a
 `aggiornamenti_privata.pem` e su ogni PC da cui si pubblica: senza la stessa chiave Android non
 installa gli aggiornamenti sopra l'app, e bisogna disinstallarla e reinstallarla su ogni palmare.
 L'APK di debug resta per le prove (firma diversa: per passare dall'uno all'altro va disinstallata l'app).
@@ -86,7 +86,8 @@ La pagina con il QR contiene il token: va cancellata dopo aver configurato i pal
 1. Copiare l'APK sul palmare (cavo USB, chiavetta o download) e aprirlo; Android chiede di
    permettere l'installazione da questa origine.
 2. Al primo avvio: **Server** → indirizzo `http://<ip-server>:8000` e chiave pubblica (ANON_KEY dal
-   `.env` di Supabase), poi nome e PIN, gli stessi della gestione.
+   `.env` di Supabase), poi il proprio nome (senza PIN, come in gestione):
+   dalla volta dopo si tocca. **Cerca il server** lo trova da solo nella rete, anche se ha cambiato indirizzo.
 3. Impostare il lettore del palmare in **modalità tastiera** (keyboard wedge) con **Invio dopo la
    lettura**.
 
@@ -112,7 +113,7 @@ e `test/gateway_prova.py` (serve `www/` e imita il login di Supabase), poi `test
 guida Chrome con uno schermo da palmare: accesso, inventario (lettore, tastierino, ricerca, conta
 senza rete dall'archivio del palmare), prezzi, ricevimento e carico, etichette, profilo, chiusura
 dell'inventario. Alla fine controlla il database e salva gli screenshot. Utenti di prova:
-`Marco` (PIN 4444) e `Laura` (PIN 2222).
+`Marco` (magazziniere) e `Laura` (responsabile).
 
 Con i dati veri:
 

@@ -4,7 +4,7 @@
     python -I palmare/test/gateway_prova.py --porta 54360 --postgrest http://127.0.0.1:54330 \
         --segreto <JWT secret di PostgREST> --utenti utenti.json
 
-utenti.json: {"nome": {"pin": "...", "sub": "<uuid di auth.users>"}}
+utenti.json: {"nome": "<uuid di auth.users>"}. Si entra col solo nome, come sul server vero.
 """
 
 import argparse
@@ -82,14 +82,18 @@ def crea_gestore(args, utenti):
             if parti.path == "/auth/v1/token":
                 corpo = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
                 if "grant_type=pin" in parti.query:
-                    u = utenti.get(corpo.get("nome", "").lower())
-                    if not u or u["pin"] != corpo.get("pin"):
-                        return self.rispondi(400, {"error": "invalid_grant", "error_description": "Nome o PIN non corretti"})
-                    return self.rispondi(200, self.token(u["sub"]))
+                    # "Marco (magazzino)" sul tasto, "marco" scritto a mano
+                    sub = utenti.get(corpo.get("nome", "").lower().split(" (")[0])
+                    if not sub:
+                        return self.rispondi(400, {"error": "invalid_grant", "error_description": "Nessun utente si chiama così"})
+                    return self.rispondi(200, self.token(sub))
                 sub = sessioni.pop(corpo.get("refresh_token", ""), None)
                 if not sub:
                     return self.rispondi(400, {"error": "invalid_grant", "error_description": "Invalid Refresh Token"})
                 return self.rispondi(200, self.token(sub))
+            if parti.path == "/prova/dimentica":   # le sessioni non valgono più, come dopo 30 giorni
+                sessioni.clear()
+                return self.rispondi(200, {})
             self.rispondi(404, {"message": "non trovato"})
 
         def inoltra(self):

@@ -343,26 +343,6 @@ select.campo {
 }
 textarea.campo { min-height: 88px; resize: vertical; }
 
-/* Password con l'occhio per mostrarla */
-.campo-password { position: relative; }
-.campo-password .campo { padding-right: 56px; }
-.campo-password .mostra {
-    position: absolute;
-    right: 5px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 44px;
-    height: 44px;
-    border: 0;
-    border-radius: 11px;
-    background: transparent;
-    color: var(--testo-2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.campo-password .mostra:hover { background: var(--sfondo-2); color: var(--testo); }
-
 /* ---------- Tasti ---------- */
 .tasto {
     display: inline-flex;
@@ -997,6 +977,101 @@ body.senza-barra main { padding: 0; max-width: none; }
     color: #fff;
     background: rgba(0, 0, 0, .46);
 }
+
+/* ---------- Accesso: si tocca il proprio nome ---------- */
+.nomi { display: grid; gap: 10px; margin-top: 22px; }
+.nome {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 72px;
+    padding: 10px 18px 10px 12px;
+    border: 0;
+    border-radius: 20px;
+    background: var(--superficie);
+    color: var(--testo);
+    font-family: inherit;
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.2;
+    text-align: left;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .26);
+}
+.nome:active { transform: scale(.985); background: var(--accento-chiaro); }
+.nome:disabled { opacity: .6; }
+.nome .iniziali {
+    flex: none;
+    width: 50px;
+    height: 50px;
+    border-radius: 16px;
+    background: var(--primario);
+    color: var(--accento);
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.cerca-server { margin-top: 16px; background: var(--accento); color: var(--primario); }
+
+/* ---------- Conta ---------- */
+.conta-numeri { display: flex; align-items: baseline; gap: 10px; }
+.conta-numeri b { font-size: 38px; font-weight: 850; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.conta-numeri span { color: var(--testo-2); font-size: 15px; font-weight: 600; }
+/* Il nome intero su due righe: con i nomi tagliati due articoli simili sembrano lo stesso */
+.riga-elenco.conta .testo b {
+    font-size: 16.5px;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+.riga-elenco .testo small, .foglio .sotto, .scheda .sotto { font-size: 15px; }
+.riga-elenco.conta .pastiglia { font-size: 16px; white-space: nowrap; }
+.conta-aperta { margin-bottom: 14px; }
+.conta-aperta h2 { font-size: 22px; }
+.conta-aperta .conta-numeri { margin: 16px 0; }
+.nota { color: var(--testo-2); font-size: 15px; text-align: center; margin: 6px 12px; }
+.gia-contato {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--arancio-chiaro);
+    color: #7a3a06;
+    font-size: 17px;
+}
+.tastierino button { height: 62px; font-size: 27px; }
+.tasti.in-colonna { flex-direction: column; }
+.scelta {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 58px;
+    padding: 10px 14px;
+    margin-top: 10px;
+    border: 1.5px solid var(--linea-forte);
+    border-radius: var(--raggio-piccolo);
+}
+.scelta input { width: 26px; height: 26px; flex: none; margin: 0; accent-color: var(--primario-3); }
+.scelta b { display: block; font-size: 17px; }
+.scelta small { color: var(--testo-2); font-size: 14px; }
+.scelte-reparti { padding-left: 14px; }
+.filtri { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.filtri button {
+    min-height: 76px;
+    padding: 8px 4px;
+    border: 1.5px solid var(--linea-forte);
+    border-radius: 16px;
+    background: var(--superficie);
+    color: var(--testo);
+    font-family: inherit;
+}
+.filtri b { display: block; font-size: 23px; font-weight: 850; font-variant-numeric: tabular-nums; }
+.filtri span { font-size: 13.5px; font-weight: 600; }
+.filtri .scelto { background: var(--primario); border-color: var(--primario); color: #fff; }
 
 /* ---------- Schermi bassi (telefono in orizzontale) ---------- */
 @media (max-height: 560px) and (orientation: landscape) {

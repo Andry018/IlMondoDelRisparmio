@@ -36,7 +36,7 @@ function richiesta(r) {
 }
 
 export class ArchivioArticoli {
-    constructor() { this._db = null; }
+    constructor() { this._db = null; this._memoria = null; }
 
     async db() {
         if (this._db) return this._db;
@@ -62,9 +62,11 @@ export class ArchivioArticoli {
                  aggiornato: (await this._meta("aggiornato_il")) || null };
     }
 
+    // In memoria dopo la prima ricerca: senza rete si legge un codice dietro l'altro
     async tutti() {
+        if (this._memoria) return this._memoria;
         const t = (await this.db()).transaction("articoli", "readonly");
-        return richiesta(t.objectStore("articoli").getAll());
+        return (this._memoria = await richiesta(t.objectStore("articoli").getAll()));
     }
 
     async cerca(testo, limite = 30) {
@@ -91,6 +93,7 @@ export class ArchivioArticoli {
                     if (!massimo || r.updated_at > massimo) massimo = r.updated_at;
                 }
                 await new Promise((ok, ko) => { t.oncomplete = ok; t.onerror = () => ko(t.error); });
+                this._memoria = null;
             }
             ricevuti += righe.length;
             if (righe.length < PAGINA) break;

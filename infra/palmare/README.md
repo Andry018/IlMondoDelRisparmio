@@ -26,7 +26,7 @@ Prova dal PC: `http://<ip-server>:8080`.
 3. Impostare il lettore di codici a barre in **modalità tastiera** (keyboard wedge /
    "emulazione tastiera") con **Invio dopo la lettura**: l'app riceve il codice come se fosse
    digitato. Su molti terminali si fa dall'app "Scanner" o "Impostazioni scanner".
-4. Accedere con email e password dell'operatore (magazziniere o responsabile per inventario e
+4. Toccare il proprio nome (la prima volta si scrive), senza PIN (magazziniere o responsabile per inventario e
    ricevimento; anche il cassiere per verifica prezzo ed etichette).
 
 Ogni operatore entra con il proprio account: le conte e le spunte riportano chi le ha fatte.
@@ -45,9 +45,10 @@ rete torna. Se in futuro servono fotocamera o avvio offline, si aggiunge un cert
 
 1. Il responsabile apre l'inventario (dal palmare o dalla gestione), indicando i reparti o tutto
    il negozio.
-2. Gli operatori leggono gli articoli, ognuno con la sua ubicazione (corsia, magazzino…). Le
+2. Gli altri palmari vedono la conta aperta, premono *Partecipa* e leggono gli articoli. Le
    conte dello stesso articolo si sommano; "Ogni lettura conta 1 pezzo" velocizza la conta.
-3. Il responsabile controlla il riepilogo e chiude: il server registra le rettifiche.
+3. Il responsabile apre **Controlla e chiudi**, guarda i non contati e chiude: con *Abbiamo contato tutto*
+   gli articoli non contati vanno a zero, altrimenti restano com'erano. Il server registra le rettifiche.
 
 La differenza si calcola sulla giacenza nel momento della conta, quindi si può contare anche a
 negozio aperto. Un articolo esposto in più punti va contato in tutti i punti in un tempo breve:

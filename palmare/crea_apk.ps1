@@ -6,18 +6,22 @@
 # (file in solo ASCII: PowerShell 5.1 legge i .ps1 senza BOM come ANSI)
 param(
     [string]$Jdk = "",
-    [string]$Sdk = "$env:LOCALAPPDATA\Android\Sdk",
+    [string]$Sdk = "",
     [string]$Uscita = (Join-Path $PSScriptRoot "apk"),
     [switch]$Release
 )
 $ErrorActionPreference = "Stop"
 
 if (-not $Jdk) {
-    $Jdk = Get-ChildItem "$env:LOCALAPPDATA\Mondo del Risparmio\strumenti" -Directory -Filter "jdk-21*" -ErrorAction SilentlyContinue |
+    $Jdk = Get-ChildItem "$env:USERPROFILE\MDR-strumenti", "$env:LOCALAPPDATA\Mondo del Risparmio\strumenti" -Directory -Filter "jdk-21*" -ErrorAction SilentlyContinue |
         Sort-Object Name | Select-Object -Last 1 -ExpandProperty FullName
 }
 if (-not $Jdk -or -not (Test-Path "$Jdk\bin\java.exe")) { throw "JDK 21 non trovato (parametro -Jdk)" }
-if (-not (Test-Path "$Sdk\platforms")) { throw "Android SDK non trovato in $Sdk (parametro -Sdk)" }
+if (-not $Sdk) {
+    $Sdk = "$env:USERPROFILE\MDR-strumenti\android-sdk", "$env:LOCALAPPDATA\Android\Sdk" |
+        Where-Object { Test-Path "$_\platforms" } | Select-Object -First 1
+}
+if (-not $Sdk -or -not (Test-Path "$Sdk\platforms")) { throw "Android SDK non trovato in $Sdk (parametro -Sdk)" }
 $env:JAVA_HOME = $Jdk
 $env:ANDROID_HOME = $Sdk
 $env:PATH = "$Jdk\bin;$env:PATH"
