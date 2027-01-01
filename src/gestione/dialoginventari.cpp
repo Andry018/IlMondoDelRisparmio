@@ -8,6 +8,7 @@
 #include "vistaserver.h"
 #include "stile.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -22,7 +23,10 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QStyle>
+#include <QTimer>
 #include <QUuid>
 #include <QVBoxLayout>
 
@@ -52,6 +56,31 @@ QString testoInventario(const QJsonObject& i)
                                              stati.value(i.value("stato").toString(), i.value("stato").toString()));
 }
 
+// "12", "2,5" oppure "3x12" (scatole per pezzi), come sul palmare
+std::optional<Quantita> quantitaScritta(const QString& testo)
+{
+    static const QRegularExpression per(QStringLiteral("[xX*\u00d7]"));
+    const auto parti = testo.split(per);
+    if (parti.size() == 1)
+        return Quantita::parse(testo);
+    if (parti.size() != 2)
+        return std::nullopt;
+    const auto a = Quantita::parse(parti.at(0)), b = Quantita::parse(parti.at(1));
+    if (!a || !b)
+        return std::nullopt;
+    return Quantita::fromMillesimi(dividiArrotondando(a->millesimi() * b->millesimi(), 1000));
+}
+
+int cifre(const QString& testo)
+{
+    return int(std::count_if(testo.cbegin(), testo.cend(), [](QChar c) { return c.isDigit(); }));
+}
+
+void grande(QWidget* w, int punti, bool grassetto = false)
+{
+    w->setStyleSheet(QStringLiteral("font-size: %1pt;%2").arg(punti).arg(grassetto ? QStringLiteral(" font-weight: bold;") : QString()));
+}
+
 } // namespace
 
 DialogoInventari::DialogoInventari(ClientServer& client, QWidget* parent)
@@ -59,7 +88,7 @@ DialogoInventari::DialogoInventari(ClientServer& client, QWidget* parent)
     , m_client(client)
 {
     setWindowTitle(QStringLiteral("Inventari"));
-    resize(980, 680);
+    resize(1080, 760);
     auto* layout = new QVBoxLayout(this);
 
     // Inventario scelto e azioni
@@ -85,36 +114,86 @@ DialogoInventari::DialogoInventari(ClientServer& client, QWidget* parent)
     m_stato->setWordWrap(true);
     layout->addWidget(m_stato);
 
-    // Conta dalla gestione (oltre che dai palmari)
-    auto* conta = new QHBoxLayout;
+    // Conta dal computer con la pistola, sulla stessa conta dei palmari. Scritte grandi: chi gira con la
+    // pistola senza fili guarda lo schermo da lontano.
+    auto* prima = new QHBoxLayout;
     m_codice = new QLineEdit(this);
     m_codice->setObjectName("conta_codice");
-    m_codice->setPlaceholderText(QStringLiteral("Codice o barcode, poi Invio"));
-    m_codice->setMinimumWidth(200);
-    m_articolo = new QLabel(QStringLiteral("—"), this);
-    m_articolo->setMinimumWidth(220);
+    m_codice->setPlaceholderText(QStringLiteral("Leggi il codice con la pistola, oppure scrivilo e premi Invio"));
+    grande(m_codice, 15);
+    m_uno = new QCheckBox(QStringLiteral("Ogni lettura conta 1 pezzo"), this);
+    m_uno->setObjectName("conta_uno");
+    m_uno->setToolTip(QStringLiteral("Si passa la pistola su ogni pezzo, senza tornare al computer a scrivere la quantità"));
+    grande(m_uno, 12);
+    prima->addWidget(m_codice, 1);
+    prima->addWidget(m_uno);
+    layout->addLayout(prima);
+
+    auto* conta = new QHBoxLayout;
+    m_articolo = new QLabel(this);
+    m_articolo->setObjectName("conta_articolo");
+    m_articolo->setWordWrap(true);
+    m_articolo->setMinimumHeight(56);
+    grande(m_articolo, 16, true);
     m_quantita = new QLineEdit(this);
     m_quantita->setObjectName("conta_quantita");
-    m_quantita->setPlaceholderText(QStringLiteral("Quantità"));
-    m_quantita->setMaximumWidth(90);
-    m_modo = new QComboBox(this);
-    m_modo->setObjectName("conta_modo");
-    m_modo->addItem(QStringLiteral("si aggiunge"), QStringLiteral("aggiungi"));
-    m_modo->addItem(QStringLiteral("sostituisce"), QStringLiteral("sostituisci"));
-    m_modo->setToolTip(QStringLiteral("Si aggiunge: lo stesso articolo contato in più punti si somma.\n"
-                                      "Sostituisce: annulla le conte precedenti dell'articolo (correzione)."));
-    m_registra = new QPushButton(QStringLiteral("Registra conta"), this);
+    m_quantita->setPlaceholderText(QStringLiteral("Quanti?"));
+    m_quantita->setAlignment(Qt::AlignCenter);
+    m_quantita->setFixedWidth(170);
+    m_quantita->setToolTip(QStringLiteral("Anche 3x12: tre scatole da dodici"));
+    grande(m_quantita, 20, true);
+    m_unita = new QLabel(this);
+    grande(m_unita, 13);
+    m_registra = new QPushButton(QStringLiteral("Conta"), this);
     m_registra->setObjectName("registra_conta");
-    conta->addWidget(new QLabel(QStringLiteral("Conta"), this));
-    conta->addWidget(m_codice);
+    grande(m_registra, 14, true);
+    m_inTutto = new QPushButton(QStringLiteral("In tutto sono questi"), this);
+    m_inTutto->setObjectName("conta_in_tutto");
+    grande(m_inTutto, 12);
     conta->addWidget(m_articolo, 1);
     conta->addWidget(m_quantita);
-    conta->addWidget(m_modo);
+    conta->addWidget(m_unita);
     conta->addWidget(m_registra);
+    conta->addWidget(m_inTutto);
     layout->addLayout(conta);
+    m_gia = new QLabel(this);
+    m_gia->setObjectName("conta_gia");
+    layout->addWidget(m_gia);
+
+    auto* dopo = new QHBoxLayout;
     m_esito = new QLabel(this);
     m_esito->setObjectName("esito_conta");
-    layout->addWidget(m_esito);
+    m_esito->setWordWrap(true);
+    m_togli = new QPushButton(QStringLiteral("Togli l'ultima conta"), this);
+    m_togli->setObjectName("togli_conta");
+    dopo->addWidget(m_esito, 1);
+    dopo->addWidget(m_togli);
+    layout->addLayout(dopo);
+
+    m_riquadroSistemare = new QWidget(this);
+    auto* sistemare = new QHBoxLayout(m_riquadroSistemare);
+    sistemare->setContentsMargins(0, 0, 0, 0);
+    m_sistemare = new QLabel(m_riquadroSistemare);
+    m_sistemare->setObjectName("conta_da_sistemare");
+    m_sistemare->setWordWrap(true);
+    m_sistemare->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* sistemati = new QPushButton(QStringLiteral("Sistemati"), m_riquadroSistemare);
+    sistemati->setObjectName("conta_sistemati");
+    sistemati->setToolTip(QStringLiteral("Toglie questi codici dall'elenco"));
+    sistemare->addWidget(m_sistemare, 1);
+    sistemare->addWidget(sistemati);
+    layout->addWidget(m_riquadroSistemare);
+    connect(sistemati, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, QStringLiteral("Codici da sistemare"),
+                                  QStringLiteral("Togliere questi codici dall'elenco? Se la merce non è stata contata, "
+                                                 "alla chiusura completa andrà a zero.")) == QMessageBox::Yes)
+            salvaDaSistemare({});
+        m_codice->setFocus();
+    });
+    m_fraPoco = new QTimer(this);
+    m_fraPoco->setSingleShot(true);
+    m_fraPoco->setInterval(500);
+    connect(m_fraPoco, &QTimer::timeout, this, &DialogoInventari::aggiorna);
 
     m_soloDifferenze = new QCheckBox(QStringLiteral("Solo gli articoli con una differenza"), this);
     m_soloDifferenze->setObjectName("solo_differenze");
@@ -162,9 +241,28 @@ DialogoInventari::DialogoInventari(ClientServer& client, QWidget* parent)
     connect(m_chiudi, &QPushButton::clicked, this, &DialogoInventari::chiudiInventario);
     connect(m_annulla, &QPushButton::clicked, this, &DialogoInventari::annullaInventario);
     invioSoloNelCampo(this);
-    connect(m_codice, &QLineEdit::returnPressed, this, &DialogoInventari::cercaArticolo);
-    connect(m_quantita, &QLineEdit::returnPressed, this, &DialogoInventari::registraConta);
-    connect(m_registra, &QPushButton::clicked, this, &DialogoInventari::registraConta);
+    connect(m_codice, &QLineEdit::returnPressed, this, &DialogoInventari::leggiCodice);
+    connect(m_quantita, &QLineEdit::returnPressed, this, [this] { registraConta(); });
+    connect(m_registra, &QPushButton::clicked, this, [this] { registraConta(); });
+    connect(m_inTutto, &QPushButton::clicked, this, [this] { registraConta(true); });
+    connect(m_togli, &QPushButton::clicked, this, &DialogoInventari::togliUltima);
+    connect(m_uno, &QCheckBox::toggled, this, [this] { pulisciConta(); });
+    connect(m_quantita, &QLineEdit::textEdited, this, [this](const QString& testo) {
+        if (m_raffica == 0 || m_ultimoTasto.elapsed() > 80) {   // comincia una nuova scrittura
+            m_quantitaPrima = m_quantitaScritta;
+            m_inizioRaffica.start();
+            m_raffica = 0;
+        }
+        ++m_raffica;
+        m_ultimoTasto.start();
+        m_quantitaScritta = testo;
+    });
+    m_client.rpc(QStringLiteral("ruolo_corrente"), {}, [io = QPointer<DialogoInventari>(this)](const RispostaServer& r) {
+        if (!io || !r.ok())
+            return;
+        const QByteArray ruolo = r.corpo.trimmed();
+        io->m_correggeTutti = ruolo.contains("amministratore") || ruolo.contains("responsabile");
+    });
     connect(m_soloDifferenze, &QCheckBox::toggled, this, &DialogoInventari::caricaRighe);
 
     mostraInventario();
@@ -220,9 +318,14 @@ void DialogoInventari::mostraInventario()
     m_nuovo->setToolTip(esisteAperto ? QStringLiteral("C'è già un inventario aperto: chiuderlo o annullarlo prima") : QString());
     m_chiudi->setEnabled(c);
     m_annulla->setEnabled(c);
-    for (QWidget* w : {static_cast<QWidget*>(m_codice), static_cast<QWidget*>(m_quantita),
-                       static_cast<QWidget*>(m_modo), static_cast<QWidget*>(m_registra)})
-        w->setEnabled(c);
+    m_codice->setEnabled(c);
+    m_uno->setEnabled(c);
+    if (!c)
+        m_ultimaConta.clear();
+    m_togli->setVisible(!m_ultimaConta.isEmpty());
+    if (!c || m_letto.isEmpty())
+        pulisciConta();
+    mostraDaSistemare();
 
     if (inv.isEmpty()) {
         m_stato->setText(QStringLiteral("Nessun inventario. Con <b>Nuovo inventario…</b> si conta tutto il negozio (o alcuni reparti) "
@@ -265,7 +368,8 @@ void DialogoInventari::caricaRighe()
     const QString id = inventarioScelto().value("id").toString();
     if (id.isEmpty())
         return;
-    QString risorsa = QStringLiteral("v_inventario_righe?inventario_id=eq.%1&order=descrizione").arg(id);
+    QString risorsa = QStringLiteral("v_inventario_righe?inventario_id=eq.%1&order=%2")
+                          .arg(id, aperto() ? QStringLiteral("ultima_conta.desc") : QStringLiteral("descrizione"));
     if (m_soloDifferenze->isChecked())
         risorsa += QStringLiteral("&differenza=neq.0");
     QPointer<DialogoInventari> io(this);
@@ -425,62 +529,278 @@ void DialogoInventari::annullaInventario()
     });
 }
 
-void DialogoInventari::cercaArticolo()
+void DialogoInventari::messaggio(const QString& testo, bool errore)
 {
-    m_articoloId.clear();
-    m_esito->clear();
+    m_esito->setStyleSheet(QStringLiteral("font-size: 14pt; font-weight: bold; color: %1;")
+                               .arg((errore ? coloriAttuali().pericolo : coloriAttuali().successo).name()));
+    m_esito->setText(testo);
+    if (errore)
+        QApplication::beep();   // chi gira con la pistola non guarda sempre lo schermo
+}
+
+// Pronti per il prossimo codice. Non sposta il cursore: lo fa chi ha appena registrato.
+void DialogoInventari::pulisciConta()
+{
+    const bool c = aperto();
+    m_letto = {};
+    m_conteDiPrima.clear();
+    m_articolo->setText(!c ? QString()
+                        : m_uno->isChecked() ? QStringLiteral("Passa la pistola su ogni pezzo")
+                                             : QStringLiteral("Leggi un codice"));
+    m_quantita->clear();
+    m_quantitaScritta.clear();
+    m_raffica = 0;
+    m_unita->clear();
+    m_gia->clear();
+    m_registra->setText(QStringLiteral("Conta"));
+    m_quantita->setEnabled(false);
+    m_registra->setEnabled(false);
+    m_inTutto->setVisible(false);
+}
+
+void DialogoInventari::leggiCodice()
+{
+    const QString codice = m_codice->text().trimmed();
+    if (codice.isEmpty() || !aperto())
+        return;
+    m_codice->clear();   // subito pronto per il prossimo
+    if (m_uno->isChecked()) {
+        contaUno(codice);
+        return;
+    }
+    pulisciConta();
+    m_articolo->setText(QStringLiteral("Cerco %1…").arg(codice));
+    const int questa = ++m_ricerca;
     QPointer<DialogoInventari> io(this);
-    cercaArticoloServer(m_client, m_codice->text(), this, [io](std::optional<QJsonObject> a, const QString& errore) {
-        if (!io)
+    cercaArticoloServer(m_client, codice, this, [io, codice, questa](std::optional<QJsonObject> a, const QString& errore) {
+        if (!io || questa != io->m_ricerca)
             return;
-        if (!a) {
-            io->m_articolo->setText(errore.isEmpty() ? QStringLiteral("Articolo non trovato") : errore);
-            io->m_codice->selectAll();
+        if (a) {
+            io->mostraArticolo(*a);
             return;
         }
-        io->m_articoloId = a->value("id").toString();
-        io->m_articolo->setText(QStringLiteral("%1 — %2").arg(a->value("codice").toString(), a->value("descrizione").toString()));
-        io->m_quantita->setFocus();
-        io->m_quantita->selectAll();
+        io->pulisciConta();
+        if (errore.isEmpty()) {
+            io->salvaDaSistemare(io->daSistemare() << codice);
+            io->messaggio(QStringLiteral("%1 non trovato: è fra i codici da sistemare").arg(codice), true);
+        } else {
+            io->messaggio(QStringLiteral("%1 non letto: %2").arg(codice, errore), true);
+        }
     });
 }
 
-void DialogoInventari::registraConta()
+void DialogoInventari::mostraArticolo(const QJsonObject& articolo)
 {
-    const auto q = Quantita::parse(m_quantita->text());
-    if (m_articoloId.isEmpty()) {
-        m_esito->setText(QStringLiteral("Prima l'articolo: codice o barcode e Invio"));
-        m_codice->setFocus();
-        return;
-    }
-    if (!q || *q < Quantita()) {
-        m_esito->setText(QStringLiteral("Quantità non valida"));
-        return;
-    }
-    const QJsonObject p{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                        {"inventario_id", inventarioScelto().value("id").toString()},
-                        {"articolo_id", m_articoloId},
-                        {"quantita", qint64(q->millesimi())},
-                        {"ubicazione", QStringLiteral("gestione")},
-                        {"modo", m_modo->currentData().toString()}};
-    const QString articolo = m_articolo->text();
+    m_letto = articolo;
+    m_idConta = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_articolo->setText(articolo.value("descrizione").toString());
+    m_unita->setText(articolo.value("unita").toString().toLower());
+    m_esito->clear();
+    m_quantita->setEnabled(true);
+    m_registra->setEnabled(true);
+    m_quantita->setFocus();
+    leggiGiaContato();
+}
+
+void DialogoInventari::leggiGiaContato()
+{
     QPointer<DialogoInventari> io(this);
-    m_client.rpc(QStringLiteral("registra_conta"), {{"p", p}}, [io, articolo](const RispostaServer& r) {
+    const QString conta = m_idConta;
+    m_client.leggi(QStringLiteral("inventari_conte?inventario_id=eq.%1&articolo_id=eq.%2&annullata=is.false&select=id,quantita,operatori(nome)")
+                       .arg(inventarioScelto().value("id").toString(), m_letto.value("id").toString()),
+                   [io, conta](const RispostaServer& r) {
+        if (!io || !r.ok() || io->m_letto.isEmpty() || io->m_idConta != conta)
+            return;
+        qint64 totale = 0;
+        QStringList chi;
+        for (const auto& v : r.json().array()) {
+            const auto o = v.toObject();
+            io->m_conteDiPrima << o.value("id").toString();
+            totale += o.value("quantita").toInteger();
+            chi << o.value("operatori").toObject().value("nome").toString();
+        }
+        if (io->m_conteDiPrima.isEmpty())
+            return;
+        chi.removeDuplicates();
+        chi.removeAll(QString());
+        io->m_gia->setStyleSheet(QStringLiteral("font-size: 13pt; font-weight: bold; color: %1;").arg(coloriAttuali().avviso.name()));
+        io->m_gia->setText(QStringLiteral("Già contato: %1 %2%3")
+                               .arg(Quantita::fromMillesimi(totale).toString(), io->m_letto.value("unita").toString().toLower(),
+                                    chi.isEmpty() ? QString() : QStringLiteral(" · ") + chi.join(QStringLiteral(", "))));
+        io->m_registra->setText(QStringLiteral("Aggiungi"));
+        io->m_inTutto->setVisible(true);
+        io->m_inTutto->setEnabled(io->m_correggeTutti);
+        io->m_inTutto->setToolTip(io->m_correggeTutti ? QStringLiteral("Annulla le conte di prima: vale solo questo numero")
+                                                      : QStringLiteral("Lo corregge il responsabile"));
+    });
+}
+
+// Un codice letto mentre il cursore è sulla quantità diventerebbe milioni di pezzi
+bool DialogoInventari::lettaDallaPistola(const QString& testo) const
+{
+    if (cifre(testo) > 6)
+        return true;
+    return m_raffica >= 4 && testo == m_quantitaScritta && m_inizioRaffica.elapsed() < m_raffica * 25;
+}
+
+void DialogoInventari::registraConta(bool inTutto)
+{
+    if (m_inCorso || m_letto.isEmpty())   // doppio Invio
+        return;
+    const QString testo = m_quantita->text().trimmed();
+    if (lettaDallaPistola(testo)) {
+        const QString prima = cifre(m_quantitaPrima) > 6 ? QString() : m_quantitaPrima;
+        m_quantita->setText(prima);
+        m_quantitaScritta = prima;
+        m_raffica = 0;
+        messaggio(prima.isEmpty() ? QStringLiteral("Prima scrivi quanti ne hai, poi leggi il prossimo codice")
+                                  : QStringLiteral("Prima conferma la quantità con Invio, poi leggi il prossimo codice"), true);
+        return;
+    }
+    const auto q = quantitaScritta(testo);
+    if (!q || *q < Quantita()) {
+        messaggio(testo.isEmpty() ? QStringLiteral("Scrivi quanti ne hai (0 se non ce n'è)") : QStringLiteral("Quantità non valida"), true);
+        return;
+    }
+    m_inCorso = true;
+    const QStringList diPrima = inTutto ? m_conteDiPrima : QStringList();
+    QPointer<DialogoInventari> io(this);
+    invia(m_letto, q->millesimi(), m_idConta, [io, diPrima](const QString& errore) {
+        if (!io)
+            return;
+        if (!errore.isEmpty()) {   // articolo e quantità restano: si riprova con Invio
+            io->m_inCorso = false;
+            return;
+        }
+        io->annullaConte(diPrima, [io, diPrima](const QString& e) {
+            if (!io)
+                return;
+            io->m_inCorso = false;
+            if (!e.isEmpty())
+                io->messaggio(QStringLiteral("La conta di prima non è stata tolta: %1").arg(e), true);
+            else if (!diPrima.isEmpty())
+                io->messaggio(QStringLiteral("%1: corretto").arg(io->m_ultimaDescrizione));
+            io->pulisciConta();
+            io->m_codice->setFocus();
+        });
+    });
+}
+
+void DialogoInventari::contaUno(const QString& codice)
+{
+    QPointer<DialogoInventari> io(this);
+    cercaArticoloServer(m_client, codice, this, [io, codice](std::optional<QJsonObject> a, const QString& errore) {
+        if (!io)
+            return;
+        const auto metti = [io, codice](const QString& perche) {   // nessuna lettura va persa in silenzio
+            io->salvaDaSistemare(io->daSistemare() << codice);
+            io->messaggio(QStringLiteral("%1 %2: è fra i codici da sistemare").arg(codice, perche), true);
+        };
+        if (!a) {
+            metti(errore.isEmpty() ? QStringLiteral("non trovato") : QStringLiteral("non contato"));
+            return;
+        }
+        if (a->value("unita").toString().compare(QLatin1String("pz"), Qt::CaseInsensitive) != 0) {
+            metti(QStringLiteral("(%1) non si conta a pezzi").arg(a->value("descrizione").toString()));
+            return;
+        }
+        io->invia(*a, 1000, QUuid::createUuid().toString(QUuid::WithoutBraces), [metti](const QString& e) {
+            if (!e.isEmpty())
+                metti(QStringLiteral("non contato"));
+        });
+    });
+}
+
+void DialogoInventari::invia(const QJsonObject& articolo, qint64 millesimi, const QString& idConta,
+                             std::function<void(const QString& errore)> fatto)
+{
+    // Senza ubicazione, come i palmari
+    const QJsonObject p{{"id", idConta},
+                        {"inventario_id", inventarioScelto().value("id").toString()},
+                        {"articolo_id", articolo.value("id").toString()},
+                        {"quantita", millesimi}};
+    const QString descrizione = articolo.value("descrizione").toString(), unita = articolo.value("unita").toString().toLower();
+    QPointer<DialogoInventari> io(this);
+    m_client.rpc(QStringLiteral("registra_conta"), {{"p", p}}, [io, idConta, descrizione, unita, fatto](const RispostaServer& r) {
         if (!io)
             return;
         if (!r.ok()) {
-            io->m_esito->setText(QStringLiteral("Errore: %1").arg(r.errore));
+            io->messaggio(QStringLiteral("%1 non contato: %2").arg(descrizione, r.errore), true);
+            fatto(r.errore.isEmpty() ? QStringLiteral("errore") : r.errore);
             return;
         }
         const qint64 totale = QString::fromUtf8(r.corpo).trimmed().toLongLong();
-        io->m_esito->setText(QStringLiteral("%1: contati in tutto %2").arg(articolo, Quantita::fromMillesimi(totale).toString()));
-        io->m_articoloId.clear();
-        io->m_articolo->setText(QStringLiteral("—"));
-        io->m_quantita->clear();
-        io->m_codice->clear();
-        io->m_codice->setFocus();
-        io->aggiorna();
+        io->m_ultimaConta = idConta;
+        io->m_ultimaDescrizione = descrizione;
+        io->m_togli->setVisible(true);
+        io->messaggio(QStringLiteral("%1: contati in tutto %2 %3").arg(descrizione, Quantita::fromMillesimi(totale).toString(), unita));
+        fatto({});
+        io->m_fraPoco->start();
     });
+}
+
+void DialogoInventari::annullaConte(QStringList ids, std::function<void(const QString& errore)> fatto)
+{
+    if (ids.isEmpty()) {
+        fatto({});
+        return;
+    }
+    const QString id = ids.takeFirst();
+    QPointer<DialogoInventari> io(this);
+    m_client.rpc(QStringLiteral("annulla_conta"), {{"p_conta_id", id}}, [io, ids, fatto](const RispostaServer& r) {
+        if (!io)
+            return;
+        if (r.ok())
+            io->annullaConte(ids, fatto);
+        else
+            fatto(r.errore);
+        io->m_fraPoco->start();
+    });
+}
+
+void DialogoInventari::togliUltima()
+{
+    if (m_ultimaConta.isEmpty())
+        return;
+    const QString descrizione = m_ultimaDescrizione;
+    QPointer<DialogoInventari> io(this);
+    m_togli->setVisible(false);
+    annullaConte({std::exchange(m_ultimaConta, QString())}, [io, descrizione](const QString& errore) {
+        if (!io)
+            return;
+        io->messaggio(errore.isEmpty() ? QStringLiteral("%1: tolta l'ultima conta").arg(descrizione)
+                                       : QStringLiteral("Conta non tolta: %1").arg(errore), !errore.isEmpty());
+        io->m_codice->setFocus();
+    });
+}
+
+// I codici letti e non contati, tenuti su questo computer finché non si sistemano
+QStringList DialogoInventari::daSistemare() const
+{
+    return QSettings().value(QStringLiteral("inventario/da_sistemare/%1").arg(inventarioScelto().value("id").toString())).toStringList();
+}
+
+void DialogoInventari::salvaDaSistemare(const QStringList& codici)
+{
+    const QString chiave = QStringLiteral("inventario/da_sistemare/%1").arg(inventarioScelto().value("id").toString());
+    if (codici.isEmpty())
+        QSettings().remove(chiave);
+    else
+        QSettings().setValue(chiave, codici);
+    mostraDaSistemare();
+}
+
+void DialogoInventari::mostraDaSistemare()
+{
+    // Lo stesso codice letto più volte si scrive una volta sola, con quante
+    QStringList testi;
+    const QStringList codici = aperto() ? daSistemare() : QStringList();
+    QStringList diversi = codici;
+    diversi.removeDuplicates();
+    for (const auto& c : std::as_const(diversi))
+        testi << (codici.count(c) > 1 ? QStringLiteral("%1 (%2 volte)").arg(c).arg(codici.count(c)) : c);
+    m_riquadroSistemare->setVisible(!testi.isEmpty());
+    m_sistemare->setText(QStringLiteral("<b>Codici da sistemare:</b> %1").arg(testi.join(QStringLiteral(", ")).toHtmlEscaped()));
 }
 
 } // namespace mdr

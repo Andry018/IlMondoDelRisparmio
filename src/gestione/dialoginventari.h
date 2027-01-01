@@ -1,14 +1,19 @@
 #pragma once
 
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QStringList>
+
+#include <functional>
 
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QTimer;
 
 namespace mdr {
 
@@ -39,8 +44,21 @@ private:
     void nuovoInventario();
     void chiudiInventario();
     void annullaInventario();
-    void cercaArticolo();
-    void registraConta();
+    void leggiCodice();                             // la pistola (o la tastiera) ha dato un codice
+    void mostraArticolo(const QJsonObject& articolo);
+    void leggiGiaContato();
+    void registraConta(bool inTutto = false);       // inTutto: annulla le conte di prima dell'articolo
+    void contaUno(const QString& codice);           // "Ogni lettura conta 1 pezzo"
+    void invia(const QJsonObject& articolo, qint64 millesimi, const QString& idConta,
+               std::function<void(const QString& errore)> fatto);
+    void annullaConte(QStringList ids, std::function<void(const QString& errore)> fatto);
+    void togliUltima();
+    void messaggio(const QString& testo, bool errore = false);
+    void pulisciConta();
+    bool lettaDallaPistola(const QString& testo) const;
+    QStringList daSistemare() const;
+    void salvaDaSistemare(const QStringList& codici);
+    void mostraDaSistemare();
     QJsonObject inventarioScelto() const;
     bool aperto() const;
 
@@ -54,13 +72,30 @@ private:
     QLineEdit* m_codice;
     QLabel* m_articolo;
     QLineEdit* m_quantita;
-    QComboBox* m_modo;
+    QLabel* m_unita;
+    QLabel* m_gia;
+    QCheckBox* m_uno;
     QPushButton* m_registra;
+    QPushButton* m_inTutto;
+    QPushButton* m_togli;
     QLabel* m_esito;
+    QWidget* m_riquadroSistemare;
+    QLabel* m_sistemare;
     QCheckBox* m_soloDifferenze;
     TabellaServer* m_righe;
     QLabel* m_totali;
-    QString m_articoloId;
+    QTimer* m_fraPoco;              // un solo aggiornamento della tabella per tante letture di fila
+    QJsonObject m_letto;            // l'articolo di cui si aspetta la quantità
+    QStringList m_conteDiPrima;     // le sue conte ancora valide
+    QString m_idConta;              // resta lo stesso se si riprova: il server non la conta due volte
+    QString m_ultimaConta, m_ultimaDescrizione;
+    bool m_correggeTutti = false;   // responsabile o amministratore: può togliere anche le conte degli altri
+    bool m_inCorso = false;
+    int m_ricerca = 0;
+    // Una pistola "scrive" molto più in fretta di una persona
+    QElapsedTimer m_ultimoTasto, m_inizioRaffica;
+    QString m_quantitaScritta, m_quantitaPrima;
+    int m_raffica = 0;
 };
 
 } // namespace mdr

@@ -437,6 +437,9 @@ Le giacenze vecchie **non si azzerano prima**: lo fa la chiusura della conta, tu
 3. Gli altri palmari la vedono in **Inventario** e premono *Partecipa*: è una conta sola, ognuno va dove vuole. Leggere il codice, scrivere quanti sono, *Conta*. Tre scatole da 12 si
    scrivono `3×12`. Se l'articolo è **già contato** il palmare lo dice: *Aggiungi* se sono altri pezzi, *In tutto sono
    questi* per correggere. Un codice che il gestionale non conosce si crea subito, o si lascia fra i *Codici da sistemare*.
+   Dal computer si partecipa alla stessa conta con la pistola: **Gestione > Magazzino > Inventario…**, leggere il
+   codice, scrivere quanti sono, Invio. Con *Ogni lettura conta 1 pezzo* si passa la pistola su ogni pezzo senza
+   tornare alla tastiera. I codici non trovati restano scritti nella finestra finché non si sistemano.
 4. Alla fine **Controlla e chiudi**: *Non contati* mostra cosa manca ancora. Quando è tutto a posto, **Abbiamo contato
    tutto: azzera il resto**. Gli articoli contati prendono la quantità contata, tutti gli altri vanno a **zero**.
 

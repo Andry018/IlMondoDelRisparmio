@@ -221,3 +221,14 @@ Windows 7 servirebbe Qt 5.15). Server: PC con **Windows 11**. Registratore: **Cu
 - Commit solo quando lo chiede; branch `frontend/cassa` (mai direttamente su `main`).
 - Compilare: `$env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"; cmake --preset msys2-debug; cmake --build --preset debug; ctest --preset debug`.
   Se la cassa è aperta, rinominare `build\debug\bin\mdr-cassa.exe` invece di chiuderla.
+
+## Conta dal computer con la pistola (1/1/2027, 0.9.8)
+
+`DialogoInventari` (Gestione > Magazzino > Inventario…) lavora come il palmare, sulla stessa conta:
+scritte grandi, «già contato» con quanti e da chi, *In tutto sono questi*, *Ogni lettura conta 1 pezzo*,
+`3x12`, *Togli l'ultima conta*, codici non trovati tenuti sul computer (`inventario/da_sistemare/<id>`).
+
+- Un codice letto con il cursore sulla quantità si rifiuta: più di 6 cifre, oppure scritto alla velocità di una
+  pistola (`lettaDallaPistola`).
+- Un doppio Invio conta una volta sola; se il server non risponde si riprova con lo stesso id.
+- Le conte non hanno più l'ubicazione «gestione»: la correzione annulla le conte una per una, anche quelle dei palmari.

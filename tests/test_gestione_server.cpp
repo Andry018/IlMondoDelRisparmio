@@ -53,6 +53,7 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest>
 
 using namespace mdr;
@@ -124,9 +125,16 @@ class TestGestioneServer : public QObject {
             m_finestra->grab().save(cartella + "/gestione_" + nome + ".png");
     }
 
+    QTemporaryDir m_impostazioni;
+
 private slots:
     void initTestCase()
     {
+        // Le impostazioni in una cartella della prova, non nel registro di chi la lancia
+        QApplication::setOrganizationName(QStringLiteral("Prova MDR"));
+        QApplication::setApplicationName(QStringLiteral("prova-gestione"));
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_impostazioni.path());
         // Per le immagini il font di sistema di Windows (vedi test_cassa).
         if (!qEnvironmentVariableIsEmpty("MDR_SCREENSHOT")) {
             QApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
@@ -170,33 +178,94 @@ private slots:
         auto* chiudi = d.findChild<QPushButton*>("chiudi_inventario");
         QTRY_VERIFY_WITH_TIMEOUT(chiudi->isEnabled(), 5000);
 
-        auto conta = [&](const QString& codice, const QString& quantita, int modo) {
+        auto conta = [&](const QString& codice, const QString& quantita, bool inTutto) {
             auto* c = d.findChild<QLineEdit*>("conta_codice");
             c->setText(codice);
             QTest::keyClick(c, Qt::Key_Return);
             QTRY_VERIFY_WITH_TIMEOUT(d.focusWidget() == d.findChild<QLineEdit*>("conta_quantita"), 5000);
-            d.findChild<QComboBox*>("conta_modo")->setCurrentIndex(modo);
+            auto* correggi = d.findChild<QPushButton*>("conta_in_tutto");
+            if (inTutto)
+                QTRY_VERIFY_WITH_TIMEOUT(correggi->isVisible() && correggi->isEnabled(), 5000);
             d.findChild<QLineEdit*>("conta_quantita")->setText(quantita);
-            d.findChild<QPushButton*>("registra_conta")->click();
-            QTRY_VERIFY_WITH_TIMEOUT(d.findChild<QLabel*>("esito_conta")->text().contains("contati in tutto"), 5000);
+            if (inTutto)
+                correggi->click();
+            else
+                d.findChild<QPushButton*>("registra_conta")->click();
+            QTRY_VERIFY_WITH_TIMEOUT(d.focusWidget() == c, 5000);
         };
-        conta(QStringLiteral("1001"), QStringLiteral("2"), 0);
-        conta(QStringLiteral("8000000000019"), QStringLiteral("3"), 0);   // stesso articolo dal barcode: si somma
+        conta(QStringLiteral("1001"), QStringLiteral("2"), false);
+        conta(QStringLiteral("8000000000019"), QStringLiteral("3"), false);   // stesso articolo dal barcode: si somma
         QVERIFY(d.findChild<QLabel*>("esito_conta")->text().contains("contati in tutto 5"));
         auto* righe = d.findChild<TabellaServer*>("righe_inventario");
         QTRY_VERIFY_WITH_TIMEOUT(righe->righe().size() == 1
                                      && righe->righe().first().toObject().value("contato").toInteger() == 5000, 5000);
-        // Correzione (sostituisce) con la giacenza teorica: la chiusura non cambia il magazzino e
+
+        // La pistola: un codice letto con il cursore sulla quantità non diventa milioni di pezzi
+        auto* codice = d.findChild<QLineEdit*>("conta_codice");
+        auto* quanti = d.findChild<QLineEdit*>("conta_quantita");
+        auto* esito = d.findChild<QLabel*>("esito_conta");
+        auto letti = [&] { return righe->righe().isEmpty() ? -1 : righe->righe().first().toObject().value("contato").toInteger(); };
+        QTest::keyClicks(codice, "1001");
+        QTest::keyClick(codice, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(d.focusWidget() == quanti, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(d.findChild<QLabel*>("conta_gia")->text().contains(QStringLiteral("Già contato: 5 pz")), 5000);
+        QTest::keyClicks(quanti, "8000000000026");
+        QTest::keyClick(quanti, Qt::Key_Return);
+        QVERIFY2(esito->text().contains("Prima scrivi"), qPrintable(esito->text()));
+        QVERIFY(quanti->text().isEmpty());
+        // Anche un codice corto, riconosciuto dalla velocità; il numero scritto prima resta
+        QTest::keyClicks(quanti, "4");
+        QTest::qWait(120);
+        QTest::keyClicks(quanti, "10021");
+        QTest::keyClick(quanti, Qt::Key_Return);
+        QVERIFY2(esito->text().contains("Prima conferma"), qPrintable(esito->text()));
+        QCOMPARE(quanti->text(), QStringLiteral("4"));
+        // Doppio Invio: conta una volta sola (5 + 4)
+        QTest::keyClick(quanti, Qt::Key_Return);
+        QTest::keyClick(quanti, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(esito->text().contains("contati in tutto 9"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(letti() == 9000, 5000);
+        // Togliere l'ultima
+        d.findChild<QPushButton*>("togli_conta")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(letti() == 5000, 5000);
+        // Una lettura, un pezzo: anche più in fretta di quanto risponde il server
+        d.findChild<QCheckBox*>("conta_uno")->setChecked(true);
+        for (const char* c : {"8000000000019", "8000000000019", "99999999", "8000000000019", "99999999"}) {
+            codice->setText(c);
+            QTest::keyClick(codice, Qt::Key_Return);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(letti() == 8000, 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(d.findChild<QLabel*>("conta_da_sistemare")->text().contains("99999999 (2 volte)"), 5000);
+        d.findChild<QCheckBox*>("conta_uno")->setChecked(false);
+        // Scatole per pezzi
+        conta(QStringLiteral("1001"), QStringLiteral("3x12"), false);
+        QTRY_VERIFY_WITH_TIMEOUT(letti() == 44000, 5000);
+        // Una conta fatta dal palmare (senza ubicazione): "In tutto sono questi" corregge anche quella
+        const auto riga = righe->righe().first().toObject();
+        bool dalPalmare = false;
+        client->rpc(QStringLiteral("registra_conta"),
+                    {{"p", QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                                       {"articolo_id", riga.value("articolo_id")}, {"quantita", 7000}}}},
+                    [&dalPalmare](const RispostaServer& r) { dalPalmare = r.ok(); });
+        QTRY_VERIFY_WITH_TIMEOUT(dalPalmare, 5000);
+
+        // Correzione ("In tutto sono questi") con la giacenza teorica: la chiusura non cambia il magazzino e
         // gli altri test (sotto scorta) restano validi.
         const qint64 teorica = righe->righe().first().toObject().value("giacenza_teorica").toInteger();
         if (teorica < 0)
             QSKIP("Giacenza negativa dell'articolo 1001: ricreare il server con -Nuovo");
         const QString testo = Quantita::fromMillesimi(teorica).toString();
-        conta(QStringLiteral("1001"), testo, 1);
-        QVERIFY(d.findChild<QLabel*>("esito_conta")->text().contains("contati in tutto " + testo));
+        conta(QStringLiteral("1001"), testo, true);
+        QVERIFY(esito->text().contains("corretto"));
+        QTRY_VERIFY_WITH_TIMEOUT(letti() == teorica, 5000);
         QTRY_VERIFY_WITH_TIMEOUT(righe->righe().first().toObject().value("differenza").toInteger() == 0, 5000);
         if (const auto cartella = qEnvironmentVariable("MDR_SCREENSHOT"); !cartella.isEmpty()) {
-            conta(QStringLiteral("1002"), QStringLiteral("1"), 0);   // una riga con differenza (cambia il magazzino)
+            conta(QStringLiteral("1002"), QStringLiteral("1"), false);   // una riga con differenza (cambia il magazzino)
+            QTest::qWait(800);
+            codice->setText(QStringLiteral("1002"));
+            QTest::keyClick(codice, Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(!d.findChild<QLabel*>("conta_gia")->text().isEmpty(), 5000);
+            quanti->setText(QStringLiteral("12"));
             QTest::qWait(800);
             d.grab().save(cartella + "/gestione_inventari.png");
         }
